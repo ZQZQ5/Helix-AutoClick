@@ -38,6 +38,13 @@ enum class ClickMethod {
 };
 inline constexpr ClickMethod kLastClickMethod = ClickMethod::Direct;
 
+// Ce que fait le doigt une fois posé.
+enum class Motion {
+    Tap = 0,
+    Swipe = 1,  // Glisse jusqu'à Cursor::swipeTo(). Toujours au doigt simulé.
+};
+inline constexpr Motion kLastMotion = Motion::Swipe;
+
 // Condition sur la couleur affichée sous le curseur.
 struct ColorCondition {
     ColorRule rule = ColorRule::Off;
@@ -98,12 +105,21 @@ struct Cursor {
     ColorCondition color{};
     ClickMethod method = ClickMethod::Finger;
 
+    Motion motion = Motion::Tap;
+    Point swipeBy{0, -0.25f};  // Du départ à l'arrivée, en fraction de l'écran.
+    Duration swipeTime{300, Unit::Milliseconds};
+
     std::uint32_t tint = 0;  // Couleur du curseur, 0xRRGGBB ; 0 = style d'origine.
+
+    bool swipes() const { return motion == Motion::Swipe; }
+    // Toujours sur l'écran, même si le départ s'approche du bord.
+    Point swipeTo() const;
+    void setMotion(Motion next);
 
     // Vrai s'il se comporte autrement que les autres : il a alors un style à part.
     bool customised() const {
         return ownTiming || trigger != Trigger::Interval || color.rule != ColorRule::Off ||
-               method != ClickMethod::Finger;
+               method != ClickMethod::Finger || swipes();
     }
 
     friend bool operator==(const Cursor&, const Cursor&) = default;
@@ -112,6 +128,7 @@ struct Cursor {
 inline constexpr std::size_t kMaxCursors = 30;
 inline constexpr int kMinOpacity = 20;
 inline constexpr std::int64_t kMaxPressMs = 60'000;  // Limite d'Android pour un geste.
+inline constexpr std::int64_t kMinSwipeMs = 20;  // En dessous, les applis voient un appui.
 inline constexpr std::int64_t kMaxClickLimit = 999'999;
 
 struct Config {

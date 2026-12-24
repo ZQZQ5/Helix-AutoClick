@@ -195,6 +195,13 @@ public:
         }
         return all;
     }
+    // Vrai si l'écran principal ne ressemble plus au dernier appel ; faux la première fois.
+    bool changed() {
+        Image now = render();
+        const bool different = !last_.empty() && now.px != last_;
+        last_ = std::move(now.px);
+        return different;
+    }
     void save(const std::string& file) { render().save(file); }
 
 private:
@@ -213,6 +220,7 @@ private:
 
     Screen screen_;
     std::string path_;
+    std::vector<std::uint32_t> last_;
     std::unique_ptr<App> app_;
 };
 
@@ -341,6 +349,38 @@ int main(int argc, char** argv) {
             stage.save(file);
         };
     };
+    // « Accès refusé ? », tout en bas de l'écran, ouvre l'explication.
+    const auto blocked = [](const Screen& screen, Language language) {
+        return [=](const std::string& file, const std::string& config) {
+            Config c;
+            c.language = language;
+            Stage stage(screen, c, config, false);
+            const Point link{screen.w * (screen.w > screen.h ? 0.15f : 0.5f),
+                             screen.h - screen.insets.bottom - 42 * screen.density};
+            const float top = screen.w > screen.h ? 0.6f * static_cast<float>(screen.h) : link.y;
+            for (float y = link.y; y >= top && !stage.changed(); y -= 12 * screen.density) {
+                stage.tap(kHomeSurface, {link.x, y});
+            }
+            stage.save(file);
+        };
+    };
+    // Un glissement vers le haut, un autre en biais.
+    const auto swipe = [](const Screen& screen, Language language, bool openMenu) {
+        return [=](const std::string& file, const std::string& config) {
+            Config c = sample(language);
+            c.cursors[0].position = {0.3f, 0.5f};
+            c.cursors[0].setMotion(Motion::Swipe);
+            c.cursors[2].position = {0.25f, 0.7f};
+            c.cursors[2].setMotion(Motion::Swipe);
+            c.cursors[2].swipeBy = {0.4f, 0.1f};
+            Stage stage(screen, c, config);
+            if (openMenu) {
+                stage.hold(3);
+                stage.scrollMenu(420);
+            }
+            stage.save(file);
+        };
+    };
     const Scene scenes[] = {
         {"autorisation", plain(kPhone, Language::French, false, false)},
         {"autorisation_en", plain(kPhone, Language::English, false, false)},
@@ -391,6 +431,13 @@ int main(int argc, char** argv) {
         {"pipette", picker(kPhone, Language::French, {402, 1470})},
         {"pipette_bas", picker(kPhone, Language::English, {905, 2110})},
         {"pipette_paysage", picker(kLandscape, Language::French, {300, 190})},
+        {"bloque", blocked(kPhone, Language::French)},
+        {"bloque_en", blocked(kPhone, Language::English)},
+        {"bloque_petit", blocked(kSmall, Language::French)},
+        {"bloque_paysage", blocked(kLandscape, Language::French)},
+        {"glisser", swipe(kPhone, Language::French, false)},
+        {"glisser_menu", swipe(kPhone, Language::French, true)},
+        {"glisser_menu_en", swipe(kPhone, Language::English, true)},
         {"maj_panneau", noticed(kPhone, Language::French, {})},
         {"maj_panneau_marche", noticed(kPhone, Language::French, {kRun})},
         {"maj_pastille", noticed(kPhone, Language::French, {kLogo})},

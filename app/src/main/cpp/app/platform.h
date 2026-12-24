@@ -12,6 +12,8 @@ inline constexpr SurfaceId kPanelSurface = 1;
 inline constexpr SurfaceId kMenuSurface = 2;
 inline constexpr SurfaceId kPickerSurface = 3;
 inline constexpr SurfaceId kFirstCursorSurface = 100;  // + Cursor::id
+// L'arrivée d'un glissement, + Cursor::id. Au-delà du plus grand identifiant accepté.
+inline constexpr SurfaceId kFirstSwipeSurface = 1'000'000'200;
 
 // Ce que seul Android sait faire. Tout doit pouvoir être appelé depuis n'importe quel thread.
 class Platform {
@@ -42,6 +44,8 @@ public:
     virtual void captureForPick() = 0;
 
     virtual void openServiceSettings() = 0;
+    virtual bool mayBlockAccess() const = 0;  // Voir UiState.
+    virtual void openAppInfo() = 0;
     virtual void hapticTick() = 0;
 
     virtual void openHome() = 0;  // Amène l'écran principal au premier plan.

@@ -84,6 +84,9 @@ Config richConfig() {
     cursor.delaySpread = {true, {120'000, Unit::Minutes}};
     cursor.color = {ColorRule::IsNot, 0x0A0B0C, 35, false, true};
     cursor.method = ClickMethod::Direct;
+    cursor.motion = Motion::Swipe;
+    cursor.swipeBy = {-0.125f, 0.5f};
+    cursor.swipeTime = {2'000, Unit::Seconds};
     cursor.tint = 0xFF8800;
     return config;
 }
@@ -264,6 +267,20 @@ TEST(version1SettingsSurviveTheUpdate) {
 
     CHECK_EQ(read("click_limit=1000000000\n").timing.clickLimit, kMaxClickLimit);
     CHECK_EQ(serialize(read(serialize(r))), serialize(r));  // Devient une version 2 normale.
+}
+
+TEST(swipesStayOnTheScreen) {
+    Cursor cursor;
+    cursor.position = {0.5f, 0.9f};
+    cursor.setMotion(Motion::Swipe);
+    CHECK(cursor.customised());
+    CHECK(cursor.swipeTo().y < cursor.position.y);  // Vers le haut, comme pour faire défiler.
+    cursor.position.y = 0.05f;
+    CHECK_EQ(cursor.swipeTo().y, 0.f);
+    cursor.setMotion(Motion::Swipe);  // Plus de place au-dessus : vers le bas.
+    CHECK(cursor.swipeTo().y > 0.25f);
+    cursor.swipeBy = {3, -3};
+    CHECK(cursor.swipeTo() == (Point{1, 0}));
 }
 
 TEST(valuesAreBroughtBackWithinBounds) {

@@ -23,7 +23,7 @@ public:
     void touch(const TouchEvent& event, const Metrics& metrics, const UiState& state);
 
 private:
-    enum class Button { None, Update, Toggle, Interval, Authorize, French, English };
+    enum class Button { None, Update, Toggle, Interval, Authorize, Help, French, English };
 
     // Tout est calculé ici, une fois par image : dessin et toucher partagent les mêmes zones.
     struct Layout {
@@ -49,6 +49,7 @@ private:
         Rect intervalRow;
         Rect gear;
         Rect authorize;
+        Rect help;  // « Accès refusé ? », ou « Retour » une fois l'explication ouverte.
     };
 
     struct Cell {
@@ -63,6 +64,7 @@ private:
     void drawLanguages(Canvas& canvas, const Layout& l);
     void drawHero(Canvas& canvas, const Layout& l);
     void drawAuthorize(Canvas& canvas, const Layout& l, const Strings& strings);
+    void drawHelp(Canvas& canvas, const Layout& l, const Strings& strings);
     void drawCard(Canvas& canvas, const Layout& l, const UiState& state);
     void drawUpdate(const Painter& p, const Layout& l, const UiState& state);
     // Réduit un titre trop large, juste ce qu'il faut et sans plancher : il ne se coupe jamais.
@@ -81,6 +83,7 @@ private:
     Eased active_{0, 8};     // En train de cliquer.
     Eased language_{0, 16};  // Place du fond bleu : 0 = FR, 1 = EN.
     bool first_ = true;
+    bool helping_ = false;  // Explique comment débloquer l'accès, à la place de le demander.
 
     // Halo, grille et grand logo : redessinés seulement quand leur place change.
     Layer heroLayer_;

@@ -82,11 +82,13 @@ private:
     void toggleRunning() override;
     void toggleCompact() override;
     void openServiceSettings() override;
+    void openAppInfo() override;
     void movePanel(Point topLeft) override;
     void dropPanel() override;
     void addCursor() override;
     void removeCursor(int id) override;
     void moveCursor(int id, Point center) override;
+    void moveSwipeEnd(int id, Point end) override;
     void dropCursor(int id) override;
     void openColorPicker(int id) override;
     void closeColorPicker(std::optional<std::uint32_t> rgb) override;
@@ -98,8 +100,9 @@ private:
     UiState state() const;
     bool overlayShown() const { return serviceConnected_ && config_.overlayVisible; }
     bool cursorsShown() const { return overlayShown() && !config_.compact; }
-    std::vector<Point> cursorPoints() const;
-    CursorView& cursorView(int id);
+    std::vector<Point> cursorPoints() const;  // Arrivées des glissements comprises.
+    CursorView& cursorView(SurfaceId surface);
+    void requestCursorFrames(int id);  // Tout thread.
     bool drawPanel(Canvas& canvas, const Metrics& metrics, float dt);
     float panelUnit() const;
 
@@ -112,7 +115,7 @@ private:
     void updateHold();
     void trackFinger(SurfaceId surface, const TouchEvent& event);
     bool cancelledByUs(SurfaceId surface, const TouchEvent& event) const;
-    bool blursColorOf(const Cursor& cursor, Point at) const;
+    bool blursColor(Point at, int exceptCursor) const;
     void placePanel(bool animate);
     // Les curseurs actifs, sauf ceux que le panneau couvre malgré tout : Helix ne doit jamais
     // cliquer sur lui-même.
@@ -159,7 +162,7 @@ private:
     PanelDock dock_;
     MenuView menu_;
     PickerView picker_;
-    std::map<int, CursorView> cursors_;  // Par identifiant de curseur.
+    std::map<SurfaceId, CursorView> cursors_;
     std::map<SurfaceId, Metrics> metrics_;
     std::map<SurfaceId, Time> lastFrame_;
 

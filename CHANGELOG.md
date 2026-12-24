@@ -1,6 +1,17 @@
 # Journal des modifications
 
-## 0.0.1 — première version
+## 0.0.2 — 24 décembre 2026
+
+### Nouveau
+- **Glissement** : un curseur peut glisser au lieu de toucher. Une flèche à l'écran montre où il
+  finit, il suffit de la déplacer. La durée se règle, de 20 ms à une minute.
+- Plusieurs curseurs peuvent glisser en même temps.
+- **« Accès refusé ? »** : si Android bloque l'accessibilité, Helix explique comment la débloquer et
+  ouvre la bonne page.
+
+## 0.0.1 — 24 décembre 2026
+
+Première version.
 
 ### Cliquer
 - Plusieurs curseurs à la fois, y compris dans deux applis en écran scindé.

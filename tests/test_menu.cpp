@@ -494,6 +494,40 @@ TEST(random_waits) {
     CHECK(!f.config().timing.intervalSpread.on);
 }
 
+TEST(swiping) {
+    for (const Language language : kBoth) {
+        Fixture f(2, language);
+        f.openCursor(2);
+        CHECK(f.has(Text::Method));
+        CHECK(!f.has(Text::SwipeTime));
+        f.tap(Text::OwnTiming);
+        CHECK(f.has(Text::PressDuration));
+
+        f.tap(Text::MotionLabel, 1);
+        CHECK(f.cursor(2).swipes());
+        CHECK(!f.cursor(1).swipes());
+        CHECK(f.has(Text::SwipeNote));
+        CHECK(!f.has(Text::Method));         // Un bouton ne sait pas glisser.
+        CHECK(!f.has(Text::PressDuration));  // Remplacée par celle du glissement.
+        CHECK(f.has(Text::Interval));
+
+        f.tap(Text::SwipeTime);
+        f.unit(1);
+        f.type("1,5");
+        f.confirm();
+        CHECK(f.cursor(2).swipeTime == (Duration{1'500, Unit::Seconds}));
+        f.tap(Text::SwipeTime);
+        f.unit(0);
+        f.type("0");
+        f.confirm();
+        CHECK_EQ(f.cursor(2).swipeTime.ms, kMinSwipeMs);
+
+        f.tap(Text::MotionLabel, 0);
+        CHECK(!f.cursor(2).swipes());
+        CHECK(f.has(Text::Method));
+    }
+}
+
 TEST(click_method) {
     for (const Language language : kBoth) {
         Fixture f(2, language);
@@ -877,7 +911,7 @@ TEST(a_flick_glides_then_stops) {
 
 TEST(growing_page_keeps_the_card_in_place) {
     Fixture f(2);
-    f.metrics = {{1600, 2560}, 2, 1};
+    f.metrics = {{1600, 3200}, 2, 1};  // Assez haut pour la page agrandie.
     f.openCursor(2);
     const Rect before = f.layout().card;
     f.tap(Text::OwnTiming);

@@ -31,6 +31,7 @@ struct Methods {
     jmethodID watchScreen;
     jmethodID captureForPick;
     jmethodID openServiceSettings;
+    jmethodID openAppInfo;
     jmethodID openHome;
     jmethodID hapticTick;
     jmethodID appVersion;
@@ -120,20 +121,22 @@ ScreenImage screenImage(const LockedBitmap& bitmap) {
 class AndroidPlatform final : public Platform {
 public:
     bool dispatchGesture(const Gesture& gesture) override {
-        std::vector<jfloat> points;  // x, y par appui
+        std::vector<jfloat> points;  // x, y du départ puis de l'arrivée, par appui
         std::vector<jint> times;     // début, durée par appui
         for (const Stroke& stroke : gesture.strokes) {
-            points.insert(points.end(), {stroke.at.x, stroke.at.y});
+            const Point to = stroke.to.value_or(stroke.at);
+            points.insert(points.end(), {stroke.at.x, stroke.at.y, to.x, to.y});
             times.insert(times.end(), {static_cast<jint>(stroke.start.count()),
                                        static_cast<jint>(stroke.press.count())});
         }
-        const auto size = static_cast<jsize>(points.size());
+        const auto pointCount = static_cast<jsize>(points.size());
+        const auto timeCount = static_cast<jsize>(times.size());
         JNIEnv* env = currentEnv();
-        const LocalRef javaPoints(env, env->NewFloatArray(size));
-        const LocalRef javaTimes(env, env->NewIntArray(size));
+        const LocalRef javaPoints(env, env->NewFloatArray(pointCount));
+        const LocalRef javaTimes(env, env->NewIntArray(timeCount));
         if (clearException(env)) return false;
-        env->SetFloatArrayRegion(javaPoints.get(), 0, size, points.data());
-        env->SetIntArrayRegion(javaTimes.get(), 0, size, times.data());
+        env->SetFloatArrayRegion(javaPoints.get(), 0, pointCount, points.data());
+        env->SetIntArrayRegion(javaTimes.get(), 0, timeCount, times.data());
         const jboolean accepted = env->CallStaticBooleanMethod(
             gBridge, gMethods.dispatchGesture, static_cast<jlong>(gesture.id), javaPoints.get(),
             javaTimes.get());
@@ -162,6 +165,11 @@ public:
     }
     void captureForPick() override { call(gMethods.captureForPick); }
     void openServiceSettings() override { call(gMethods.openServiceSettings); }
+    bool mayBlockAccess() const override {
+        static const bool restricted = android_get_device_api_level() >= 33;
+        return restricted;
+    }
+    void openAppInfo() override { call(gMethods.openAppInfo); }
     void openHome() override { call(gMethods.openHome); }
     void hapticTick() override { call(gMethods.hapticTick); }
     Version appVersion() const override {
@@ -364,6 +372,7 @@ extern "C" JNIEXPORT jint JNI_OnLoad(JavaVM* vm, void*) {
     gMethods.watchScreen = env->GetStaticMethodID(gBridge, "watchScreen", "(Z)V");
     gMethods.captureForPick = env->GetStaticMethodID(gBridge, "captureForPick", "()V");
     gMethods.openServiceSettings = env->GetStaticMethodID(gBridge, "openServiceSettings", "()V");
+    gMethods.openAppInfo = env->GetStaticMethodID(gBridge, "openAppInfo", "()V");
     gMethods.openHome = env->GetStaticMethodID(gBridge, "openHome", "()V");
     gMethods.hapticTick = env->GetStaticMethodID(gBridge, "hapticTick", "()V");
     gMethods.appVersion = env->GetStaticMethodID(gBridge, "appVersion", "()Ljava/lang/String;");

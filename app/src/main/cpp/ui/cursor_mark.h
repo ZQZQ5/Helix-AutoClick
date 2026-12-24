@@ -25,6 +25,10 @@ CursorMark markOf(const Cursor& cursor, const Config& config);
 void drawCursorMark(Canvas& canvas, TextEngine& text, Point center, float u,
                     const CursorMark& mark, float running, float grabbed);
 
+// L'arrivée d'un glissement : une flèche dans son sens, au numéro et à la couleur de son curseur.
+void drawSwipeEnd(Canvas& canvas, TextEngine& text, Point center, float u, const CursorMark& mark,
+                  Point direction, float running, float grabbed);
+
 // Couleurs proposées pour un curseur, en 0xRRGGBB. La première, 0, est le style d'origine.
 inline constexpr std::uint32_t kCursorTints[] = {0x000000, 0x6B84FF, 0x22C55E, 0xF5A524,
                                                  0xF75A75, 0xC084FC, 0x22D3EE, 0xF4F4F5};

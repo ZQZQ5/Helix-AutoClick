@@ -155,13 +155,21 @@ public final class ClickService extends AccessibilityService {
         }
     }
 
-    /** points : x, y par appui ; times : début, durée par appui, en millisecondes. */
+    /**
+     * points : x, y du départ puis de l'arrivée, les mêmes pour un appui sur place ;
+     * times : début, durée en millisecondes. Par appui, dans le même ordre.
+     */
     boolean dispatch(long id, float[] points, int[] times) {
         try {
             GestureDescription.Builder gesture = new GestureDescription.Builder();
             for (int i = 0; i < times.length; i += 2) {
+                int from = 2 * i;
+                int to = from + 2;
                 Path path = new Path();
-                path.moveTo(points[i], points[i + 1]);
+                path.moveTo(points[from], points[from + 1]);
+                if (points[from] != points[to] || points[from + 1] != points[to + 1]) {
+                    path.lineTo(points[to], points[to + 1]);
+                }
                 gesture.addStroke(
                         new GestureDescription.StrokeDescription(path, times[i], times[i + 1]));
             }

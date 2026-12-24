@@ -39,7 +39,8 @@ using FindTiming = std::function<Timing*(Config&)>;
 
 // Les lignes d'un rythme, commun ou propre à un curseur.
 void addTimingRows(std::vector<Row>& rows, const UiState& state, Navigator& navigator,
-                   const Timing& timing, bool withInterval, const FindTiming& find);
+                   const Timing& timing, bool withInterval, bool withPress,
+                   const FindTiming& find);
 
 // Saisie d'une valeur sur un grand clavier.
 class NumberPage final : public Page, private Body {

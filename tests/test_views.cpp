@@ -35,12 +35,16 @@ struct Recorder final : Actions {
     void toggleRunning() override { calls.push_back("run"); }
     void toggleCompact() override { calls.push_back("compact"); }
     void openServiceSettings() override { calls.push_back("authorize"); }
+    void openAppInfo() override { calls.push_back("appInfo"); }
     void movePanel(Point p) override { calls.push_back("movePanel"), moved = p; }
     void dropPanel() override { calls.push_back("dropPanel"); }
     void addCursor() override { calls.push_back("add"); }
     void removeCursor(int id) override { calls.push_back("remove " + std::to_string(id)); }
     void moveCursor(int id, Point p) override {
         calls.push_back("move " + std::to_string(id)), moved = p;
+    }
+    void moveSwipeEnd(int id, Point p) override {
+        calls.push_back("moveEnd " + std::to_string(id)), moved = p;
     }
     void dropCursor(int id) override { calls.push_back("drop " + std::to_string(id)); }
     void openColorPicker(int id) override { calls.push_back("pick " + std::to_string(id)); }
@@ -105,8 +109,9 @@ struct CursorFixture {
     TextEngine text{std::make_unique<testing::BlockText>()};
     CursorView view;
 
-    explicit CursorFixture(int cursors = 1, int id = 1)
-        : config(withCursors(cursors)), view(id, text, actions) {}
+    explicit CursorFixture(int cursors = 1, int id = 1,
+                           CursorView::Part part = CursorView::Part::Start)
+        : config(withCursors(cursors)), view(id, part, text, actions) {}
 
     Metrics metrics() const {
         return {CursorView::windowSize(density, config.cursorSize), density, 1};
@@ -187,6 +192,7 @@ struct HomeFixture {
     Config config;
     Screen screen;
     bool service = true;
+    bool mayBlock = false;
     bool running = false;
     bool animate = false;
     std::optional<UpdateFlow> update;  // Vide : l'appli n'en parle pas.
@@ -200,7 +206,8 @@ struct HomeFixture {
     }
     Metrics metrics() const { return {screen.size, screen.density, screen.fontScale}; }
     UiState state(const Strings& strings) const {
-        return {service, running, animate, true, config, strings, update ? &*update : nullptr};
+        return {service, running, animate, true,    config, strings, update ? &*update : nullptr,
+                true,    mayBlock};
     }
     bool draw(Image& image) {
         const Strings strings(config.language);
@@ -285,6 +292,39 @@ TEST(cursorDragKeepsGrabOffset) {
     CHECK_EQ(f.actions.moved.x, 501.f);
     f.touch(TouchAction::Up, {511, 790});
     CHECK_EQ(f.actions.take(), "drop 2");
+}
+
+TEST(swipeEndMovesOnItsOwn) {
+    CursorFixture f(3, 2, CursorView::Part::SwipeEnd);
+    f.touch(TouchAction::Down, {510, 790});
+    f.touch(TouchAction::Move, {610, 890});
+    CHECK_EQ(f.actions.take(), "moveEnd 2");
+    CHECK_EQ(f.actions.moved.x, 600.f);
+    f.touch(TouchAction::Up, {610, 890});
+    CHECK_EQ(f.actions.take(), "drop 2");
+}
+
+TEST(swipeEndPointsItsWay) {
+    CursorFixture f(1, 1, CursorView::Part::SwipeEnd);
+    const auto towards = [&](Point direction) {
+        f.view.pointTo(direction);
+        return f.settled();
+    };
+    const Image up = towards({0, -300});
+    const Image right = towards({5, 0});
+    CHECK(up.pixels != right.pixels);
+    CHECK(towards({0, 0}).pixels == up.pixels);  // Sans direction, une flèche quand même.
+    // La même flèche, tournée d'un quart de tour.
+    const int c = up.w / 2;
+    int differences = 0;
+    for (int y = 0; y < up.h; ++y) {
+        for (int x = 0; x < up.w; ++x) {
+            const int a = static_cast<int>(up.at(x, y) >> 24);
+            const int b = static_cast<int>(right.at(c - (y - c), x) >> 24);
+            if (std::abs(a - b) > 40) ++differences;
+        }
+    }
+    CHECK(differences < 60);
 }
 
 TEST(cursorHoldOpensMenuOnce) {
@@ -621,6 +661,44 @@ TEST(homeSlidingOffCancels) {
     f.view.touch({TouchAction::Move, {5, 5}, {5, 5}}, f.metrics(), state);
     f.view.touch({TouchAction::Up, toggle, toggle}, f.metrics(), state);
     CHECK_EQ(f.actions.take(), "");
+}
+
+TEST(blockedAccessIsExplained) {
+    for (const Screen& screen : kScreens) {
+        for (const Language language : {Language::French, Language::English}) {
+            HomeFixture f(screen, language);
+            f.service = false;
+            // Près du bord gauche : la colonne peut rétrécir une fois l'explication ouverte.
+            const float x = f.zones()["authorize"].x + 24 * screen.density;
+            f.mayBlock = true;
+            const Image closed = f.drawn();
+            const float step = 10 * screen.density;
+
+            // De bas en haut : d'abord « Accès refusé ? », puis le bouton, qui mène à la fiche une
+            // fois l'explication ouverte.
+            float y = screen.size.h - 1;
+            for (; y > 0 && f.drawn().pixels == closed.pixels; y -= step) {
+                CHECK_EQ(f.tap({x, y}), "");
+            }
+            CHECK(y > 0);
+            bool back = false;
+            std::string action;
+            for (y = screen.size.h - 1; y > 0 && action.empty(); y -= step) {
+                action = f.tap({x, y});
+                if (f.drawn().pixels != closed.pixels) continue;
+                back = true;  // « Retour » : on rouvre, et on continue.
+                f.tap({x, y});
+            }
+            CHECK(back);
+            CHECK_EQ(action, "appInfo");
+
+            // Une fois l'accès donné, l'explication ne revient pas d'elle-même.
+            f.service = true;
+            f.drawn();
+            f.service = false;
+            CHECK(f.drawn().pixels == closed.pixels);
+        }
+    }
 }
 
 // --- Mise à jour ------------------------------------------------------------------------------

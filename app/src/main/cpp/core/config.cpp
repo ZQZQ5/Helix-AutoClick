@@ -4,6 +4,17 @@
 
 namespace helix {
 
+Point Cursor::swipeTo() const {
+    return {clampSafe(position.x + swipeBy.x, 0, 1), clampSafe(position.y + swipeBy.y, 0, 1)};
+}
+
+void Cursor::setMotion(Motion next) {
+    motion = next;
+    // Trop près du bord pour glisser dans ce sens : on part dans l'autre.
+    constexpr float kTooShort = 0.1f;
+    if (swipes() && length(swipeTo() - position) < kTooShort) swipeBy = swipeBy * -1.f;
+}
+
 const Cursor* Config::find(int id) const {
     const auto it = std::find_if(cursors.begin(), cursors.end(),
                                  [id](const Cursor& cursor) { return cursor.id == id; });

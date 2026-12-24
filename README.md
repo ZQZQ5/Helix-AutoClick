@@ -11,6 +11,7 @@ Le moteur, l'interface et le rendu sont écrits en C++ ; le Java se limite à ce
   - Cliquer seulement après un autre curseur, avec un délai fixe ou au hasard.
   - Cliquer seulement si une couleur est présente, ou absente, avec une pipette à loupe.
   - Durée d'appui, nombre de clics, couleur du curseur.
+- **Toucher ou glisser**, au choix pour chaque curseur, avec une arrivée à déplacer sur l'écran.
 - **Clic direct**, au choix : active le bouton de l'appli sans toucher l'écran, quand elle le permet.
 - **Pause au toucher** : les clics s'arrêtent quand vous touchez l'écran, puis reprennent.
 - **Mises à jour depuis l'appli**, avec les nouveautés de chaque version.
@@ -24,8 +25,8 @@ Android 7 ou plus récent ; Android 11 pour les conditions de couleur.
 1. Installez l'APK de la [dernière version](https://github.com/ZQZQ5/Helix-AutoClick/releases/latest),
    ouvrez Helix, puis touchez « Ouvrir les réglages ».
 2. Activez **Helix AutoClick** dans l'accessibilité : Android l'exige pour toucher l'écran à votre
-   place. Sous Android 13 et plus, il peut falloir d'abord autoriser les « paramètres restreints »
-   dans la fiche de l'appli.
+   place. Si Android répond que l'accès est refusé, touchez « Accès refusé ? » dans Helix : c'est
+   courant sous Android 13 et plus pour une appli installée hors du Play Store.
 3. Activez « Afficher le panneau », placez les curseurs, et démarrez.
 
 Helix ne lit l'écran que pour les curseurs réglés sur une couleur, et les boutons des autres applis

@@ -24,11 +24,13 @@ struct NoActions : Actions {
     void toggleRunning() override {}
     void toggleCompact() override {}
     void openServiceSettings() override {}
+    void openAppInfo() override {}
     void movePanel(Point) override {}
     void dropPanel() override {}
     void addCursor() override {}
     void removeCursor(int) override {}
     void moveCursor(int, Point) override {}
+    void moveSwipeEnd(int, Point) override {}
     void dropCursor(int) override {}
     void openColorPicker(int) override {}
     void closeColorPicker(std::optional<std::uint32_t>) override {}
@@ -50,6 +52,8 @@ struct NoPlatform : Platform {
     void watchScreen(bool) override {}
     void captureForPick() override {}
     void openServiceSettings() override {}
+    bool mayBlockAccess() const override { return true; }
+    void openAppInfo() override {}
     void hapticTick() override {}
     void openHome() override {}
     Version appVersion() const override { return {0, 1, 0}; }

@@ -25,6 +25,11 @@ Config defaultsFor(Language language) {
 }
 
 SurfaceId surfaceOf(int cursorId) { return kFirstCursorSurface + cursorId; }
+SurfaceId swipeSurfaceOf(int cursorId) { return kFirstSwipeSurface + cursorId; }
+bool isSwipeEnd(SurfaceId surface) { return surface >= kFirstSwipeSurface; }
+int cursorOf(SurfaceId surface) {
+    return surface - (isSwipeEnd(surface) ? kFirstSwipeSurface : kFirstCursorSurface);
+}
 
 }  // namespace
 
@@ -217,16 +222,20 @@ std::vector<WindowSpec> App::windows() const {
     if (!serviceConnected_ || screen_.w <= 0) return all;
     if (cursorsShown()) {
         const Size size = CursorView::windowSize(density_, config_.cursorSize);
-        for (const Cursor& cursor : config_.cursors) {
-            const Point at = onScreen(cursor, screen_);
+        const auto add = [&](SurfaceId surface, Point at, int cursor) {
             WindowSpec window;
-            window.surface = surfaceOf(cursor.id);
+            window.surface = surface;
             window.bounds = {std::floor(at.x) - std::floor(size.w / 2),
                              std::floor(at.y) - std::floor(size.h / 2), size.w, size.h};
             // En marche, les clics doivent traverser les curseurs pour atteindre l'appli dessous.
             window.touchable = !engine_.running();
-            if (engine_.running() && blursColorOf(cursor, at)) window.opacity = 0;
+            if (engine_.running() && blursColor(at, cursor)) window.opacity = 0;
             all.push_back(window);
+        };
+        for (const Cursor& cursor : config_.cursors) {
+            add(surfaceOf(cursor.id), onScreen(cursor, screen_), cursor.id);
+            // Au-dessus du départ : posée dessus, l'arrivée doit pouvoir s'en écarter.
+            if (cursor.swipes()) add(swipeSurfaceOf(cursor.id), swipeEnd(cursor, screen_), 0);
         }
     }
     if (overlayShown()) {
@@ -255,10 +264,15 @@ bool App::draw(SurfaceId surface, Canvas& canvas, float density, float fontScale
         case kPickerSurface: picker_.draw(canvas, metrics, state()); return false;
         default: break;
     }
-    const int id = surface - kFirstCursorSurface;
-    if (config_.find(id) == nullptr) return false;  // Supprimé, sa fenêtre va disparaître.
-    CursorView& view = cursorView(id);
-    if (feedback_.take(id)) view.pulse();
+    const int id = cursorOf(surface);
+    const Cursor* cursor = config_.find(id);
+    if (cursor == nullptr) return false;  // Supprimé, sa fenêtre va disparaître.
+    CursorView& view = cursorView(surface);
+    if (isSwipeEnd(surface)) {
+        view.pointTo(swipeEnd(*cursor, screen_) - onScreen(*cursor, screen_));
+    } else if (feedback_.take(id)) {
+        view.pulse();
+    }
     return view.draw(canvas, metrics, state(), dt);
 }
 
@@ -304,10 +318,11 @@ void App::touch(SurfaceId surface, TouchEvent event) {
             break;
         }
         default: {
-            const int id = surface - kFirstCursorSurface;
-            const Cursor* cursor = config_.find(id);
+            const Cursor* cursor = config_.find(cursorOf(surface));
             if (cursor == nullptr) return;
-            cursorView(id).touch(event, metrics, onScreen(*cursor, screen_));
+            cursorView(surface).touch(event, metrics,
+                                      isSwipeEnd(surface) ? swipeEnd(*cursor, screen_)
+                                                          : onScreen(*cursor, screen_));
             break;
         }
     }
@@ -349,6 +364,8 @@ void App::toggleCompact() {
 
 void App::openServiceSettings() { platform_->openServiceSettings(); }
 
+void App::openAppInfo() { platform_->openAppInfo(); }
+
 void App::movePanel(Point topLeft) {
     dock_.drag(topLeft);
     platform_->syncWindows();
@@ -372,10 +389,12 @@ void App::addCursor() {
 
 void App::removeCursor(int id) {
     if (!config_.removeCursor(id)) return;
-    cursors_.erase(id);
-    metrics_.erase(surfaceOf(id));
-    lastFrame_.erase(surfaceOf(id));
-    fingers_.erase(surfaceOf(id));
+    for (const SurfaceId surface : {surfaceOf(id), swipeSurfaceOf(id)}) {
+        cursors_.erase(surface);
+        metrics_.erase(surface);
+        lastFrame_.erase(surface);
+        fingers_.erase(surface);
+    }
     platform_->hapticTick();
     configChanged(true);
 }
@@ -385,6 +404,16 @@ void App::moveCursor(int id, Point center) {
     if (cursor == nullptr || screen_.w <= 0) return;
     cursor->position = {clampSafe(center.x / screen_.w, 0, 1), clampSafe(center.y / screen_.h, 0, 1)};
     platform_->syncWindows();
+    requestCursorFrames(id);
+}
+
+void App::moveSwipeEnd(int id, Point end) {
+    Cursor* cursor = config_.find(id);
+    if (cursor == nullptr || screen_.w <= 0) return;
+    const Point to{clampSafe(end.x / screen_.w, 0, 1), clampSafe(end.y / screen_.h, 0, 1)};
+    cursor->swipeBy = to - cursor->position;
+    platform_->syncWindows();
+    requestCursorFrames(id);
 }
 
 void App::dropCursor(int) {
@@ -469,19 +498,28 @@ void App::applyConfig(const Config& config, bool final) {
 UiState App::state() const {
     return {serviceConnected_, engine_.running(), animate_,        platform_->canCaptureScreen(),
             config_,           strings_,          &update_,
-            dock_.onRight()};
+            dock_.onRight(),   platform_->mayBlockAccess()};
 }
 
 std::vector<Point> App::cursorPoints() const {
     std::vector<Point> points;
     points.reserve(config_.cursors.size());
-    for (const Cursor& cursor : config_.cursors) points.push_back(onScreen(cursor, screen_));
+    for (const Cursor& cursor : config_.cursors) {
+        points.push_back(onScreen(cursor, screen_));
+        if (cursor.swipes()) points.push_back(swipeEnd(cursor, screen_));
+    }
     return points;
 }
 
-CursorView& App::cursorView(int id) {
+CursorView& App::cursorView(SurfaceId surface) {
     Actions& actions = *this;  // Héritage privé : la conversion doit se faire ici.
-    return cursors_.try_emplace(id, id, text_, actions).first->second;
+    const auto part = isSwipeEnd(surface) ? CursorView::Part::SwipeEnd : CursorView::Part::Start;
+    return cursors_.try_emplace(surface, cursorOf(surface), part, text_, actions).first->second;
+}
+
+void App::requestCursorFrames(int id) {
+    platform_->requestFrame(surfaceOf(id));
+    platform_->requestFrame(swipeSurfaceOf(id));  // Sans effet s'il ne glisse pas.
 }
 
 float App::panelUnit() const { return PanelView::unit(screen_, density_, config_.panelSize); }
@@ -511,11 +549,11 @@ bool App::cancelledByUs(SurfaceId surface, const TouchEvent& event) const {
            length(event.screen - finger->second.from) < kStillFinger * density_;
 }
 
-// Vrai si le dessin de ce curseur, posé en `at`, déborde sur le point où un autre lit l'écran.
-bool App::blursColorOf(const Cursor& cursor, Point at) const {
+// Vrai si un dessin posé en `at` déborde sur le point où un curseur lit l'écran.
+bool App::blursColor(Point at, int exceptCursor) const {
     const float reach = kMarkReach / 48 * CursorView::windowSize(density_, config_.cursorSize).w;
     return std::any_of(config_.cursors.begin(), config_.cursors.end(), [&](const Cursor& other) {
-        return other.id != cursor.id && other.enabled && other.color.rule != ColorRule::Off &&
+        return other.id != exceptCursor && other.enabled && other.color.rule != ColorRule::Off &&
                length(onScreen(other, screen_) - at) < reach;
     });
 }
@@ -585,7 +623,7 @@ void App::refresh() {
     for (const SurfaceId s : {kHomeSurface, kPanelSurface, kMenuSurface, kPickerSurface}) {
         platform_->requestFrame(s);
     }
-    for (const int id : visible) platform_->requestFrame(surfaceOf(id));
+    for (const int id : visible) requestCursorFrames(id);
     feedback_.setVisible(std::move(visible));
 }
 
@@ -594,7 +632,7 @@ void App::engineStopped() {
     platform_->syncWindows();
     platform_->requestFrame(kHomeSurface);
     platform_->requestFrame(kPanelSurface);
-    for (const int id : feedback_.visible()) platform_->requestFrame(surfaceOf(id));
+    for (const int id : feedback_.visible()) requestCursorFrames(id);
 }
 
 float App::frameTime(SurfaceId surface) {

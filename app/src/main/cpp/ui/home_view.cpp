@@ -1,5 +1,7 @@
 #include "ui/home_view.h"
 
+#include <sstream>
+
 #include "ui/icons.h"
 #include "ui/logo.h"
 #include "ui/painter.h"
@@ -17,6 +19,7 @@ constexpr float kToggleRow = 56;
 constexpr float kIntervalRow = 62;
 constexpr float kCardPadding = 16;
 constexpr float kButtonHeight = 50;
+constexpr float kHelpHeight = 44;
 constexpr float kGearButton = 40;
 
 // Le choix de langue, aux cotes du site.
@@ -46,12 +49,13 @@ struct Message {
 
 constexpr Message kUnauthorized{Text::UnauthorizedTitle, Text::UnauthorizedAccent,
                                 Text::UnauthorizedLead};
+constexpr Message kBlocked{Text::BlockedTitle, Text::BlockedAccent, Text::BlockedLead};
 constexpr Message kHidden{Text::HiddenTitle, Text::HiddenAccent, Text::HiddenLead};
 constexpr Message kReady{Text::ReadyTitle, Text::ReadyAccent, Text::ReadyLead};
 constexpr Message kRunning{Text::RunningTitle, Text::RunningAccent, Text::RunningLead};
 
-const Message& messageFor(const UiState& state) {
-    if (!state.serviceReady) return kUnauthorized;
+const Message& messageFor(const UiState& state, bool helping) {
+    if (!state.serviceReady) return helping ? kBlocked : kUnauthorized;
     if (state.running) return kRunning;
     return state.config.overlayVisible ? kReady : kHidden;
 }
@@ -94,14 +98,19 @@ HomeView::Layout HomeView::layoutAt(const Metrics& metrics, const UiState& state
     const float headerBottom = l.logo.bottom() + 10 * l.u;
 
     TextStyle headline = theme::display(kHeadline * l.su);
-    l.headline = text_.wrap(state.strings(messageFor(state).headline), headline, columnW);
+    const Message& message = messageFor(state, helping_);
+    l.headline = text_.wrap(state.strings(message.headline), headline, columnW);
     // Un mot plus large que la colonne ne se coupe pas : le titre se réduit.
     for (const std::string& line : l.headline) headline = scaledTo(columnW, line, headline);
     l.headlineSize = headline.size;
     std::size_t leadLines = 0;
     if (withLead) {
         const TextStyle style = theme::body(kLead * l.su);
-        l.lead = text_.wrap(state.strings(messageFor(state).lead), style, columnW);
+        std::istringstream paragraphs(state.strings(message.lead));
+        for (std::string paragraph; std::getline(paragraphs, paragraph);) {
+            const auto lines = text_.wrap(paragraph, style, columnW);
+            l.lead.insert(l.lead.end(), lines.begin(), lines.end());
+        }
         leadLines = l.lead.size();
         // La place du plus long message est réservée : rien ne saute en changeant d'état.
         if (state.serviceReady) {
@@ -126,7 +135,10 @@ HomeView::Layout HomeView::layoutAt(const Metrics& metrics, const UiState& state
         state.update && state.update->stage() != UpdateFlow::Stage::None && !announce_.open();
     const float updateH = offered ? std::max(kUpdateRow * l.u, 40 * l.su) : 0;
     const float updateGap = offered && !state.serviceReady ? 12 * l.u : 0;
-    const float blockH = headlineH + leadH + 22 * l.u + updateH + updateGap + actionH;
+    const float helpH = !state.serviceReady && state.mayBlockAccess
+                            ? std::max(kHelpHeight * l.u, 34 * l.su)
+                            : 0;
+    const float blockH = headlineH + leadH + 22 * l.u + updateH + updateGap + actionH + helpH;
 
     const float bottom = h - insets_.bottom - kGutter * l.u;
     l.fits = blockH <= bottom - headerBottom;
@@ -150,6 +162,7 @@ HomeView::Layout HomeView::layoutAt(const Metrics& metrics, const UiState& state
         const float buttonW = wide ? std::min(columnW, 260 * l.u) : columnW;
         l.updateRow = {columnX, actionTop, buttonW, updateH};
         l.authorize = {columnX, actionTop + updateH + updateGap, buttonW, actionH};
+        l.help = {columnX, l.authorize.bottom(), buttonW, helpH};
         return l;
     }
     l.updateRow = {columnX, actionTop, columnW, updateH};
@@ -168,6 +181,10 @@ HomeView::Layout HomeView::layout(const Metrics& metrics, const UiState& state) 
     Layout l = layoutAt(metrics, state, 1, true);
     // Petite fenêtre (écran partagé, vieux téléphone) : on retire l'explication, puis on
     // réduit l'ensemble, plutôt que de couper les commandes.
+    // Comment débloquer l'accès se garde plus longtemps, tant que cela reste lisible.
+    for (float shrink = 0.92f; helping_ && !l.fits && shrink > 0.6f; shrink -= 0.08f) {
+        l = layoutAt(metrics, state, shrink, true);
+    }
     for (float shrink = 1; !l.fits && shrink > 0.45f; shrink -= 0.08f) {
         l = layoutAt(metrics, state, shrink, false);
     }
@@ -177,6 +194,7 @@ HomeView::Layout HomeView::layout(const Metrics& metrics, const UiState& state) 
 HomeView::Button HomeView::hit(Point p, const Layout& l) const {
     if (l.updateRow.contains(p)) return Button::Update;
     if (l.authorize.contains(p)) return Button::Authorize;
+    if (l.help.contains(p)) return Button::Help;
     if (l.intervalRow.contains(p)) return Button::Interval;
     if (l.toggleRow.contains(p)) return Button::Toggle;
     if (l.languagesTouch.contains(p)) {
@@ -204,6 +222,7 @@ bool HomeView::draw(Canvas& canvas, const Metrics& metrics, const UiState& state
         language_.step(dt);
     }
 
+    if (state.serviceReady) helping_ = false;
     const bool announced = announce_.follow(state);
     const Layout l = layout(metrics, state);
     canvas.clear(theme::kBackground);
@@ -215,7 +234,7 @@ bool HomeView::draw(Canvas& canvas, const Metrics& metrics, const UiState& state
     }
     drawLanguages(canvas, l);
 
-    const Message& message = messageFor(state);
+    const Message& message = messageFor(state, helping_);
     float y = l.headlineTop;
     for (const std::string& line : l.headline) {
         text_.drawAccented(canvas, line, state.strings(message.accent),
@@ -235,6 +254,7 @@ bool HomeView::draw(Canvas& canvas, const Metrics& metrics, const UiState& state
         drawCard(canvas, l, state);
     } else {
         drawAuthorize(canvas, l, state.strings);
+        if (l.help.h > 0) drawHelp(canvas, l, state.strings);
     }
     bool moving = lit_.moving() || switch_.moving() || active_.moving() || language_.moving();
     if (l.updateRow.h > 0) {
@@ -298,7 +318,7 @@ void HomeView::drawAuthorize(Canvas& canvas, const Layout& l, const Strings& str
     canvas.roundRect(l.authorize, theme::kRadiusLg * l.u,
                      pressed_ == Button::Authorize ? theme::kBlueLow : theme::kBlue);
     // Le libellé et sa flèche sont centrés ensemble, comme sur les boutons du site.
-    const std::string label = strings(Text::OpenServiceSettings);
+    const std::string label = strings(helping_ ? Text::OpenAppInfo : Text::OpenServiceSettings);
     const float gap = 11 * l.su;
     const float icon = 9 * l.su;
     const TextStyle style = scaledTo(l.authorize.w - 2 * kCardPadding * l.u - gap - icon, label,
@@ -312,6 +332,15 @@ void HomeView::drawAuthorize(Canvas& canvas, const Layout& l, const Strings& str
     canvas.line({tip.x - icon, tip.y + icon}, tip, stroke, theme::kWhite);
     canvas.line({tip.x - icon * 0.78f, tip.y}, tip, stroke, theme::kWhite);
     canvas.line({tip.x, tip.y + icon * 0.78f}, tip, stroke, theme::kWhite);
+}
+
+void HomeView::drawHelp(Canvas& canvas, const Layout& l, const Strings& strings) {
+    const std::string label = strings(helping_ ? Text::Back : Text::AccessDenied);
+    const TextStyle style =
+        scaledTo(l.help.w - 2 * kCardPadding * l.u, label, theme::strong(14.5f * l.su));
+    const Point c = l.help.center();
+    text_.draw(canvas, label, style, {c.x, c.y + kCapsDrop * style.size},
+               pressed_ == Button::Help ? theme::kText : theme::kBlueHigh, Align::Center);
 }
 
 void HomeView::drawCard(Canvas& canvas, const Layout& l, const UiState& state) {
@@ -430,7 +459,10 @@ void HomeView::touch(const TouchEvent& event, const Metrics& metrics, const UiSt
                     break;
                 case Button::Toggle: actions_.toggleOverlay(); break;
                 case Button::Interval: actions_.openMenu(); break;
-                case Button::Authorize: actions_.openServiceSettings(); break;
+                case Button::Authorize:
+                    if (helping_) actions_.openAppInfo(); else actions_.openServiceSettings();
+                    break;
+                case Button::Help: helping_ = !helping_; break;
                 case Button::French: choose(Language::French); break;
                 case Button::English: choose(Language::English); break;
                 case Button::None: break;

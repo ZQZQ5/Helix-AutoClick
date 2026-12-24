@@ -76,7 +76,8 @@ void addWaitRows(std::vector<Row>& rows, const UiState& state, Navigator& naviga
 }
 
 void addTimingRows(std::vector<Row>& rows, const UiState& state, Navigator& navigator,
-                   const Timing& timing, bool withInterval, const FindTiming& find) {
+                   const Timing& timing, bool withInterval, bool withPress,
+                   const FindTiming& find) {
     const Strings& t = state.strings;
     if (withInterval) {
         addWaitRows(rows, state, navigator, Text::Interval, Text::HintInterval, timing.interval,
@@ -86,14 +87,17 @@ void addTimingRows(std::vector<Row>& rows, const UiState& state, Navigator& navi
                                       : WaitRef{};
                     });
     }
-    NumberSpec press{Text::PressDuration, Text::HintPress, {Unit::Milliseconds, Unit::Seconds},
-                     timing.press, kMaxPressMs, {}};
-    press.store = [find](Config& next, Duration value) {
-        if (Timing* target = find(next)) target->press = value;
-    };
-    rows.push_back(numberRow(state, navigator,
-                             timing.press.ms == 0 ? t(Text::Automatic) : t.duration(timing.press),
-                             std::move(press)));
+    if (withPress) {
+        NumberSpec press{Text::PressDuration, Text::HintPress, {Unit::Milliseconds, Unit::Seconds},
+                         timing.press, kMaxPressMs, {}};
+        press.store = [find](Config& next, Duration value) {
+            if (Timing* target = find(next)) target->press = value;
+        };
+        rows.push_back(numberRow(
+            state, navigator,
+            timing.press.ms == 0 ? t(Text::Automatic) : t.duration(timing.press),
+            std::move(press)));
+    }
 
     NumberSpec count{Text::ClickCount, Text::HintCount, {}, {timing.clickLimit, Unit::Milliseconds},
                      kMaxClickLimit, {}};

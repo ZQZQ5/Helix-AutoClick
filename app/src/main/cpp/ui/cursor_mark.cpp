@@ -95,4 +95,26 @@ void drawCursorMark(Canvas& canvas, TextEngine& text, Point center, float u,
     if (mark.number > 0) drawNumber(canvas, text, center, radius + rimWidth / 2, u, mark, alpha);
 }
 
+void drawSwipeEnd(Canvas& canvas, TextEngine& text, Point center, float u, const CursorMark& mark,
+                  Point direction, float running, float grabbed) {
+    const float alpha = mark.faded ? kFadedAlpha : 1.f;
+    const float radius = (kRadius - kRunningShrink * running + kGrabbedGrowth * grabbed) * u;
+    const float rimWidth = (kStroke + 2 * kRim) * u;
+    canvas.circle(center, radius, theme::kBackground.fade(0.55f * alpha));
+    canvas.ring(center, radius, rimWidth, rimOf(mark.ring).fade(alpha));
+    canvas.ring(center, radius, kStroke * u, mark.ring.fade(alpha));
+
+    const float far = length(direction);
+    const Point ahead = far > 0 ? direction * (1 / far) : Point{0, -1};
+    const Point side{-ahead.y, ahead.x};
+    const float reach = radius * 0.45f;
+    const Point tip = center + ahead * reach;
+    const Color ink = mark.ring.fade(alpha);
+    canvas.line(center - ahead * reach, tip, kStroke * u, ink);
+    canvas.line(tip - (ahead - side) * (reach * 0.8f), tip, kStroke * u, ink);
+    canvas.line(tip - (ahead + side) * (reach * 0.8f), tip, kStroke * u, ink);
+
+    if (mark.number > 0) drawNumber(canvas, text, center, radius + rimWidth / 2, u, mark, alpha);
+}
+
 }  // namespace helix

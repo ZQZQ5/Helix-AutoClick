@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 #include "core/config.h"
@@ -12,12 +13,13 @@ namespace helix {
 
 using Millis = std::chrono::milliseconds;
 
-// Un appui dans un geste.
+// Un appui ou un glissement dans un geste.
 struct Stroke {
     int cursorId = 0;
     Point at;          // En pixels d'écran.
     Millis start{0};   // Depuis le début du geste.
-    Millis press{1};
+    Millis press{1};   // Durée du glissement, si c'en est un.
+    std::optional<Point> to{};  // Où finit le glissement ; vide = appui sur place.
 
     Millis end() const { return start + press; }
 };

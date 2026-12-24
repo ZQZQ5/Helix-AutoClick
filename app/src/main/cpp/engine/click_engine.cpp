@@ -205,12 +205,13 @@ void ClickEngine::stopByItself(Lock& lock) {
 
 ClickEngine::Clock::time_point ClickEngine::nextEvent() const {
     auto next = Clock::now() + kMaxWait;
+    const auto consider = [&next](Clock::time_point at) { next = std::min(next, at); };
     if (!running_) return next;
-    if (flight_) next = std::min(next, flight_->deadline);
+    if (flight_) consider(flight_->deadline);
     if (held_) return next;
-    if (const auto due = planner_.nextDirectDue()) next = std::min(next, std::max(*due, pausedUntil_));
+    if (const auto due = planner_.nextDirectDue()) consider(std::max(*due, pausedUntil_));
     if (flight_) return next;
-    if (const auto due = planner_.nextDue()) next = std::min(next, std::max(*due, fingersFrom()));
+    if (const auto due = planner_.nextDue()) consider(std::max(*due, fingersFrom()));
     return next;
 }
 

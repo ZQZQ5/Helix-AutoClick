@@ -72,6 +72,10 @@ void visitCursor(auto& file, auto& cursor) {
     file.flag("color_recheck", cursor.color.recheck);
     file.flag("color_chosen", cursor.color.chosen);
     file.choice("method", cursor.method, kLastClickMethod);
+    file.choice("motion", cursor.motion, kLastMotion);
+    file.offset("swipe_x", cursor.swipeBy.x);
+    file.offset("swipe_y", cursor.swipeBy.y);
+    file.duration("swipe", cursor.swipeTime, kMaxPressMs);
     file.color("tint", cursor.tint);
 }
 
@@ -87,6 +91,7 @@ public:
     void fraction(const std::string& key, float value) {
         line(key, std::to_string(std::lround(value * kFractionScale)));
     }
+    void offset(const std::string& key, float value) { fraction(key, value); }
     void color(const std::string& key, std::uint32_t rgb) {
         char hex[7];
         std::snprintf(hex, sizeof hex, "%06X", static_cast<unsigned>(rgb & 0xFFFFFF));
@@ -130,12 +135,9 @@ public:
         std::int64_t read = 0;
         if (parse(key, 10, read)) value = read != 0;
     }
-    void fraction(const std::string& key, float& value) const {
-        std::int64_t read = 0;
-        if (!parse(key, 10, read)) return;
-        value = static_cast<float>(std::clamp<std::int64_t>(read, 0, kFractionScale)) /
-                static_cast<float>(kFractionScale);
-    }
+    void fraction(const std::string& key, float& value) const { scaled(key, value, 0); }
+    // Comme une fraction, mais dans les deux sens.
+    void offset(const std::string& key, float& value) const { scaled(key, value, -kFractionScale); }
     void color(const std::string& key, std::uint32_t& rgb) const {
         std::int64_t read = 0;
         if (parse(key, 16, read)) {
@@ -160,6 +162,12 @@ public:
     }
 
 private:
+    void scaled(const std::string& key, float& value, std::int64_t lo) const {
+        std::int64_t read = 0;
+        if (!parse(key, 10, read)) return;
+        value = static_cast<float>(std::clamp<std::int64_t>(read, lo, kFractionScale)) /
+                static_cast<float>(kFractionScale);
+    }
     bool parse(const std::string& key, int base, std::int64_t& value) const {
         const auto it = section_.find(key);
         if (it == section_.end()) return false;

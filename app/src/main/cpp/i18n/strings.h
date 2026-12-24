@@ -30,6 +30,21 @@ namespace helix {
     X(RunningLead, "Masquer le panneau arrête aussi les clics.",                                  \
       "Hiding the panel also stops the clicks.")                                                  \
     X(OpenServiceSettings, "Ouvrir les réglages", "Open settings")                                \
+    X(AccessDenied, "Accès refusé ?", "Access denied?")                                           \
+    X(BlockedTitle, "Débloquez l'accès.", "Unblock access.")                                      \
+    X(BlockedAccent, "accès", "access")                                                           \
+    /* Une étape par ligne. */                                                                    \
+    X(BlockedLead,                                                                                \
+      "1. Essayez une fois d'activer Helix, puis fermez le refus.\n"                              \
+      "2. Dans la fiche de l'appli, touchez les trois points en haut à droite, puis "             \
+      "«\u00A0Autoriser les paramètres restreints\u00A0».\n"                                      \
+      "3. Revenez ici, puis ouvrez les réglages pour activer Helix.",                             \
+      "1. Try to turn Helix on once, then close the refusal.\n"                                   \
+      "2. On the app info page, tap the three dots at the top right, then "                       \
+      "“Allow restricted settings”.\n"                                                            \
+      "3. Come back here, then open settings to turn Helix on.")                                  \
+    X(OpenAppInfo, "Ouvrir la fiche de l'appli", "Open app info")                                 \
+    X(Back, "Retour", "Back")                                                                     \
     X(QuickSettings, "Réglages rapides", "Quick settings")                                        \
     X(ShowPanel, "Afficher le panneau", "Show panel")                                             \
     /* Menu : page générale */                                                                    \
@@ -106,6 +121,17 @@ namespace helix {
       "Safer, but 3 clicks per second at most.")                                            \
     X(ColorNeedsNewerAndroid, "Cette condition demande Android 11 ou plus récent.",               \
       "This condition needs Android 11 or later.")                                                \
+    X(Motion, "Geste", "Gesture")                                                                 \
+    X(MotionLabel, "Action", "Action")                                                            \
+    X(MotionTap, "Toucher", "Tap")                                                                \
+    X(MotionSwipe, "Glisser", "Swipe")                                                            \
+    X(SwipeTime, "Durée du glissement", "Swipe duration")                                         \
+    X(HintSwipe, "Plus court, plus rapide", "Shorter is faster")                                  \
+    X(SwipeNote,                                                                                  \
+      "Déplacez la flèche sur l'écran pour choisir l'arrivée. "                                   \
+      "Bouger le curseur déplace tout le glissement.",                                            \
+      "Drag the arrow on the screen to choose where it ends. "                                    \
+      "Moving the cursor moves the whole swipe.")                                                 \
     X(Method, "Façon de cliquer", "How to click")                                                 \
     X(MethodLabel, "Méthode", "Method")                                                           \
     X(MethodFinger, "Doigt simulé", "Fake finger")                                                \

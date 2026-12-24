@@ -32,7 +32,7 @@ std::vector<Row> GeneralPage::rows(const UiState& state) {
     std::vector<Row> rows;
     if (state.update && state.update->pending()) addNewVersion(rows, state);
     rows.push_back(section(state.strings(Text::AllCursors)));
-    addTimingRows(rows, state, navigator_, state.config.timing, true,
+    addTimingRows(rows, state, navigator_, state.config.timing, true, true,
                   [](Config& next) { return &next.timing; });
     addCursors(rows, state);
     addYourFinger(rows, state);

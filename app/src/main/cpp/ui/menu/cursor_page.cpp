@@ -49,7 +49,8 @@ std::vector<Row> CursorPage::rows(const UiState& state) {
 
     addTrigger(rows, cursor, state);
     addTiming(rows, cursor, state);
-    addMethod(rows, cursor, state);
+    addMotion(rows, cursor, state);
+    if (!cursor.swipes()) addMethod(rows, cursor, state);  // Un bouton ne sait pas glisser.
     addColor(rows, cursor, state);
     addAppearance(rows, cursor, state);
     if (state.config.cursors.size() > 1) {
@@ -103,10 +104,28 @@ void CursorPage::addTiming(std::vector<Row>& rows, const Cursor& cursor, const U
     if (!cursor.ownTiming) return;
     // Un suiveur clique quand l'autre a cliqué : un intervalle n'aurait pas de sens.
     addTimingRows(rows, state, navigator_, cursor.timing, cursor.trigger == Trigger::Interval,
-                  [id = id_](Config& next) {
+                  !cursor.swipes(), [id = id_](Config& next) {
                       Cursor* c = next.find(id);
                       return c ? &c->timing : nullptr;
                   });
+}
+
+void CursorPage::addMotion(std::vector<Row>& rows, const Cursor& cursor, const UiState& state) {
+    const Strings& t = state.strings;
+    rows.push_back(section(t(Text::Motion)));
+    rows.push_back(choice(
+        t(Text::MotionLabel), {t(Text::MotionTap), t(Text::MotionSwipe)},
+        static_cast<int>(cursor.motion),
+        onCursor(id_, [](Cursor& c, int motion) { c.setMotion(static_cast<Motion>(motion)); })));
+    if (!cursor.swipes()) return;
+    rows.push_back(numberRow(
+        state, navigator_, t.duration(cursor.swipeTime),
+        {Text::SwipeTime, Text::HintSwipe, {Unit::Milliseconds, Unit::Seconds}, cursor.swipeTime,
+         kMaxPressMs, onCursor(id_, [](Cursor& c, Duration time) {
+             time.ms = std::max(time.ms, kMinSwipeMs);
+             c.swipeTime = time;
+         })}));
+    rows.push_back(note(t(Text::SwipeNote)));
 }
 
 void CursorPage::addMethod(std::vector<Row>& rows, const Cursor& cursor, const UiState& state) {

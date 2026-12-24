@@ -8,6 +8,7 @@ import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Typeface;
+import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
@@ -18,7 +19,8 @@ import java.io.File;
 
 /** Seul point de passage entre Android et le C++ (voir android/jni_bridge.cpp). */
 final class NativeBridge {
-    // Mêmes valeurs que dans app/platform.h. Les curseurs commencent à FIRST_CURSOR.
+    // Mêmes valeurs que dans app/platform.h. Les curseurs commencent à FIRST_CURSOR,
+    // suivis, bien plus loin, des arrivées de leurs glissements.
     static final int HOME = 0;
     static final int PANEL = 1;
     static final int MENU = 2;
@@ -205,6 +207,13 @@ final class NativeBridge {
 
     static void openServiceSettings() {
         context.startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+    }
+
+    /** « Autoriser les paramètres restreints » s'y trouve, dans le menu en haut à droite. */
+    static void openAppInfo() {
+        context.startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.fromParts("package", context.getPackageName(), null))
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
     }
 

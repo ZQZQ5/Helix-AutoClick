@@ -65,7 +65,11 @@ bool CursorView::draw(Canvas& canvas, const Metrics& metrics, const UiState& sta
 
     drawPulse(canvas, center, u, pulse_.value());
     if (holding && state.animate) drawHold(canvas, center, u, heldFor_);
-    drawCursorMark(canvas, text_, center, u, mark, active_.value(), grabbed_.value());
+    if (part_ == Part::Start) {
+        drawCursorMark(canvas, text_, center, u, mark, active_.value(), grabbed_.value());
+    } else {
+        drawSwipeEnd(canvas, text_, center, u, mark, direction_, active_.value(), grabbed_.value());
+    }
 
     // En dernier : ouvrir les réglages peut modifier tout ce que `state` désigne.
     if (holding && heldFor_ >= kHoldSeconds) {
@@ -90,7 +94,12 @@ void CursorView::touch(const TouchEvent& event, const Metrics& metrics, Point ce
         case TouchAction::Move:
             if (!touching_ || opened_) break;
             if (length(event.screen - grabScreen_) > kDragSlop * metrics.density) dragging_ = true;
-            if (dragging_) actions_.moveCursor(id_, event.screen + grabOffset_);
+            if (!dragging_) break;
+            if (part_ == Part::Start) {
+                actions_.moveCursor(id_, event.screen + grabOffset_);
+            } else {
+                actions_.moveSwipeEnd(id_, event.screen + grabOffset_);
+            }
             break;
 
         case TouchAction::Up:

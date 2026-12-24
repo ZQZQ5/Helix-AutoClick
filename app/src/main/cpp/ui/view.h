@@ -41,6 +41,8 @@ struct UiState {
     const UpdateFlow* update = nullptr;
     // Le bord où se trouve vraiment le panneau : il s'écarte des curseurs qu'il couvrirait.
     bool panelOnRight = true;
+    // Android 13 et plus : l'accessibilité peut être refusée à une appli installée hors magasin.
+    bool mayBlockAccess = false;
 };
 
 // Tout ce qu'une vue peut demander.
@@ -56,6 +58,7 @@ public:
     virtual void toggleRunning() = 0;
     virtual void toggleCompact() = 0;
     virtual void openServiceSettings() = 0;
+    virtual void openAppInfo() = 0;  // La fiche de Helix, où débloquer l'accès.
     virtual void movePanel(Point topLeft) = 0;
     virtual void dropPanel() = 0;
 
@@ -63,6 +66,7 @@ public:
     virtual void addCursor() = 0;
     virtual void removeCursor(int id) = 0;
     virtual void moveCursor(int id, Point center) = 0;  // En pixels d'écran.
+    virtual void moveSwipeEnd(int id, Point end) = 0;   // Idem.
     virtual void dropCursor(int id) = 0;
     // Ouvre la pipette sur l'écran figé, à partir de la couleur sous le curseur, pour sa
     // condition de couleur. Sans effet si UiState::canReadColors est faux.

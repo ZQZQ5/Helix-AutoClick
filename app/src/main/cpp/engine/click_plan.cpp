@@ -11,12 +11,16 @@ std::pair<Millis, Millis> bounds(const Duration& wait, const Spread& spread) {
     return {Millis{std::min(wait.ms, other)}, Millis{std::max(wait.ms, other)}};
 }
 
+Point pixel(Point fraction, Size screen) {
+    return {clampSafe(fraction.x * screen.w, 0, screen.w - 1),
+            clampSafe(fraction.y * screen.h, 0, screen.h - 1)};
+}
+
 }  // namespace
 
-Point onScreen(const Cursor& cursor, Size screen) {
-    return {clampSafe(cursor.position.x * screen.w, 0, screen.w - 1),
-            clampSafe(cursor.position.y * screen.h, 0, screen.h - 1)};
-}
+Point onScreen(const Cursor& cursor, Size screen) { return pixel(cursor.position, screen); }
+
+Point swipeEnd(const Cursor& cursor, Size screen) { return pixel(cursor.swipeTo(), screen); }
 
 ClickPlan makePlan(const Config& config, Size screen) {
     ClickPlan plan;
@@ -35,6 +39,11 @@ ClickPlan makePlan(const Config& config, Size screen) {
             bounds(cursor.afterDelay, cursor.delaySpread);
         entry.color = cursor.color;
         entry.method = cursor.method;
+        if (cursor.swipes()) {
+            entry.method = ClickMethod::Finger;  // Un bouton ne sait pas glisser.
+            entry.press = Millis{std::max(cursor.swipeTime.ms, kMinSwipeMs)};
+            entry.to = swipeEnd(cursor, screen);
+        }
     }
     return plan;
 }

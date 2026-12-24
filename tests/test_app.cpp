@@ -698,6 +698,45 @@ TEST(neighboursDoNotHideAWatchedColor) {
     CHECK_EQ(cursors[2].opacity, 100);
 }
 
+TEST(swipesFollowTheirArrow) {
+    Config config = Fixture::visible();
+    config.timing.interval = {20, Unit::Milliseconds};
+    Cursor& cursor = config.cursors.front();
+    cursor.position = {0.5f, 0.75f};
+    cursor.setMotion(Motion::Swipe);
+    cursor.swipeTime = {30, Unit::Milliseconds};
+    Fixture f(config);
+    const SurfaceId start = kFirstCursorSurface + 1;
+    const SurfaceId end = kFirstSwipeSurface + 1;
+    CHECK(f.window(end) != nullptr);
+    if (!f.window(end)) return;
+
+    // La flèche se déplace seule ; le curseur emmène les deux.
+    f.drag(end, {200, 900});
+    CHECK(length(f.window(end)->bounds.center() - Point{200, 900}) < 3);
+    CHECK(length(f.window(start)->bounds.center() - Point{540, 1800}) < 3);
+    f.drag(start, {640, 1900});
+    CHECK(length(f.window(end)->bounds.center() - Point{300, 1000}) < 3);
+    CHECK(f.saved().cursors.front().swipes());
+    CHECK(length(f.saved().cursors.front().swipeTo() - Point{300.f / 1080, 1000.f / 2400}) < 0.01f);
+
+    f.tapPanel(kRun);
+    std::this_thread::sleep_for(500ms);
+    CHECK(f.window(end) != nullptr && !f.window(end)->touchable);
+    f.tapPanel(kRun);
+    const std::vector<Stroke> strokes = f.platform->strokes();
+    CHECK(!strokes.empty());
+    for (const Stroke& stroke : strokes) {
+        CHECK(stroke.to.has_value());
+        CHECK(length(stroke.at - Point{640, 1900}) < 3);
+        CHECK(length(stroke.to.value_or(Point{}) - Point{300, 1000}) < 3);
+    }
+
+    // En mode mini, ni curseur ni flèche.
+    f.tapPanel(kLogo);
+    CHECK(f.window(end) == nullptr);
+}
+
 TEST(directClicksNeverUseTheScreen) {
     Config config = Fixture::visible();
     config.cursors.front().method = ClickMethod::Direct;

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <optional>
 #include <vector>
 
 #include "core/config.h"
@@ -20,12 +21,14 @@ struct CursorPlan {
     Millis afterDelayUpTo{0};
     ColorCondition color{};
     ClickMethod method = ClickMethod::Finger;
+    std::optional<Point> to{};  // Arrivée d'un glissement, qui dure `press`.
 };
 
 using ClickPlan = std::vector<CursorPlan>;
 
 // Position en pixels, toujours à l'intérieur de l'écran.
 Point onScreen(const Cursor& cursor, Size screen);
+Point swipeEnd(const Cursor& cursor, Size screen);
 
 // Un curseur désactivé n'y figure pas.
 ClickPlan makePlan(const Config& config, Size screen);

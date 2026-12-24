@@ -352,6 +352,37 @@ TEST(aCaptureFromBeforeARotationIsIgnored) {
 
 // ==== Planner : cadence ====
 
+TEST(swipesGoFromStartToEnd) {
+    Config config;
+    Cursor& swipe = config.cursors.front();
+    swipe.position = {0.5f, 0.75f};
+    swipe.setMotion(Motion::Swipe);
+    swipe.swipeBy = {0.25f, -0.5f};
+    swipe.swipeTime = {300, Unit::Milliseconds};
+    swipe.method = ClickMethod::Direct;  // Gardé en mémoire, mais un bouton ne sait pas glisser.
+    config.addCursor({0.25f, 0.25f});
+    const ClickPlan plan = makePlan(config, {1000, 2000});
+    CHECK(plan[0].method == ClickMethod::Finger);
+    CHECK(!plan[1].to);
+
+    Planner p;
+    p.start(plan, at(0));
+    CHECK(p.planDirect(at(0)).empty());
+    int swipes = 0;
+    for (const Stroke& stroke : p.plan(at(0))) {
+        CHECK_EQ(stroke.to.has_value(), stroke.cursorId == 1);
+        if (!stroke.to) continue;
+        ++swipes;
+        CHECK(stroke.at == (Point{500, 1500}));
+        CHECK(*stroke.to == (Point{750, 500}));
+        CHECK_EQ(stroke.press.count(), 300);
+    }
+    CHECK(swipes >= 1);
+
+    config.cursors.front().swipeTime = {0, Unit::Milliseconds};
+    CHECK_EQ(makePlan(config, {1000, 2000})[0].press.count(), kMinSwipeMs);
+}
+
 TEST(pressDefaultsFollowTheInterval) {
     const auto pressFor = [](Millis interval, Millis press) {
         Planner p;
@@ -1301,7 +1332,8 @@ public:
 
     std::function<Answer(int id)> answer = [](int) { return Answer{4ms, DirectResult::Clicked}; };
     // Durée jouée d'un geste avant que l'utilisateur ne l'annule ; vide = jusqu'au bout.
-    std::function<std::optional<Millis>(Millis length)> cancel = [](Millis) { return std::nullopt; };
+    std::function<std::optional<Millis>(Millis length)> cancel =
+        [](Millis) { return std::nullopt; };
     Millis cancelPause{400};
     std::vector<Tap> taps;
     std::vector<std::pair<int, Time>> asked;
@@ -2195,6 +2227,24 @@ TEST(engineGivesUpWhenRefused) {
     CHECK(b.eventually([&] { return b.gestures() > 12; }));
 }
 
+TEST(stoppingDuringTheLastRefusalStaysSilent) {
+    std::atomic<ClickEngine*> self{nullptr};
+    std::atomic<int> calls{0};
+    std::atomic<int> stops{0};
+    ClickEngine engine(
+        [&](const Gesture&) {
+            if (++calls == 10) self.load()->stop();
+            return false;
+        },
+        [](const DirectClick&) {}, [&] { ++stops; });
+    self = &engine;
+    engine.start({cursor(1, 20ms)});
+    for (int i = 0; i < 300 && calls < 10; ++i) std::this_thread::sleep_for(10ms);
+    std::this_thread::sleep_for(50ms);
+    CHECK_EQ(calls.load(), 10);
+    CHECK_EQ(stops.load(), 0);  // L'utilisateur a déjà arrêté : rien à lui annoncer.
+}
+
 TEST(engineRunsFlatOutAtZero) {
     Bench b;
     b.realistic = true;
@@ -2406,7 +2456,9 @@ TEST(concurrentCallsAreSafe) {
             for (int i = 0; i < 1500; ++i) {
                 switch (random() % 10) {
                     case 0: engine.start({cursor(1, 0ms), cursor(2, 5ms, 0ms, 3)}); break;
-                    case 7: engine.start({direct(1, 0ms), direct(2, 3ms, 5), follower(3, 1)}); break;
+                    case 7:
+                        engine.start({direct(1, 0ms), direct(2, 3ms, 5), follower(3, 1)});
+                        break;
                     case 8: engine.onUserTouch(); break;
                     case 9: engine.setTouchPause(Millis{random() % 3}); break;
                     case 1: engine.stop(); break;
