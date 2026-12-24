@@ -1,0 +1,50 @@
+# Helix-AutoClick
+
+Un autoclicker Android à plusieurs curseurs, dans le style de [helix.kim](https://helix.kim).
+Le moteur, l'interface et le rendu sont écrits en C++ ; le Java se limite à ce qu'Android impose.
+
+## Ce qu'il fait
+
+- **Plusieurs curseurs** en même temps, y compris dans deux applis en écran scindé.
+- **Chaque curseur se règle à part** : maintenez-le pour ouvrir ses réglages.
+  - Intervalle libre, de 0 ms à plusieurs heures, fixe ou au hasard entre deux valeurs.
+  - Cliquer seulement après un autre curseur, avec un délai fixe ou au hasard.
+  - Cliquer seulement si une couleur est présente, ou absente, avec une pipette à loupe.
+  - Durée d'appui, nombre de clics, couleur du curseur.
+- **Panneau flottant** par-dessus les autres applis, repliable en une petite pastille.
+- **Français et anglais.** Tous les réglages sont conservés après un redémarrage.
+
+## Installer
+
+Android 7 ou plus récent ; Android 11 pour les conditions de couleur.
+
+1. Installez l'APK, ouvrez Helix, puis touchez « Ouvrir les réglages ».
+2. Activez **Helix AutoClick** dans l'accessibilité : Android l'exige pour toucher l'écran à votre
+   place. Sous Android 13 et plus, il peut falloir d'abord autoriser les « paramètres restreints »
+   dans la fiche de l'appli.
+3. Activez « Afficher le panneau », placez les curseurs, et démarrez.
+
+Helix ne regarde l'écran que pour les curseurs réglés sur une couleur, et n'enregistre aucune image.
+
+## Compiler
+
+Il faut le SDK Android 36, CMake 3.22.1, le NDK 26.3 et un JDK 17 ou plus récent.
+
+```
+./gradlew assembleDebug
+```
+
+Le C++ se teste aussi sur PC, sans téléphone :
+
+```
+cmake -S tests -B build/tests && cmake --build build/tests
+ctest --test-dir build/tests -j 6
+```
+
+L'organisation du code et la façon d'ajouter un réglage sont décrites dans
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Les nouveautés de chaque version sont dans le
+[journal des modifications](CHANGELOG.md).
+
+## Licences
+
+Les polices Inter et JetBrains Mono sont incluses sous la SIL Open Font License 1.1.
