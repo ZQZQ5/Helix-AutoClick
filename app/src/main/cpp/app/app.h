@@ -117,6 +117,9 @@ private:
     void trackFinger(SurfaceId surface, const TouchEvent& event);
     bool cancelledByUs(SurfaceId surface, const TouchEvent& event) const;
     bool blursColor(Point at, int exceptCursor) const;
+    bool pathsShown() const;
+    bool pathsBlurColor() const;
+    void drawPaths(Canvas& canvas) const;
     void placePanel(bool animate);
     // Les curseurs actifs, sauf ceux que le panneau couvre malgré tout : Helix ne doit jamais
     // cliquer sur lui-même.

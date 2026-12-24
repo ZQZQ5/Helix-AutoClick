@@ -239,7 +239,7 @@ TEST(update_check) {
         CHECK(f.row(Text::CheckUpdates).current == 1);
         const Host::Layout l = f.layout();
         CHECK(l.rows.back().row.kind == Row::Kind::Note);  // Tout en bas de la page.
-        CHECK_EQ(l.rows.back().row.label, Strings(language)(Text::CheckUpdatesNote, "0.3.0"));
+        CHECK_EQ(l.rows.back().row.label, f.t(Text::CheckUpdatesNote));
         CHECK_EQ(l.rows[l.rows.size() - 3].row.label, f.t(Text::Updates));
         f.tap(Text::CheckUpdates);
         CHECK(!f.config().checkUpdates);
@@ -248,14 +248,36 @@ TEST(update_check) {
     }
 }
 
+TEST(installed_version_shows_its_notes) {
+    for (const Language language : kBoth) {
+        Fixture f(1, language);
+        for (const Version version : {Version{0, 0, 2}, Version{0, 0, 3}}) {
+            f.update.emplace(version);
+            f.openGeneral();
+            const std::string name = "Helix " + toString(version);
+            CHECK_EQ(f.layout().rows.front().row.label, name);
+            f.tapAt(f.layout().rows.front().zones.front().center());
+            CHECK_EQ(f.title(), name);
+            CHECK(f.layout().rows.size() >= 2u);
+            CHECK(!f.has(Text::NoNotes));
+        }
+        f.update.emplace(Version{9, 9, 9});  // Une version d'essai, absente du journal.
+        f.openGeneral();
+        f.tapAt(f.layout().rows.front().zones.front().center());
+        CHECK(f.has(Text::NoNotes));
+    }
+}
+
 TEST(new_version_comes_first) {
     for (const Language language : kBoth) {
         Fixture f(2, language);
         CHECK(!f.has(Text::NewVersion));
+        CHECK_EQ(f.layout().rows.front().row.label, std::string("Helix 0.3.0"));
         f.update->found({{0, 4, 0}, "", "https://exemple/helix.apk", 100});
         CHECK_EQ(f.row(Text::NewVersion).value, std::string("0.4.0"));
         const auto y = [&](Text label) { return f.layout().find(f.t(label))->rect.y; };
         CHECK(y(Text::NewVersion) < y(Text::AllCursors));
+        CHECK_EQ(f.layout().rows.front().row.label, f.t(Text::NewVersion));  // À la même place.
         f.tap(Text::NewVersion);
         CHECK_EQ(f.actions.shown, 1);
         f.update->start();
@@ -523,6 +545,18 @@ TEST(swiping) {
         f.type("0");
         f.confirm();
         CHECK_EQ(f.cursor(2).swipeTime.ms, kMinSwipeMs);
+
+        CHECK_EQ(f.row(Text::HoldStart).value, f.t(Text::NoHold));
+        f.tap(Text::HoldStart);
+        f.unit(0);
+        f.type("250");
+        f.confirm();
+        f.tap(Text::HoldEnd);
+        f.unit(1);
+        f.type("2");
+        f.confirm();
+        CHECK(f.cursor(2).holdStart == (Duration{250, Unit::Milliseconds}));
+        CHECK(f.cursor(2).holdEnd == (Duration{2'000, Unit::Seconds}));
 
         f.tap(Text::MotionLabel, 0);
         CHECK(!f.cursor(2).swipes());
@@ -1057,6 +1091,7 @@ TEST(tiny_windows_do_not_break) {
 
 TEST(menu_view_opens_on_the_right_page) {
     Fixture f(2);  // Son hôte sert de repère : même état, mêmes zones.
+    f.metrics = {{1080, 4200}, 3, 1};  // Tout tient sans défiler, dans l'un comme dans l'autre.
     MenuView view(f.text, f.actions);
     const auto tap = [&](Point at) {
         for (const TouchAction action : {TouchAction::Down, TouchAction::Up}) {

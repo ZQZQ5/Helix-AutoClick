@@ -126,13 +126,18 @@ constexpr Screen kTablet{2560, 1600, 2.f, {0, 48, 0, 48}};
 constexpr Screen kSmall{480, 800, 1.5f, {0, 36, 0, 0}};
 constexpr Screen kSplit{1080, 1150, 3.f, {0, 0, 0, 144}};
 
+// Une version qui figure au journal.
+struct InstalledPlatform final : testing::NoPlatform {
+    Version appVersion() const override { return {0, 0, 4}; }
+};
+
 // L'appli entière dans une image, avec de quoi la manipuler comme au doigt.
 class Stage {
 public:
     Stage(const Screen& screen, const Config& config, const std::string& path, bool service = true)
         : screen_(screen), path_(path) {
         saveConfig(config, path);
-        app_ = std::make_unique<App>(std::make_unique<testing::NoPlatform>(), std::make_unique<GdiText>(),
+        app_ = std::make_unique<App>(std::make_unique<InstalledPlatform>(), std::make_unique<GdiText>(),
                                      path, config.language);
         app_->setHomeInsets(screen.insets);
         app_->setScreen({static_cast<float>(screen.w), static_cast<float>(screen.h)}, {},
@@ -349,6 +354,15 @@ int main(int argc, char** argv) {
             stage.save(file);
         };
     };
+    // En haut du menu : la version installée, puis ses nouveautés.
+    const auto version = [](Language language, bool open) {
+        return [=](const std::string& file, const std::string& config) {
+            Stage stage(kPhone, sample(language), config);
+            stage.tapPanel(kSettings);
+            if (open) stage.tap(kMenuSurface, {540, 350});
+            stage.save(file);
+        };
+    };
     // « Accès refusé ? », tout en bas de l'écran, ouvre l'explication.
     const auto blocked = [](const Screen& screen, Language language) {
         return [=](const std::string& file, const std::string& config) {
@@ -441,6 +455,9 @@ int main(int argc, char** argv) {
         {"maj_panneau", noticed(kPhone, Language::French, {})},
         {"maj_panneau_marche", noticed(kPhone, Language::French, {kRun})},
         {"maj_pastille", noticed(kPhone, Language::French, {kLogo})},
+        {"version", version(Language::French, false)},
+        {"version_en", version(Language::English, false)},
+        {"version_notes", version(Language::French, true)},
         {"maj_menu", noticed(kPhone, Language::French, {kSettings})},
         {"maj_menu_petit_en", noticed(kSmall, Language::English, {kSettings})},
         {"ecran_scinde", plain(kSplit, Language::French, true)},

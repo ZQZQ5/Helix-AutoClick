@@ -5,12 +5,20 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
+# Le menu montre les nouveautés de la version installée : le journal est compilé avec l'appli.
+set(HELIX_CHANGELOG ${CMAKE_CURRENT_SOURCE_DIR}/../../../../CHANGELOG.md)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${HELIX_CHANGELOG})
+file(READ ${HELIX_CHANGELOG} HELIX_CHANGELOG_TEXT)
+configure_file(core/changelog_text.cpp.in ${CMAKE_CURRENT_BINARY_DIR}/changelog_text.cpp @ONLY)
+
 # Tout ce qui ne dépend pas d'Android : compilable et testable aussi sur PC.
 add_library(helix_core STATIC
     app/app.cpp
     app/click_feedback.cpp
     app/panel_dock.cpp
     app/placement.cpp
+    ${CMAKE_CURRENT_BINARY_DIR}/changelog_text.cpp
+    core/changelog.cpp
     core/config.cpp
     core/config_store.cpp
     core/duration.cpp
@@ -22,6 +30,7 @@ add_library(helix_core STATIC
     engine/gesture_batch.cpp
     engine/planner.cpp
     engine/planner_direct.cpp
+    engine/swipe_path.cpp
     gfx/canvas.cpp
     gfx/text.cpp
     i18n/strings.cpp
@@ -34,12 +43,14 @@ add_library(helix_core STATIC
     ui/panel_view.cpp
     ui/picker_view.cpp
     ui/scroller.cpp
+    ui/trajectory.cpp
     ui/update_dialog.cpp
     ui/menu/color_page.cpp
     ui/menu/cursor_page.cpp
     ui/menu/general_page.cpp
     ui/menu/host.cpp
     ui/menu/menu_view.cpp
+    ui/menu/notes_page.cpp
     ui/menu/number_page.cpp
     ui/menu/row_view.cpp
     ui/menu/segments.cpp)

@@ -21,7 +21,8 @@ public:
 
 private:
     // Un groupe de lignes par section de la page.
-    void addNewVersion(std::vector<Row>& rows, const UiState& state);
+    // La version installée et ses nouveautés ; à la place, celle à installer s'il y en a une.
+    void addVersion(std::vector<Row>& rows, const UiState& state);
     void addCursors(std::vector<Row>& rows, const UiState& state);
     void addYourFinger(std::vector<Row>& rows, const UiState& state);
     void addDisplay(std::vector<Row>& rows, const UiState& state);

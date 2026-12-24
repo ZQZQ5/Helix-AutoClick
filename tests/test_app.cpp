@@ -721,14 +721,16 @@ TEST(swipesFollowTheirArrow) {
     CHECK(f.window(end) != nullptr);
     if (!f.window(end)) return;
 
-    // La flèche se déplace seule ; le curseur emmène les deux.
+    // Chaque bout se déplace seul, et la trajectoire passe sous les deux.
+    CHECK(f.app->windows().front().surface == kPathSurface);
+    CHECK(!f.app->windows().front().touchable);
     f.drag(end, {200, 900});
     CHECK(length(f.window(end)->bounds.center() - Point{200, 900}) < 3);
     CHECK(length(f.window(start)->bounds.center() - Point{540, 1800}) < 3);
     f.drag(start, {640, 1900});
-    CHECK(length(f.window(end)->bounds.center() - Point{300, 1000}) < 3);
+    CHECK(length(f.window(end)->bounds.center() - Point{200, 900}) < 3);
     CHECK(f.saved().cursors.front().swipes());
-    CHECK(length(f.saved().cursors.front().swipeTo() - Point{300.f / 1080, 1000.f / 2400}) < 0.01f);
+    CHECK(length(f.saved().cursors.front().swipeTo() - Point{200.f / 1080, 900.f / 2400}) < 0.01f);
 
     f.tapPanel(kRun);
     std::this_thread::sleep_for(500ms);
@@ -737,14 +739,32 @@ TEST(swipesFollowTheirArrow) {
     const std::vector<Stroke> strokes = f.platform->strokes();
     CHECK(!strokes.empty());
     for (const Stroke& stroke : strokes) {
-        CHECK(stroke.to.has_value());
+        CHECK(stroke.swipe.has_value());
+        if (!stroke.swipe) continue;
         CHECK(length(stroke.at - Point{640, 1900}) < 3);
-        CHECK(length(stroke.to.value_or(Point{}) - Point{300, 1000}) < 3);
+        CHECK(length(stroke.swipe->to - Point{200, 900}) < 3);
     }
 
     // En mode mini, ni curseur ni flèche.
     f.tapPanel(kLogo);
     CHECK(f.window(end) == nullptr);
+    CHECK(f.window(kPathSurface) == nullptr);
+}
+
+TEST(trajectoriesDoNotHideAWatchedColor) {
+    Config config = Fixture::visible();
+    config.cursors.front().position = {0.5f, 0.75f};
+    config.cursors.front().setMotion(Motion::Swipe);
+    Cursor* watcher = config.addCursor({0.5f, 0.6f});  // En plein sur la trajectoire.
+    watcher->color = {ColorRule::Is, 0x123456, 10, true, true};
+    Fixture f(config);
+    CHECK_EQ(f.window(kPathSurface)->opacity, 100);
+    f.tapPanel(kRun);
+    CHECK_EQ(f.window(kPathSurface)->opacity, 0);
+    f.tapPanel(kRun);
+    f.drag(kFirstCursorSurface + 2, {900, 1440});
+    f.tapPanel(kRun);
+    CHECK_EQ(f.window(kPathSurface)->opacity, 100);
 }
 
 TEST(directClicksNeverUseTheScreen) {

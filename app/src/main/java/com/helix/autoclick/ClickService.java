@@ -156,22 +156,20 @@ public final class ClickService extends AccessibilityService {
     }
 
     /**
-     * points : x, y du départ puis de l'arrivée, les mêmes pour un appui sur place ;
-     * times : début, durée en millisecondes. Par appui, dans le même ordre.
+     * points : x, y de tous les points, un appui après l'autre ;
+     * strokes : début et durée en millisecondes, puis nombre de points, par appui.
      */
-    boolean dispatch(long id, float[] points, int[] times) {
+    boolean dispatch(long id, float[] points, int[] strokes) {
         try {
             GestureDescription.Builder gesture = new GestureDescription.Builder();
-            for (int i = 0; i < times.length; i += 2) {
-                int from = 2 * i;
-                int to = from + 2;
+            int at = 0;
+            for (int i = 0; i < strokes.length; i += 3) {
                 Path path = new Path();
-                path.moveTo(points[from], points[from + 1]);
-                if (points[from] != points[to] || points[from + 1] != points[to + 1]) {
-                    path.lineTo(points[to], points[to + 1]);
-                }
+                path.moveTo(points[at], points[at + 1]);
+                int end = at + 2 * strokes[i + 2];
+                for (at += 2; at < end; at += 2) path.lineTo(points[at], points[at + 1]);
                 gesture.addStroke(
-                        new GestureDescription.StrokeDescription(path, times[i], times[i + 1]));
+                        new GestureDescription.StrokeDescription(path, strokes[i], strokes[i + 1]));
             }
             return dispatchGesture(gesture.build(), new GestureResultCallback() {
                 @Override

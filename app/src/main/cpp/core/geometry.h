@@ -54,4 +54,13 @@ struct Insets {
 // std::clamp est indéfini quand hi < lo, ce qui arrive sur de très petites fenêtres.
 inline float clampSafe(float v, float lo, float hi) { return std::max(lo, std::min(v, hi)); }
 
+inline float distanceToSegment(Point p, Point from, Point to) {
+    const Point way = to - from;
+    const float square = way.x * way.x + way.y * way.y;
+    const Point offset = p - from;
+    const float along =
+        square > 0 ? clampSafe((offset.x * way.x + offset.y * way.y) / square, 0, 1) : 0;
+    return length(offset - way * along);
+}
+
 }  // namespace helix

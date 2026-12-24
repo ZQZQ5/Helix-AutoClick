@@ -1,5 +1,6 @@
 #include "engine/click_plan.h"
 
+#include <algorithm>
 #include <tuple>
 
 namespace helix {
@@ -41,8 +42,12 @@ ClickPlan makePlan(const Config& config, Size screen) {
         entry.method = cursor.method;
         if (cursor.swipes()) {
             entry.method = ClickMethod::Finger;  // Un bouton ne sait pas glisser.
-            entry.press = Millis{std::max(cursor.swipeTime.ms, kMinSwipeMs)};
-            entry.to = swipeEnd(cursor, screen);
+            // Au-delà de la limite d'Android, le mouvement passe avant les attentes.
+            const std::int64_t moving = std::clamp(cursor.swipeTime.ms, kMinSwipeMs, kMaxPressMs);
+            const std::int64_t before = std::min(cursor.holdStart.ms, kMaxPressMs - moving);
+            const std::int64_t after = std::min(cursor.holdEnd.ms, kMaxPressMs - moving - before);
+            entry.press = Millis{before + moving + after};
+            entry.swipe = Swipe{swipeEnd(cursor, screen), Millis{before}, Millis{after}};
         }
     }
     return plan;

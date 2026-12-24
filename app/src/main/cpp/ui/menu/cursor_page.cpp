@@ -118,13 +118,21 @@ void CursorPage::addMotion(std::vector<Row>& rows, const Cursor& cursor, const U
         static_cast<int>(cursor.motion),
         onCursor(id_, [](Cursor& c, int motion) { c.setMotion(static_cast<Motion>(motion)); })));
     if (!cursor.swipes()) return;
-    rows.push_back(numberRow(
-        state, navigator_, t.duration(cursor.swipeTime),
-        {Text::SwipeTime, Text::HintSwipe, {Unit::Milliseconds, Unit::Seconds}, cursor.swipeTime,
-         kMaxPressMs, onCursor(id_, [](Cursor& c, Duration time) {
-             time.ms = std::max(time.ms, kMinSwipeMs);
-             c.swipeTime = time;
-         })}));
+    const auto addTime = [&](Text label, Text hint, const Duration& value, auto store) {
+        rows.push_back(numberRow(state, navigator_,
+                                 value.ms == 0 ? std::string(t(Text::NoHold)) : t.duration(value),
+                                 {label, hint, {Unit::Milliseconds, Unit::Seconds}, value,
+                                  kMaxPressMs, onCursor(id_, store)}));
+    };
+    // Dans l'ordre où le doigt les vit.
+    addTime(Text::HoldStart, Text::HintHoldStart, cursor.holdStart,
+            [](Cursor& c, Duration time) { c.holdStart = time; });
+    addTime(Text::SwipeTime, Text::HintSwipe, cursor.swipeTime, [](Cursor& c, Duration time) {
+        time.ms = std::max(time.ms, kMinSwipeMs);
+        c.swipeTime = time;
+    });
+    addTime(Text::HoldEnd, Text::HintHoldEnd, cursor.holdEnd,
+            [](Cursor& c, Duration time) { c.holdEnd = time; });
     rows.push_back(note(t(Text::SwipeNote)));
 }
 

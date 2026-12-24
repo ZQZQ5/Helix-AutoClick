@@ -77,8 +77,10 @@ namespace helix {
     /* Mise à jour */                                                                             \
     X(Updates, "Mises à jour", "Updates")                                                         \
     X(CheckUpdates, "Vérifier automatiquement", "Check automatically")                            \
-    X(CheckUpdatesNote, "Helix {}. Internet ne sert qu'à consulter GitHub.",                      \
-      "Helix {}. The Internet is only used to check GitHub.")                                     \
+    X(CheckUpdatesNote, "Internet ne sert qu'à consulter GitHub.",                                \
+      "The Internet is only used to check GitHub.")                                               \
+    X(WhatsNew, "Nouveautés", "What's new")                                                       \
+    X(NoNotes, "Pas de journal pour cette version.", "No notes for this version.")                \
     X(NewVersion, "Nouvelle version", "New version")                                              \
     X(UpdateTitle, "Nouvelle version disponible", "New version available")                        \
     X(UpdateVersion, "Helix {}", "Helix {}")                                                      \
@@ -128,11 +130,16 @@ namespace helix {
     X(MotionSwipe, "Glisser", "Swipe")                                                            \
     X(SwipeTime, "Durée du glissement", "Swipe duration")                                         \
     X(HintSwipe, "Plus court, plus rapide", "Shorter is faster")                                  \
+    X(HoldStart, "Appui avant de glisser", "Hold before swiping")                                 \
+    X(HintHoldStart, "0 : part aussitôt", "0: leaves at once")                                    \
+    X(HoldEnd, "Appui à l'arrivée", "Hold at the end")                                            \
+    X(HintHoldEnd, "0 : se lève aussitôt", "0: lifts at once")                                    \
+    X(NoHold, "Aucun", "None")                                                                    \
     X(SwipeNote,                                                                                  \
-      "Déplacez la flèche sur l'écran pour choisir l'arrivée. "                                   \
-      "Bouger le curseur déplace tout le glissement.",                                            \
-      "Drag the arrow on the screen to choose where it ends. "                                    \
-      "Moving the cursor moves the whole swipe.")                                                 \
+      "À l'écran, déplacez les deux bouts, le départ et la flèche d'arrivée. "                    \
+      "Le tout dure 60 s au maximum : c'est la limite d'Android.",                                \
+      "On the screen, drag both ends: the start and the arrow. "                                  \
+      "It all lasts 60 s at most: that is Android's limit.")                                      \
     X(Method, "Façon de cliquer", "How to click")                                                 \
     X(MethodLabel, "Méthode", "Method")                                                           \
     X(MethodFinger, "Doigt simulé", "Fake finger")                                                \

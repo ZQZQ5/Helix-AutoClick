@@ -108,6 +108,9 @@ struct Cursor {
     Motion motion = Motion::Tap;
     Point swipeBy{0, -0.25f};  // Du départ à l'arrivée, en fraction de l'écran.
     Duration swipeTime{300, Unit::Milliseconds};
+    // Doigt posé sans bouger, avant de partir puis avant de se lever. Le tout tient dans kMaxPressMs.
+    Duration holdStart{0, Unit::Milliseconds};
+    Duration holdEnd{0, Unit::Milliseconds};
 
     std::uint32_t tint = 0;  // Couleur du curseur, 0xRRGGBB ; 0 = style d'origine.
 
@@ -115,6 +118,9 @@ struct Cursor {
     // Toujours sur l'écran, même si le départ s'approche du bord.
     Point swipeTo() const;
     void setMotion(Motion next);
+    // Chaque bout du glissement se déplace sans l'autre. En fraction de l'écran.
+    void moveStart(Point to);
+    void moveSwipeEnd(Point to);
 
     // Vrai s'il se comporte autrement que les autres : il a alors un style à part.
     bool customised() const {

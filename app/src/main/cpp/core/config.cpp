@@ -15,6 +15,16 @@ void Cursor::setMotion(Motion next) {
     if (swipes() && length(swipeTo() - position) < kTooShort) swipeBy = swipeBy * -1.f;
 }
 
+void Cursor::moveStart(Point to) {
+    const Point end = swipeTo();
+    position = {clampSafe(to.x, 0, 1), clampSafe(to.y, 0, 1)};
+    if (swipes()) swipeBy = end - position;
+}
+
+void Cursor::moveSwipeEnd(Point to) {
+    swipeBy = Point{clampSafe(to.x, 0, 1), clampSafe(to.y, 0, 1)} - position;
+}
+
 const Cursor* Config::find(int id) const {
     const auto it = std::find_if(cursors.begin(), cursors.end(),
                                  [id](const Cursor& cursor) { return cursor.id == id; });

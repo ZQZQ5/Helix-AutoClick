@@ -1,0 +1,11 @@
+// Produit par CMake à partir de CHANGELOG.md : ne pas modifier.
+#include "core/changelog.h"
+
+namespace helix {
+
+const std::string& changelog() {
+    static const std::string text = R"helix(@HELIX_CHANGELOG_TEXT@)helix";
+    return text;
+}
+
+}  // namespace helix

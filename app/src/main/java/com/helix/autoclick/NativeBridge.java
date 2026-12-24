@@ -140,9 +140,9 @@ final class NativeBridge {
 
     // --- C++ vers Java : appelées depuis n'importe quel thread ---
 
-    static boolean dispatchGesture(long id, float[] points, int[] times) {
+    static boolean dispatchGesture(long id, float[] points, int[] strokes) {
         ClickService service = ClickService.instance();
-        return service != null && service.dispatch(id, points, times);
+        return service != null && service.dispatch(id, points, strokes);
     }
 
     static void syncWindows() {

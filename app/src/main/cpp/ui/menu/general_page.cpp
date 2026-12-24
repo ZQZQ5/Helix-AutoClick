@@ -1,6 +1,7 @@
 #include "ui/menu/general_page.h"
 
 #include "ui/menu/cursor_page.h"
+#include "ui/menu/notes_page.h"
 #include "ui/menu/number_page.h"
 
 namespace helix::menu {
@@ -30,7 +31,7 @@ std::string summary(const Cursor& cursor, const UiState& state) {
 
 std::vector<Row> GeneralPage::rows(const UiState& state) {
     std::vector<Row> rows;
-    if (state.update && state.update->pending()) addNewVersion(rows, state);
+    if (state.update) addVersion(rows, state);
     rows.push_back(section(state.strings(Text::AllCursors)));
     addTimingRows(rows, state, navigator_, state.config.timing, true, true,
                   [](Config& next) { return &next.timing; });
@@ -41,14 +42,21 @@ std::vector<Row> GeneralPage::rows(const UiState& state) {
     return rows;
 }
 
-void GeneralPage::addNewVersion(std::vector<Row>& rows, const UiState& state) {
+void GeneralPage::addVersion(std::vector<Row>& rows, const UiState& state) {
     using Stage = UpdateFlow::Stage;
-    const Stage stage = state.update->stage();
-    const Text label = stage == Stage::Downloading  ? Text::UpdateDownloading
-                       : stage == Stage::Installing ? Text::UpdateInstalling
-                                                    : Text::NewVersion;
-    rows.push_back(section(state.strings(Text::Updates)));
-    rows.push_back(link(state.strings(label), toString(state.update->release()->version),
+    const Strings& t = state.strings;
+    const UpdateFlow& update = *state.update;
+    if (!update.pending()) {
+        rows.push_back(link(t(Text::UpdateVersion, toString(update.current())), t(Text::WhatsNew),
+                            [this, version = update.current()] {
+                                navigator_.push(std::make_unique<NotesPage>(version));
+                            }));
+        return;
+    }
+    const Text label = update.stage() == Stage::Downloading  ? Text::UpdateDownloading
+                       : update.stage() == Stage::Installing ? Text::UpdateInstalling
+                                                             : Text::NewVersion;
+    rows.push_back(link(t(label), toString(update.release()->version),
                         [this] { actions_.showUpdate(); }));
 }
 
@@ -97,7 +105,7 @@ void GeneralPage::addUpdates(std::vector<Row>& rows, const UiState& state) {
     rows.push_back(section(t(Text::Updates)));
     rows.push_back(toggle(t(Text::CheckUpdates), state.config.checkUpdates,
                           [](Config& next, int on) { next.checkUpdates = on != 0; }));
-    rows.push_back(note(t(Text::CheckUpdatesNote, toString(state.update->current()))));
+    rows.push_back(note(t(Text::CheckUpdatesNote)));
 }
 
 Row GeneralPage::cursorRow(const Cursor& cursor, const UiState& state) {

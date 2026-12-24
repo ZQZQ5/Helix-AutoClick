@@ -21,6 +21,7 @@
 #include "engine/click_plan.h"
 #include "engine/color_watch.h"
 #include "engine/planner.h"
+#include "engine/swipe_path.h"
 #include "support/check.h"
 
 using namespace helix;
@@ -363,24 +364,92 @@ TEST(swipesGoFromStartToEnd) {
     config.addCursor({0.25f, 0.25f});
     const ClickPlan plan = makePlan(config, {1000, 2000});
     CHECK(plan[0].method == ClickMethod::Finger);
-    CHECK(!plan[1].to);
+    CHECK(!plan[1].swipe);
 
     Planner p;
     p.start(plan, at(0));
     CHECK(p.planDirect(at(0)).empty());
     int swipes = 0;
     for (const Stroke& stroke : p.plan(at(0))) {
-        CHECK_EQ(stroke.to.has_value(), stroke.cursorId == 1);
-        if (!stroke.to) continue;
+        CHECK_EQ(stroke.swipe.has_value(), stroke.cursorId == 1);
+        if (!stroke.swipe) continue;
         ++swipes;
         CHECK(stroke.at == (Point{500, 1500}));
-        CHECK(*stroke.to == (Point{750, 500}));
+        CHECK(stroke.swipe->to == (Point{750, 500}));
         CHECK_EQ(stroke.press.count(), 300);
     }
     CHECK(swipes >= 1);
 
     config.cursors.front().swipeTime = {0, Unit::Milliseconds};
     CHECK_EQ(makePlan(config, {1000, 2000})[0].press.count(), kMinSwipeMs);
+}
+
+TEST(swipeTimesAddUpWithinTheLimit) {
+    Config config;
+    Cursor& swipe = config.cursors.front();
+    swipe.setMotion(Motion::Swipe);
+    swipe.swipeTime = {300, Unit::Milliseconds};
+    swipe.holdStart = {500, Unit::Milliseconds};
+    swipe.holdEnd = {200, Unit::Milliseconds};
+    CursorPlan plan = makePlan(config, {1000, 2000}).front();
+    CHECK_EQ(plan.press.count(), 1'000);
+    CHECK_EQ(plan.swipe->holdStart.count(), 500);
+    CHECK_EQ(plan.swipe->holdEnd.count(), 200);
+
+    swipe.holdStart = {59'000, Unit::Seconds};
+    swipe.holdEnd = {59'000, Unit::Seconds};
+    plan = makePlan(config, {1000, 2000}).front();
+    CHECK_EQ(plan.press.count(), kMaxPressMs);
+    CHECK_EQ(plan.swipe->holdStart.count(), 59'000);
+    CHECK_EQ(plan.swipe->holdEnd.count(), 700);
+}
+
+// Où est le doigt à l'instant `ms`, comme Android le calcule : à vitesse constante sur le tracé.
+Point fingerAt(const std::vector<Point>& path, float press, float ms) {
+    double total = 0;
+    for (std::size_t i = 1; i < path.size(); ++i) total += length(path[i] - path[i - 1]);
+    double left = total * ms / press;
+    for (std::size_t i = 1; i < path.size(); ++i) {
+        const float step = length(path[i] - path[i - 1]);
+        if (left <= step && step > 0) {
+            return path[i - 1] + (path[i] - path[i - 1]) * static_cast<float>(left / step);
+        }
+        left -= step;
+    }
+    return path.back();
+}
+
+TEST(theFingerWaitsAtBothEnds) {
+    struct Case {
+        Point to;
+        int hold, moving, after;
+    };
+    for (const Case& c : {Case{{100, 1100}, 500, 300, 200}, Case{{900, 100}, 0, 300, 400},
+                          Case{{103, 104}, 600, 50, 0}, Case{{1000, 2300}, 5'000, 40, 5'000},
+                          Case{{100, 900}, 0, 300, 0}}) {
+        const Point from{100, 100};
+        const Stroke stroke{1, from, 0ms, Millis{c.hold + c.moving + c.after},
+                            Swipe{c.to, Millis{c.hold}, Millis{c.after}}};
+        const std::vector<Point> path = strokePath(stroke);
+        CHECK(path.front() == from);
+        CHECK(path.back() == c.to);
+        CHECK(path.size() < 400'000);
+        const auto at = [&](int ms) {
+            return fingerAt(path, static_cast<float>(stroke.press.count()), static_cast<float>(ms));
+        };
+        // Les applis tolèrent au moins 8 pixels avant d'y voir un mouvement.
+        for (int ms = 0; ms <= c.hold; ms += 7) CHECK(length(at(ms) - from) < 5);
+        const Point middle = from + (c.to - from) * 0.5f;
+        const float speed = length(c.to - from) / static_cast<float>(c.moving);
+        CHECK(length(at(c.hold + c.moving / 2) - middle) < 2 * speed + 1);
+        for (int ms = 0; ms <= c.after; ms += 7) {
+            CHECK(length(at(c.hold + c.moving + ms) - c.to) < 5 + 2 * speed);
+        }
+        for (const Point p : path) CHECK(distanceToSegment(p, from, c.to) < 0.01f);  // Sur l'écran.
+    }
+    CHECK_EQ(strokePath({1, {5, 5}, 0ms, 40ms, {}}).size(), 1u);
+    CHECK_EQ(strokePath({1, {5, 5}, 0ms, 40ms, Swipe{{5, 5}, 0ms, 0ms}}).size(), 1u);
+    CHECK_EQ(strokePath({1, {5, 5}, 0ms, 40ms, Swipe{{9, 5}, 0ms, 0ms}}).size(), 2u);
 }
 
 TEST(pressDefaultsFollowTheInterval) {

@@ -21,7 +21,7 @@ struct CursorPlan {
     Millis afterDelayUpTo{0};
     ColorCondition color{};
     ClickMethod method = ClickMethod::Finger;
-    std::optional<Point> to{};  // Arrivée d'un glissement, qui dure `press`.
+    std::optional<Swipe> swipe{};  // Un glissement, qui dure `press` en tout.
 };
 
 using ClickPlan = std::vector<CursorPlan>;

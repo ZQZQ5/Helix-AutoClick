@@ -94,3 +94,17 @@ en dessous, et le numéro ne change plus jamais, il est écrit dans les fichiers
 - Pour essayer sans rien publier, voir `Updater.useTestSource` : sans effet dans une version publiée.
 - `scripts/publier.sh` compile et envoie l'APK signé sur la branche `publication` ; GitHub en fait une
   release (`.github/workflows/publier.yml`).
+
+## Glissement
+
+- Un curseur en `Motion::Swipe` a deux bouts : sa position et `Cursor::swipeTo()`. Chacun a sa
+  fenêtre (`kFirstCursorSurface`, `kFirstSwipeSurface`) et se déplace sans l'autre.
+- `ui/trajectory` dessine le chemin dans une seule fenêtre, `kPathSurface`, sur tout l'écran et
+  toujours traversée par les doigts. Elle s'efface si elle passe là où un curseur lit une couleur.
+- `engine/swipe_path` donne le tracé à Android, qui ne sait le parcourir qu'à vitesse constante :
+  les attentes au départ et à l'arrivée sont donc des allers-retours de quelques pixels.
+
+## Journal des modifications
+
+`CHANGELOG.md` est compilé avec l'appli (`core/changelog`) : le menu y lit les nouveautés de la
+version installée. La même section devient le texte de la release.

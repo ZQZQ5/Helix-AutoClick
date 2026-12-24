@@ -14,6 +14,7 @@
 #include "ui/panel_view.h"
 #include "ui/picker_view.h"
 #include "ui/theme.h"
+#include "ui/trajectory.h"
 
 using namespace helix;
 using namespace helix::testing::panel;
@@ -326,6 +327,30 @@ TEST(swipeEndPointsItsWay) {
         }
     }
     CHECK(differences < 60);
+}
+
+TEST(trajectoryJoinsTheTwoEnds) {
+    const auto drawn = [](Point from, Point to) {
+        Image image(Size{400, 700});
+        Canvas canvas = image.canvas();
+        drawTrajectory(canvas, {from, to, theme::kWhite}, 3);
+        return image;
+    };
+    const Point from{60, 80};
+    const Point to{340, 620};
+    const Image image = drawn(from, to);
+    int inked = 0;
+    for (int y = 0; y < image.h; ++y) {
+        for (int x = 0; x < image.w; ++x) {
+            if (image.at(x, y) == 0) continue;
+            ++inked;
+            const Point p{static_cast<float>(x) + 0.5f, static_cast<float>(y) + 0.5f};
+            CHECK(distanceToSegment(p, from, to) < 10);
+            CHECK(length(p - from) > 40 && length(p - to) > 40);  // La place des deux bouts.
+        }
+    }
+    CHECK(inked > 500);
+    CHECK(drawn(from, from).pixels == Image(Size{400, 700}).pixels);  // Trop près : rien.
 }
 
 TEST(cursorHoldOpensMenuOnce) {

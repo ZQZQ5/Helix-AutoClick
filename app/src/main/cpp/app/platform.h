@@ -11,6 +11,7 @@ inline constexpr SurfaceId kHomeSurface = 0;
 inline constexpr SurfaceId kPanelSurface = 1;
 inline constexpr SurfaceId kMenuSurface = 2;
 inline constexpr SurfaceId kPickerSurface = 3;
+inline constexpr SurfaceId kPathSurface = 4;  // Les trajectoires des glissements, sur tout l'écran.
 inline constexpr SurfaceId kFirstCursorSurface = 100;  // + Cursor::id
 // L'arrivée d'un glissement, + Cursor::id. Au-delà du plus grand identifiant accepté.
 inline constexpr SurfaceId kFirstSwipeSurface = 1'000'000'200;

@@ -3,6 +3,8 @@
 #include <utility>
 
 #include "app/placement.h"
+#include "ui/theme.h"
+#include "ui/trajectory.h"
 
 namespace helix {
 namespace {
@@ -16,6 +18,7 @@ constexpr auto kOurCancelDelay = std::chrono::milliseconds{200};
 // GitHub limite les demandes anonymes ; dix appuis de suite n'en valent qu'une.
 constexpr auto kUpdateCheckEvery = std::chrono::minutes{30};
 constexpr float kStillFinger = 8;     // dp
+constexpr float kPathReach = 8;       // dp : une trajectoire, et la zone où l'écran est lu.
 constexpr float kMarkReach = 26;      // dp : anneau, onde et numéro d'un curseur de taille moyenne.
 
 Config defaultsFor(Language language) {
@@ -221,6 +224,10 @@ std::vector<WindowSpec> App::windows() const {
     std::vector<WindowSpec> all;
     if (!serviceConnected_ || screen_.w <= 0) return all;
     if (cursorsShown()) {
+        if (pathsShown()) {
+            const int opacity = engine_.running() && pathsBlurColor() ? 0 : 100;
+            all.push_back({kPathSurface, {0, 0, screen_.w, screen_.h}, false, opacity});
+        }
         const Size size = CursorView::windowSize(density_, config_.cursorSize);
         const auto add = [&](SurfaceId surface, Point at, int cursor) {
             WindowSpec window;
@@ -260,6 +267,7 @@ bool App::draw(SurfaceId surface, Canvas& canvas, float density, float fontScale
     switch (surface) {
         case kHomeSurface: return home_.draw(canvas, metrics, state(), dt);
         case kPanelSurface: return drawPanel(canvas, metrics, dt);
+        case kPathSurface: drawPaths(canvas); return false;
         case kMenuSurface: return menu_.draw(canvas, metrics, state(), dt);
         case kPickerSurface: picker_.draw(canvas, metrics, state()); return false;
         default: break;
@@ -402,7 +410,7 @@ void App::removeCursor(int id) {
 void App::moveCursor(int id, Point center) {
     Cursor* cursor = config_.find(id);
     if (cursor == nullptr || screen_.w <= 0) return;
-    cursor->position = {clampSafe(center.x / screen_.w, 0, 1), clampSafe(center.y / screen_.h, 0, 1)};
+    cursor->moveStart({center.x / screen_.w, center.y / screen_.h});
     platform_->syncWindows();
     requestCursorFrames(id);
 }
@@ -410,8 +418,7 @@ void App::moveCursor(int id, Point center) {
 void App::moveSwipeEnd(int id, Point end) {
     Cursor* cursor = config_.find(id);
     if (cursor == nullptr || screen_.w <= 0) return;
-    const Point to{clampSafe(end.x / screen_.w, 0, 1), clampSafe(end.y / screen_.h, 0, 1)};
-    cursor->swipeBy = to - cursor->position;
+    cursor->moveSwipeEnd({end.x / screen_.w, end.y / screen_.h});
     platform_->syncWindows();
     requestCursorFrames(id);
 }
@@ -524,7 +531,9 @@ CursorView& App::cursorView(SurfaceId surface) {
 
 void App::requestCursorFrames(int id) {
     platform_->requestFrame(surfaceOf(id));
-    platform_->requestFrame(swipeSurfaceOf(id));  // Sans effet s'il ne glisse pas.
+    // Sans effet s'il ne glisse pas.
+    platform_->requestFrame(swipeSurfaceOf(id));
+    platform_->requestFrame(kPathSurface);
 }
 
 float App::panelUnit() const { return PanelView::unit(screen_, density_, config_.panelSize); }
@@ -561,6 +570,38 @@ bool App::blursColor(Point at, int exceptCursor) const {
         return other.id != exceptCursor && other.enabled && other.color.rule != ColorRule::Off &&
                length(onScreen(other, screen_) - at) < reach;
     });
+}
+
+bool App::pathsShown() const {
+    return cursorsShown() && std::any_of(config_.cursors.begin(), config_.cursors.end(),
+                                         [](const Cursor& cursor) { return cursor.swipes(); });
+}
+
+// Vrai si une trajectoire passe là où un autre curseur lit l'écran.
+bool App::pathsBlurColor() const {
+    const float reach = kPathReach / 48 * CursorView::windowSize(density_, config_.cursorSize).w;
+    for (const Cursor& swipe : config_.cursors) {
+        if (!swipe.swipes()) continue;
+        const Point from = onScreen(swipe, screen_);
+        const Point to = swipeEnd(swipe, screen_);
+        for (const Cursor& other : config_.cursors) {
+            if (other.id == swipe.id || !other.enabled || !other.color.active()) continue;
+            if (distanceToSegment(onScreen(other, screen_), from, to) < reach) return true;
+        }
+    }
+    return false;
+}
+
+void App::drawPaths(Canvas& canvas) const {
+    canvas.clear({0, 0, 0, 0});
+    const float u = CursorView::windowSize(density_, config_.cursorSize).w / 48;
+    for (const Cursor& cursor : config_.cursors) {
+        if (!cursor.swipes()) continue;
+        Color color = markOf(cursor, config_).ring;
+        if (cursor.tint == 0 && engine_.running()) color = theme::kBlueHigh;
+        drawTrajectory(canvas, {onScreen(cursor, screen_), swipeEnd(cursor, screen_),
+                                color.fade(cursor.enabled ? 1.f : 0.45f)}, u);
+    }
 }
 
 void App::placePanel(bool animate) {

@@ -87,6 +87,8 @@ Config richConfig() {
     cursor.motion = Motion::Swipe;
     cursor.swipeBy = {-0.125f, 0.5f};
     cursor.swipeTime = {2'000, Unit::Seconds};
+    cursor.holdStart = {700, Unit::Milliseconds};
+    cursor.holdEnd = {1'000, Unit::Seconds};
     cursor.tint = 0xFF8800;
     return config;
 }
@@ -281,6 +283,24 @@ TEST(swipesStayOnTheScreen) {
     CHECK(cursor.swipeTo().y > 0.25f);
     cursor.swipeBy = {3, -3};
     CHECK(cursor.swipeTo() == (Point{1, 0}));
+}
+
+TEST(swipeEndsMoveSeparately) {
+    Cursor cursor;
+    cursor.position = {0.5f, 0.5f};
+    cursor.setMotion(Motion::Swipe);
+    cursor.moveSwipeEnd({0.25f, 0.75f});
+    CHECK(cursor.position == (Point{0.5f, 0.5f}));
+    cursor.moveStart({1.5f, 0.125f});  // Ramené sur l'écran.
+    CHECK(cursor.position == (Point{1, 0.125f}));
+    CHECK(cursor.swipeTo() == (Point{0.25f, 0.75f}));
+}
+
+TEST(distanceToASegment) {
+    CHECK_EQ(distanceToSegment({5, 3}, {0, 0}, {10, 0}), 3.f);
+    CHECK_EQ(distanceToSegment({-4, 3}, {0, 0}, {10, 0}), 5.f);
+    CHECK_EQ(distanceToSegment({13, 4}, {0, 0}, {10, 0}), 5.f);
+    CHECK_EQ(distanceToSegment({3, 4}, {0, 0}, {0, 0}), 5.f);
 }
 
 TEST(valuesAreBroughtBackWithinBounds) {

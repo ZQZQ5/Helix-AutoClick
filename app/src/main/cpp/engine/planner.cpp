@@ -115,7 +115,7 @@ std::vector<Stroke> Planner::plan(Time now) {
     GestureBatch batch(maxStrokes_, briefGestures_ ? kBriefGesture : kMaxGestureLength);
     while (const auto pick = pickNext(batch, now)) {
         const CursorPlan& plan = pick->cursor->plan;
-        batch.add({plan.id, plan.at, pick->start, pressOf(plan), plan.to});
+        batch.add({plan.id, plan.at, pick->start, pressOf(plan), plan.swipe});
         place(*pick->cursor, now + pick->start);
     }
     return batch.take();

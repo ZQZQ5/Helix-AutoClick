@@ -1,5 +1,14 @@
 # Journal des modifications
 
+## 0.0.4 — 24 décembre 2026
+
+### Nouveau
+- **Glissement à deux bouts** : le départ et l'arrivée se déplacent chacun de leur côté, et des
+  points montrent la trajectoire entre les deux.
+- Tous les temps du glissement se règlent : appui avant de glisser, durée, appui à l'arrivée.
+- Tout en haut des réglages, la version installée et ses nouveautés. Quand une mise à jour existe,
+  elle prend cette place.
+
 ## 0.0.3 — 24 décembre 2026
 
 ### Corrigé

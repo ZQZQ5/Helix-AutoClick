@@ -1,5 +1,6 @@
 // La mise à jour depuis GitHub : versions, journal des modifications, étapes.
 
+#include "core/changelog.h"
 #include "core/update_flow.h"
 #include "support/check.h"
 
@@ -43,6 +44,16 @@ TEST(notesBecomeReadableLines) {
     std::string endless;
     for (int i = 0; i < 5000; ++i) endless += "- ligne\n";
     CHECK(readNotes(endless).size() <= 60);
+}
+
+TEST(notesOfOneVersionOnly) {
+    const std::string log = "# Journal\n\n## 0.0.10 — demain\n\n### Nouveau\n- Dix\n\n"
+                            "## 0.0.1 — hier\n\nPremière.\n";
+    CHECK_EQ(notesOf(log, {0, 0, 10}), "### Nouveau\n- Dix\n\n");
+    CHECK_EQ(notesOf(log, {0, 0, 1}), "Première.\n");
+    CHECK_EQ(notesOf(log, {0, 0, 2}), "");
+    CHECK_EQ(notesOf("", {0, 0, 1}), "");
+    CHECK(!readNotes(notesOf(changelog(), {0, 0, 2})).empty());  // Le vrai journal est embarqué.
 }
 
 TEST(onlyNewerVersionsAreOffered) {

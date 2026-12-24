@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "app/app.h"
+#include "engine/swipe_path.h"
 
 namespace {
 
@@ -121,25 +122,26 @@ ScreenImage screenImage(const LockedBitmap& bitmap) {
 class AndroidPlatform final : public Platform {
 public:
     bool dispatchGesture(const Gesture& gesture) override {
-        std::vector<jfloat> points;  // x, y du départ puis de l'arrivée, par appui
-        std::vector<jint> times;     // début, durée par appui
+        std::vector<jfloat> points;  // x, y de chaque point, un appui après l'autre
+        std::vector<jint> strokes;   // début, durée, nombre de points, par appui
         for (const Stroke& stroke : gesture.strokes) {
-            const Point to = stroke.to.value_or(stroke.at);
-            points.insert(points.end(), {stroke.at.x, stroke.at.y, to.x, to.y});
-            times.insert(times.end(), {static_cast<jint>(stroke.start.count()),
-                                       static_cast<jint>(stroke.press.count())});
+            const std::vector<Point> path = strokePath(stroke);
+            for (const Point p : path) points.insert(points.end(), {p.x, p.y});
+            strokes.insert(strokes.end(), {static_cast<jint>(stroke.start.count()),
+                                           static_cast<jint>(stroke.press.count()),
+                                           static_cast<jint>(path.size())});
         }
         const auto pointCount = static_cast<jsize>(points.size());
-        const auto timeCount = static_cast<jsize>(times.size());
+        const auto strokeCount = static_cast<jsize>(strokes.size());
         JNIEnv* env = currentEnv();
         const LocalRef javaPoints(env, env->NewFloatArray(pointCount));
-        const LocalRef javaTimes(env, env->NewIntArray(timeCount));
+        const LocalRef javaStrokes(env, env->NewIntArray(strokeCount));
         if (clearException(env)) return false;
         env->SetFloatArrayRegion(javaPoints.get(), 0, pointCount, points.data());
-        env->SetIntArrayRegion(javaTimes.get(), 0, timeCount, times.data());
+        env->SetIntArrayRegion(javaStrokes.get(), 0, strokeCount, strokes.data());
         const jboolean accepted = env->CallStaticBooleanMethod(
             gBridge, gMethods.dispatchGesture, static_cast<jlong>(gesture.id), javaPoints.get(),
-            javaTimes.get());
+            javaStrokes.get());
         return !clearException(env) && accepted;
     }
     std::size_t maxStrokes() const override {

@@ -76,6 +76,8 @@ void visitCursor(auto& file, auto& cursor) {
     file.offset("swipe_x", cursor.swipeBy.x);
     file.offset("swipe_y", cursor.swipeBy.y);
     file.duration("swipe", cursor.swipeTime, kMaxPressMs);
+    file.duration("hold_start", cursor.holdStart, kMaxPressMs);
+    file.duration("hold_end", cursor.holdEnd, kMaxPressMs);
     file.color("tint", cursor.tint);
 }
 
