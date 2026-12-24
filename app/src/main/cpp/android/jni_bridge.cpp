@@ -34,6 +34,8 @@ struct Methods {
     jmethodID openServiceSettings;
     jmethodID openAppInfo;
     jmethodID openHome;
+    jmethodID watchApps;
+    jmethodID askAppInFront;
     jmethodID hapticTick;
     jmethodID appVersion;
     jmethodID checkForUpdate;
@@ -173,6 +175,8 @@ public:
     }
     void openAppInfo() override { call(gMethods.openAppInfo); }
     void openHome() override { call(gMethods.openHome); }
+    void watchApps(bool on) override { call(gMethods.watchApps, static_cast<jboolean>(on)); }
+    void askAppInFront() override { call(gMethods.askAppInFront); }
     void hapticTick() override { call(gMethods.hapticTick); }
     Version appVersion() const override {
         JNIEnv* env = currentEnv();
@@ -263,7 +267,7 @@ jintArray windows(JNIEnv* env, jclass) {
     for (const WindowSpec& w : gApp->windows()) {
         flat.insert(flat.end(), {w.surface, static_cast<jint>(w.bounds.x),
                                  static_cast<jint>(w.bounds.y), static_cast<jint>(w.bounds.w),
-                                 static_cast<jint>(w.bounds.h), w.touchable, w.opacity});
+                                 static_cast<jint>(w.bounds.h), w.touchable, w.opacity, w.keepsAwake});
     }
     const auto size = static_cast<jsize>(flat.size());
     jintArray out = env->NewIntArray(size);
@@ -314,6 +318,10 @@ void pickCaptured(JNIEnv* env, jclass, jobject bitmap) {
 
 void homeOpened(JNIEnv*, jclass) { gApp->homeOpened(); }
 
+void appInFront(JNIEnv* env, jclass, jstring package, jstring label) {
+    gApp->appInFront({toString(env, package), toString(env, label)});
+}
+
 void releaseFound(JNIEnv* env, jclass, jstring tag, jstring notes, jstring url, jlong size) {
     const std::optional<Version> version = parseVersion(toString(env, tag));
     if (!version) return;  // Version d'essai, ou étiquette qui n'en est pas une.
@@ -358,6 +366,7 @@ extern "C" JNIEXPORT jint JNI_OnLoad(JavaVM* vm, void*) {
         native("watchCaptured", "(Landroid/graphics/Bitmap;J)V", watchCaptured),
         native("pickCaptured", "(Landroid/graphics/Bitmap;)V", pickCaptured),
         native("homeOpened", "()V", homeOpened),
+        native("appInFront", "(Ljava/lang/String;Ljava/lang/String;)V", appInFront),
         native("releaseFound", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;J)V",
                releaseFound),
         native("updateDownloaded", "(J)V", updateDownloaded),
@@ -375,6 +384,8 @@ extern "C" JNIEXPORT jint JNI_OnLoad(JavaVM* vm, void*) {
     gMethods.captureForPick = env->GetStaticMethodID(gBridge, "captureForPick", "()V");
     gMethods.openServiceSettings = env->GetStaticMethodID(gBridge, "openServiceSettings", "()V");
     gMethods.openAppInfo = env->GetStaticMethodID(gBridge, "openAppInfo", "()V");
+    gMethods.watchApps = env->GetStaticMethodID(gBridge, "watchApps", "(Z)V");
+    gMethods.askAppInFront = env->GetStaticMethodID(gBridge, "askAppInFront", "()V");
     gMethods.openHome = env->GetStaticMethodID(gBridge, "openHome", "()V");
     gMethods.hapticTick = env->GetStaticMethodID(gBridge, "hapticTick", "()V");
     gMethods.appVersion = env->GetStaticMethodID(gBridge, "appVersion", "()Ljava/lang/String;");

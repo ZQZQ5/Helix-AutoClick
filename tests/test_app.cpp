@@ -19,6 +19,7 @@
 #include "ui/menu/general_page.h"
 #include "ui/menu/host.h"
 #include "ui/menu/menu_view.h"
+#include "ui/menu/profiles_page.h"
 
 using namespace helix;
 using namespace helix::testing::panel;
@@ -63,6 +64,8 @@ public:
     void captureForPick() override { ++picks; }
     void checkForUpdate() override { ++updateChecks; }
     void openHome() override { ++homeOpenings; }
+    void watchApps(bool on) override { watchingApps = on; }
+    void askAppInFront() override { ++appQuestions; }
     void installUpdate(const Release& release) override { installed.push_back(release.version); }
 
     std::vector<Stroke> strokes() const {
@@ -78,6 +81,8 @@ public:
     int picks = 0;
     int updateChecks = 0;
     int homeOpenings = 0;
+    bool watchingApps = false;
+    int appQuestions = 0;
     std::vector<Version> installed;
 
 private:
@@ -197,6 +202,25 @@ struct Fixture {
         const auto layout = twin.layout({screen, kMenuDensity, 1},
                                         {true, false, false, true, config, strings, &update});
         const auto* row = layout.find(strings(label));
+        CHECK(row != nullptr);
+        return row ? row->zones.front().center() : Point{};
+    }
+    Strings strings() const { return Strings(saved().language); }
+    // Où toucher une ligne de la page des configs, ouverte alors que `front` est affichée.
+    Point profilesRow(const std::string& label, const AppInfo& front) {
+        paint(kMenuSurface, screen, kMenuDensity);
+        testing::NoActions silent;
+        TextEngine text(std::make_unique<testing::BlockText>());
+        menu::Host twin(text, silent);
+        twin.open(std::make_unique<menu::GeneralPage>(twin, silent));
+        twin.push(std::make_unique<menu::ProfilesPage>(twin, silent));
+        const Config config = saved();
+        const Strings words(config.language);
+        const UpdateFlow update(platform->appVersion());
+        const auto layout = twin.layout({screen, kMenuDensity, 1},
+                                        {true, false, false, true, config, words, &update, true,
+                                         false, &front});
+        const auto* row = layout.find(label);
         CHECK(row != nullptr);
         return row ? row->zones.front().center() : Point{};
     }
@@ -908,6 +932,75 @@ TEST(closedAnnouncementLeavesTheButton) {
     f.redraw();
     f.tap(kHomeSurface, testing::update::line(metrics, f.saved(), release));
     CHECK_EQ(f.platform->installed.size(), 1u);
+}
+
+TEST(eachAppLoadsItsOwnConfig) {
+    const AppInfo game{"com.jeu", "Mon jeu"};
+    const AppInfo other{"com.autre", "Autre"};
+    const auto cursorAt = [](Fixture& f) { return f.cursorWindows().front().bounds.center(); };
+    Fixture f;
+    CHECK(!f.platform->watchingApps);  // Rien à charger : Helix n'écoute rien.
+    CHECK_EQ(f.platform->appQuestions, 0);
+
+    // Dans le jeu, l'interrupteur du menu lui donne une copie de la config du moment.
+    f.app->appInFront(game);
+    f.press(kPanelSurface, kSettings * kDensity);
+    CHECK_EQ(f.platform->appQuestions, 1);
+    f.press(kMenuSurface, f.menuRow(Text::Configuration));
+    f.press(kMenuSurface, f.profilesRow(f.strings()(Text::OwnConfig, game.label), game));
+    f.press(kMenuSurface, {5, 5});
+    f.redraw();
+    CHECK(f.platform->watchingApps);
+    CHECK(f.saved().activeProfile != f.saved().generalProfile);
+
+    const Point general = cursorAt(f);
+    const SurfaceId cursor = kFirstCursorSurface + 1;
+    f.drag(cursor, {200, 1800});
+    f.tapPanel(kRun);
+    CHECK(f.running());
+
+    // Ailleurs, la générale revient, et les clics s'arrêtent.
+    f.app->appInFront(other);
+    f.redraw();
+    CHECK(!f.running());
+    CHECK(length(cursorAt(f) - general) < 3);
+    f.tapPanel(kRun);
+    f.app->appInFront({});  // Entre deux applis sans config, rien ne change.
+    CHECK(f.running());
+    f.tapPanel(kRun);
+
+    f.app->appInFront(game);
+    f.redraw();
+    CHECK(length(cursorAt(f) - Point{200, 1800}) < 3);
+
+    // Au redémarrage, Helix ne sait pas encore où il est : la générale, puis la bonne.
+    f.close();
+    f.launch();
+    CHECK(f.platform->watchingApps);
+    CHECK_EQ(f.platform->appQuestions, 1);
+    CHECK(length(cursorAt(f) - general) < 3);
+    f.app->appInFront(game);
+    f.redraw();
+    CHECK(length(cursorAt(f) - Point{200, 1800}) < 3);
+
+    // Sans plus aucune config d'appli, il n'écoute plus.
+    f.press(kPanelSurface, kSettings * kDensity);
+    f.press(kMenuSurface, f.menuRow(Text::Configuration));
+    f.press(kMenuSurface, f.profilesRow(f.strings()(Text::OwnConfig, game.label), game));
+    CHECK(!f.platform->watchingApps);
+    CHECK(length(cursorAt(f) - general) < 3);
+}
+
+TEST(theScreenStaysOnOnlyWithThePanel) {
+    Config config = Fixture::visible();
+    Fixture off(config);
+    CHECK(!off.window(kPanelSurface)->keepsAwake);
+    config.keepAwake = true;
+    Fixture f(config);
+    CHECK(f.window(kPanelSurface)->keepsAwake);
+    f.tapPanel(kLogo);
+    CHECK(f.window(kPanelSurface)->keepsAwake);  // En mode mini aussi.
+    for (const WindowSpec& w : f.app->windows()) CHECK_EQ(w.keepsAwake, w.surface == kPanelSurface);
 }
 
 TEST(losingTheServiceStops) {

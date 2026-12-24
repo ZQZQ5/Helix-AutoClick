@@ -60,6 +60,34 @@ namespace helix {
     X(Cursors, "Curseurs", "Cursors")                                                             \
     X(CursorNumber, "Curseur {}", "Cursor {}")                                                    \
     X(AddCursor, "Ajouter un curseur", "Add a cursor")                                            \
+    /* Configs */                                                                                 \
+    X(Configuration, "Configuration", "Setup")                                                    \
+    X(Configurations, "Configurations", "Setups")                                                 \
+    X(ConfigNumber, "Config {}", "Setup {}")                                                      \
+    X(AppInFront, "Appli ouverte", "Open app")                                                    \
+    X(NoAppInFront,                                                                               \
+      "Pour donner sa config à une appli, ouvrez-la, puis revenez ici par le panneau.",           \
+      "To give an app its own setup, open it, then come back here from the panel.")               \
+    X(OwnConfig, "Config propre à {}", "Own setup for {}")                                        \
+    X(OwnConfigNote,                                                                              \
+      "Ses curseurs, leurs positions et leurs temps se chargent dès que l'appli s'ouvre. "        \
+      "Les clics s'arrêtent quand la config change.",                                             \
+      "Its cursors, their positions and timings load as soon as the app opens. "                  \
+      "Clicks stop when the setup changes.")                                                      \
+    X(GeneralConfigs, "Configs générales", "General setups")                                      \
+    X(GeneralConfig, "Utilisée", "In use")                                                        \
+    X(AddConfig, "Nouvelle config", "New setup")                                                  \
+    X(DeleteConfig, "Supprimer la config {}", "Delete setup {}")                                  \
+    X(GeneralNote,                                                                                \
+      "Pour toutes les applis qui n'ont pas la leur. Une nouvelle config part d'une copie "       \
+      "de celle utilisée.",                                                                       \
+      "For every app without its own. A new setup starts as a copy of the one in use.")           \
+    X(AppConfigs, "Configs par appli", "Setups by app")                                           \
+    X(OneCursor, "1 curseur", "1 cursor")                                                         \
+    X(ManyCursors, "{} curseurs", "{} cursors")                                                   \
+    X(LoadWhenOpened, "Charger à l'ouverture", "Load when it opens")                              \
+    X(EditInTheApp, "Pour la modifier, ouvrez l'appli.", "Open the app to change it.")            \
+    X(DeleteThisConfig, "Supprimer cette config", "Delete this setup")                            \
     X(YourFinger, "Votre doigt", "Your finger")                                                   \
     X(PauseOnTouch, "Pause quand je touche l'écran", "Pause when I touch")                        \
     X(ResumeAfter, "Reprendre après", "Resume after")                                             \
@@ -73,6 +101,9 @@ namespace helix {
     X(PanelSize, "Taille du panneau", "Panel size")                                               \
     X(CursorSize, "Taille des curseurs", "Cursor size")                                           \
     X(PanelOpacity, "Opacité du panneau", "Panel opacity")                                        \
+    X(KeepAwake, "Garder l'écran allumé", "Keep the screen on")                                   \
+    X(KeepAwakeNote, "Pas de veille tant que le panneau est affiché.",                            \
+      "No sleep while the panel is shown.")                                                       \
     X(LanguageLabel, "Langue", "Language")                                                        \
     /* Mise à jour */                                                                             \
     X(Updates, "Mises à jour", "Updates")                                                         \

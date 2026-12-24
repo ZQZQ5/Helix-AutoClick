@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <string>
 #include <vector>
 
 #include "core/duration.h"
@@ -137,9 +138,11 @@ inline constexpr std::int64_t kMaxPressMs = 60'000;  // Limite d'Android pour un
 inline constexpr std::int64_t kMinSwipeMs = 20;  // En dessous, les applis voient un appui.
 inline constexpr std::int64_t kMaxClickLimit = 999'999;
 
-struct Config {
-    Language language = Language::French;
+inline constexpr std::size_t kMaxGeneralConfigs = 9;
+inline constexpr std::size_t kMaxAppConfigs = 60;
 
+// Ce qui change d'une config à l'autre : où cliquer, et comment.
+struct Setup {
     Timing timing;                          // Commun aux curseurs sans rythme à eux.
     std::vector<Cursor> cursors{Cursor{1}};  // Jamais vide ; l'ordre donne le numéro affiché.
     int nextCursorId = 2;
@@ -148,18 +151,6 @@ struct Config {
     // dit pas quand il lève le doigt : les clics reprennent après ce délai sans nouveau toucher.
     bool pauseOnTouch = false;
     Duration resumeAfter{1'500, Unit::Seconds};
-
-    bool checkUpdates = true;    // À l'ouverture de l'écran principal, et en touchant le panneau.
-    Version dismissedUpdate{};   // Dernière version annoncée et fermée par la croix.
-
-    int panelSize = 1;  // 0 petit, 1 moyen, 2 grand.
-    int cursorSize = 1;
-    int panelOpacity = 100;  // En pourcent, de kMinOpacity à 100.
-    // En haut à droite : sur l'écran principal, il ne recouvre que le grand logo.
-    bool panelOnRight = true;
-    float panelY = 0.14f;  // Haut du panneau, en fraction de la hauteur d'écran.
-    bool overlayVisible = false;
-    bool compact = false;  // Mode mini : pastille seule, curseurs cachés.
 
     Cursor* find(int id);
     const Cursor* find(int id) const;
@@ -177,6 +168,71 @@ struct Config {
     bool sharedTimingOnly() const;
     // Faux pour lui-même, un inconnu, ou si cela ferait une boucle (1 attend 2 qui attend 1).
     bool canFollow(int id, int leader) const;
+
+    friend bool operator==(const Setup&, const Setup&) = default;
+};
+
+// Une appli, telle qu'Android la nomme et telle que l'utilisateur la connaît.
+struct AppInfo {
+    std::string package;
+    std::string label;
+
+    friend bool operator==(const AppInfo&, const AppInfo&) = default;
+};
+
+// Une config enregistrée : générale, ou propre à une appli.
+struct Profile {
+    int id = 1;
+    AppInfo app;     // Vide pour une config générale.
+    bool on = true;  // Se charge à l'ouverture de l'appli.
+    Setup setup;     // Reste vide pour la config active : son contenu est dans Config.
+
+    bool general() const { return app.package.empty(); }
+
+    friend bool operator==(const Profile&, const Profile&) = default;
+};
+
+// La config active, par ses membres hérités, puis tout ce qui est commun à toutes.
+struct Config : Setup {
+    // Au moins une générale. L'ordre des générales donne leur numéro.
+    std::vector<Profile> profiles{Profile{}};
+    int nextProfileId = 2;
+    int activeProfile = 1;
+    int generalProfile = 1;  // Celle des applis qui n'ont pas la leur.
+
+    Language language = Language::French;
+    bool checkUpdates = true;    // À l'ouverture de l'écran principal, et en touchant le panneau.
+    Version dismissedUpdate{};   // Dernière version annoncée et fermée par la croix.
+
+    int panelSize = 1;  // 0 petit, 1 moyen, 2 grand.
+    int cursorSize = 1;
+    int panelOpacity = 100;  // En pourcent, de kMinOpacity à 100.
+    // En haut à droite : sur l'écran principal, il ne recouvre que le grand logo.
+    bool panelOnRight = true;
+    float panelY = 0.14f;  // Haut du panneau, en fraction de la hauteur d'écran.
+    bool keepAwake = false;  // Pas de mise en veille tant que le panneau est affiché.
+    bool overlayVisible = false;
+    bool compact = false;  // Mode mini : pastille seule, curseurs cachés.
+
+    const Profile* findProfile(int id) const;
+    Profile* findProfile(int id);
+    const Profile* appProfile(const std::string& package) const;
+    const Setup& setupOf(const Profile& profile) const {
+        return profile.id == activeProfile ? *this : profile.setup;
+    }
+    std::vector<int> generalProfiles() const;  // Dans l'ordre de leurs numéros.
+    bool hasAppProfiles() const;               // Au moins une à charger à l'ouverture.
+
+    // La config à utiliser dans cette appli ; `package` vide : ailleurs.
+    int profileFor(const std::string& package) const;
+    // Range la config active et charge celle-ci. Sans effet si elle est inconnue ou déjà active.
+    void activate(int id);
+    // Donne à l'appli sa propre config, copie de l'active, ou réveille celle qu'elle a déjà.
+    bool enableApp(const AppInfo& app);
+    // Une nouvelle générale, copie de celle choisie, qu'elle remplace.
+    bool addGeneral();
+    // La dernière générale ne se supprime pas.
+    bool removeProfile(int id);
 
     friend bool operator==(const Config&, const Config&) = default;
 };

@@ -40,6 +40,7 @@ public final class ClickService extends AccessibilityService {
 
     private DisplayManager displays;
     private OverlayWindows overlays;
+    private AppWatcher apps;
     private ScreenCapture captures;  // null avant Android 11.
     private volatile NodeClicker clicker;  // null si aucun curseur n'utilise le clic direct.
     // Les fins de geste ont leur propre thread : la cadence ne dépend pas de l'affichage.
@@ -76,6 +77,7 @@ public final class ClickService extends AccessibilityService {
     @Override
     protected void onServiceConnected() {
         overlays = new OverlayWindows(this, main);
+        apps = new AppWatcher(this, main);
         if (Build.VERSION.SDK_INT >= 30) captures = new ScreenCapture(this);
         displays = (DisplayManager) getSystemService(DISPLAY_SERVICE);
         displays.registerDisplayListener(displayListener, main);
@@ -113,7 +115,13 @@ public final class ClickService extends AccessibilityService {
     }
 
     @Override
-    public void onAccessibilityEvent(AccessibilityEvent event) {}  // Aucun événement demandé.
+    public void onAccessibilityEvent(AccessibilityEvent event) {
+        // Le seul type demandé, et seulement entre watchApps(true) et watchApps(false).
+        if (instance == this
+                && event.getEventType() == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            apps.onWindowOpened(event);
+        }
+    }
 
     @Override
     public void onInterrupt() {}
@@ -213,6 +221,18 @@ public final class ClickService extends AccessibilityService {
             clicker = null;
             showOtherWindows(false);
         }
+    }
+
+    /** Android ne prévient Helix des changements d'appli que tant qu'une config en dépend. */
+    synchronized void watchApps(boolean on) {
+        AccessibilityServiceInfo info = getServiceInfo();
+        if (info == null) return;  // Service en train de se couper.
+        info.eventTypes = on ? AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED : 0;
+        setServiceInfo(info);
+    }
+
+    void askAppInFront() {
+        apps.ask();
     }
 
     private void showOtherWindows(boolean on) {

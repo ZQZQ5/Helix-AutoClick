@@ -29,6 +29,7 @@ struct WindowSpec {
     Rect bounds;  // En pixels d'écran.
     bool touchable = true;
     int opacity = 100;  // En pourcent ; 0 = présente mais invisible.
+    bool keepsAwake = false;  // Le téléphone ne se met pas en veille tant qu'elle est là.
 };
 
 // Relie la configuration, le moteur et les vues. Tout s'exécute sur le thread principal
@@ -62,6 +63,9 @@ public:
     void watchCaptured(const ScreenImage& image, Time requestedAt);  // Tout thread.
     void pickCaptured(const ScreenImage* image);  // Thread principal ; nullptr = échec.
 
+    // Une appli s'affiche ; `package` vide à l'accueil du téléphone et dans Helix.
+    void appInFront(const AppInfo& app);
+
     // L'écran principal vient au premier plan.
     void homeOpened();
     // Mise à jour. Thread principal.
@@ -78,6 +82,8 @@ private:
     void installUpdate() override;
     void dismissUpdate() override;
     void showUpdate() override;
+    void addGeneralConfig() override;
+    void removeConfig(int id) override;
     void toggleOverlay() override;
     void toggleRunning() override;
     void toggleCompact() override;
@@ -127,6 +133,9 @@ private:
     void updatePlan();
     void updateWatch();  // Tout thread.
     void updateTouchPause();
+    // Charge la config de l'appli affichée, si ce n'est pas déjà la sienne.
+    void followApp();
+    void dropSetup();  // Oublie tout ce qui tenait aux curseurs de la config quittée.
     // À appeler après toute modification de config_.
     void configChanged(bool save);
     void refresh();
@@ -142,6 +151,8 @@ private:
     void lookForUpdate();  // Sauf si l'utilisateur l'a coupé, ou si c'est trop récent.
     void updateChanged();
 
+    AppInfo app_;  // Affichée en ce moment ; vide si ce n'est pas une appli à config.
+    bool watchingApps_ = false;
     bool serviceConnected_ = false;
     std::atomic<bool> animate_{true};
     bool menuOpen_ = false;

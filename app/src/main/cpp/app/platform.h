@@ -51,6 +51,11 @@ public:
 
     virtual void openHome() = 0;  // Amène l'écran principal au premier plan.
 
+    // Être prévenu, par App::appInFront(), chaque fois qu'une autre appli s'affiche.
+    virtual void watchApps(bool on) = 0;
+    // Demander une fois quelle appli est affichée. Même réponse, plus tard, ou aucune.
+    virtual void askAppInFront() = 0;
+
     // Mise à jour depuis GitHub.
     virtual Version appVersion() const = 0;
     // Cherche la dernière version publiée : App::releaseFound(), ou rien (pas de réseau).

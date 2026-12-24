@@ -108,3 +108,13 @@ en dessous, et le numéro ne change plus jamais, il est écrit dans les fichiers
 
 `CHANGELOG.md` est compilé avec l'appli (`core/changelog`) : le menu y lit les nouveautés de la
 version installée. La même section devient le texte de la release.
+
+## Configs
+
+- `Setup` contient ce qui change d'une config à l'autre : curseurs, temps, pause. `Config` en hérite :
+  ses membres sont la config active, et tout le code la lit sans savoir qu'il y en a d'autres.
+- `Config::profiles` garde les autres, générales ou propres à une appli. `Config::activate()` est le
+  seul endroit qui échange les contenus. Un nouveau réglage va dans `Setup` s'il dépend de l'appli,
+  dans `Config` sinon.
+- `App::followApp()` charge la bonne config et arrête les clics quand elle change. `AppWatcher.java`
+  dit quelle appli est affichée ; Android ne le prévient que si une config en dépend.

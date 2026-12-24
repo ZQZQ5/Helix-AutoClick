@@ -147,6 +147,10 @@ public:
     }
     ~Stage() { std::remove(path_.c_str()); }
 
+    void show(const AppInfo& app) {
+        app_->appInFront(app);
+        settle();
+    }
     void offer(const Release& release) {
         app_->releaseFound(release);
         settle();
@@ -354,6 +358,21 @@ int main(int argc, char** argv) {
             stage.save(file);
         };
     };
+    // Dans un jeu qui a sa config, avec deux générales. `back` : la page d'avant, le menu.
+    const auto configs = [](const Screen& screen, Language language, int back) {
+        return [=](const std::string& file, const std::string& config) {
+            const AppInfo game{"com.jeu", "Mon jeu"};
+            Config c = sample(language);
+            c.addGeneral();
+            c.enableApp({"com.lecture", "Lecteur"});
+            c.enableApp(game);
+            Stage stage(screen, c, config);
+            stage.show(game);
+            stage.tapPanel(kSettings);
+            if (back == 0) stage.tap(kMenuSurface, Point{180, 172} * screen.density);
+            stage.save(file);
+        };
+    };
     // En haut du menu : la version installée, puis ses nouveautés.
     const auto version = [](Language language, bool open) {
         return [=](const std::string& file, const std::string& config) {
@@ -455,6 +474,9 @@ int main(int argc, char** argv) {
         {"maj_panneau", noticed(kPhone, Language::French, {})},
         {"maj_panneau_marche", noticed(kPhone, Language::French, {kRun})},
         {"maj_pastille", noticed(kPhone, Language::French, {kLogo})},
+        {"configs", configs(kPhone, Language::French, 0)},
+        {"configs_en", configs(kSmall, Language::English, 0)},
+        {"configs_menu", configs(kPhone, Language::French, 1)},
         {"version", version(Language::French, false)},
         {"version_en", version(Language::English, false)},
         {"version_notes", version(Language::French, true)},

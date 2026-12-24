@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Le service envoie des gestes et, à partir d'Android 11, capture l'écran pour les conditions de
-     couleur. Il ne reçoit aucun événement. Il ne lit les fenêtres des applis que tant qu'un
+     couleur. Il ne demande aucun événement ici : ClickService s'abonne aux changements d'appli tant
+     qu'une config dépend de l'appli affichée. Il ne lit les fenêtres des applis que tant qu'un
      curseur utilise le clic direct : c'est ClickService qui active flagRetrieveInteractiveWindows.
      isAccessibilityTool reste absent : Android le réserve aux aides pour personnes handicapées. -->
 <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"

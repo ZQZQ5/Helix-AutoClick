@@ -20,6 +20,8 @@ struct NoActions : Actions {
     void installUpdate() override {}
     void dismissUpdate() override {}
     void showUpdate() override {}
+    void addGeneralConfig() override {}
+    void removeConfig(int) override {}
     void toggleOverlay() override {}
     void toggleRunning() override {}
     void toggleCompact() override {}
@@ -57,6 +59,8 @@ struct NoPlatform : Platform {
     void openAppInfo() override {}
     void hapticTick() override {}
     void openHome() override {}
+    void watchApps(bool) override {}
+    void askAppInFront() override {}
     Version appVersion() const override { return {0, 1, 0}; }
     void checkForUpdate() override {}
     void installUpdate(const Release&) override {}

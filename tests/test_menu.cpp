@@ -45,6 +45,8 @@ struct FakeActions final : testing::NoActions {
     void openColorPicker(int id) override { picked = id; }
     void closeMenu() override { ++closed; }
     void showUpdate() override { ++shown; }
+    void addGeneralConfig() override { config.addGeneral(); }
+    void removeConfig(int id) override { config.removeProfile(id); }
 };
 
 struct Fixture {
@@ -56,6 +58,7 @@ struct Fixture {
     bool animate = false;
     bool canReadColors = true;
     std::optional<UpdateFlow> update{Version{0, 3, 0}};
+    std::optional<AppInfo> app;
 
     explicit Fixture(int cursors = 1, Language language = Language::French) {
         actions.config.language = language;
@@ -69,7 +72,8 @@ struct Fixture {
     UiState state() {
         strings = Strings(config().language);
         return {true,     false,   animate, canReadColors,
-                config(), strings, update ? &*update : nullptr};
+                config(), strings, update ? &*update : nullptr,
+                true,     false,   app ? &*app : nullptr};
     }
     std::string t(Text id) { return Strings(config().language)(id); }
     std::string title() {
@@ -130,7 +134,8 @@ struct Fixture {
             const PlacedRow* placed = l.find(label);
             if (!placed || zone >= placed->zones.size()) break;
             const Rect target = placed->zones[zone];
-            if (target.y >= l.viewport.y && target.bottom() <= l.viewport.bottom()) {
+            // À un pixel près : la dernière ligne peut finir au ras du bord.
+            if (target.y >= l.viewport.y - 1 && target.bottom() <= l.viewport.bottom() + 1) {
                 return target.center();
             }
             scrollBy((target.center().y - l.viewport.center().y) / metrics.density);
@@ -284,6 +289,77 @@ TEST(new_version_comes_first) {
         CHECK(!f.has(Text::NewVersion));
         CHECK(f.has(Text::UpdateDownloading));
     }
+}
+
+TEST(general_configs) {
+    for (const Language language : kBoth) {
+        Fixture f(1, language);
+        CHECK_EQ(f.row(Text::Configuration).value, Strings(language)(Text::ConfigNumber, "1"));
+        f.tap(Text::Configuration);
+        CHECK_EQ(f.title(), f.t(Text::Configurations));
+        CHECK_EQ(f.row(Text::GeneralConfig).options.size(), std::size_t{1});
+        CHECK(!f.has(Text::AppConfigs));
+
+        f.config().timing.interval = {70, Unit::Milliseconds};
+        f.tap(Text::AddConfig);
+        CHECK_EQ(f.row(Text::GeneralConfig).current, 1);  // La nouvelle, copie de la première.
+        CHECK_EQ(f.config().timing.interval.ms, 70);
+        const int second = f.config().generalProfile;
+        f.tap(Text::GeneralConfig, 0);
+        CHECK(f.config().generalProfile != second);
+        f.tap(Text::GeneralConfig, 1);
+        CHECK_EQ(f.config().generalProfile, second);
+
+        // Deux appuis pour supprimer, et jamais la dernière.
+        const std::string remove = Strings(language)(Text::DeleteConfig, "2");
+        f.tap(remove);
+        CHECK_EQ(f.config().profiles.size(), 2u);
+        f.tap(remove);
+        CHECK_EQ(f.config().profiles.size(), 1u);
+        CHECK_EQ(f.row(Text::GeneralConfig).options.size(), std::size_t{1});
+        while (f.config().addGeneral()) {}
+        CHECK(!f.row(Text::AddConfig).enabled);
+    }
+}
+
+TEST(app_configs) {
+    for (const Language language : kBoth) {
+        Fixture f(2, language);
+        f.tap(Text::Configuration);
+        CHECK(f.has(Text::NoAppInFront));
+        f.app = AppInfo{"com.jeu", "Mon jeu"};
+        CHECK(!f.has(Text::NoAppInFront));
+        const std::string own = Strings(language)(Text::OwnConfig, "Mon jeu");
+        CHECK_EQ(f.row(own).current, 0);
+        f.tap(own);
+        CHECK_EQ(f.row(own).current, 1);
+        CHECK_EQ(f.config().appProfile("com.jeu")->setup.cursors.size(), 2u);
+
+        // Sa page, d'où l'endormir ou la supprimer sans ouvrir l'appli.
+        CHECK_EQ(f.row("Mon jeu").value, Strings(language)(Text::ManyCursors, "2"));
+        f.tap(std::string("Mon jeu"));
+        CHECK_EQ(f.title(), std::string("Mon jeu"));
+        f.tap(Text::LoadWhenOpened);
+        CHECK(!f.config().appProfile("com.jeu")->on);
+        f.tapAt(f.layout().back.center());
+        CHECK_EQ(f.row(own).current, 0);
+        CHECK_EQ(f.row("Mon jeu").value, f.t(Text::SummaryOff));
+        f.tap(own);  // Réveille la même.
+        CHECK_EQ(f.config().profiles.size(), 2u);
+        f.tap(std::string("Mon jeu"));
+        f.tap(Text::DeleteThisConfig);
+        f.tap(Text::DeleteThisConfig);
+        CHECK_EQ(f.title(), f.t(Text::Configurations));  // Sa page se ferme avec elle.
+        CHECK(!f.has(Text::AppConfigs));
+    }
+}
+
+TEST(keeping_the_screen_on) {
+    Fixture f(1);
+    CHECK(!f.has(Text::KeepAwakeNote));
+    f.tap(Text::KeepAwake);
+    CHECK(f.config().keepAwake);
+    CHECK(f.has(Text::KeepAwakeNote));
 }
 
 TEST(pause_on_touch) {
@@ -1082,6 +1158,14 @@ TEST(every_page_fits_every_screen) {
                 checkScreen(f, where + "façon de cliquer");
                 f.tap(Text::CustomColor);
                 checkScreen(f, where + "teinte");
+                f.app = AppInfo{"com.jeu", "Un jeu au nom vraiment très long, comme il y en a"};
+                f.config().addGeneral();
+                f.config().enableApp(*f.app);
+                f.openGeneral();
+                f.tap(Text::Configuration);
+                checkScreen(f, where + "configs");
+                f.tap(f.app->label);
+                checkScreen(f, where + "config d'une appli");
                 f.openCursor(1);
                 f.tap(Text::DeleteCursor);
                 checkScreen(f, where + "suppression");

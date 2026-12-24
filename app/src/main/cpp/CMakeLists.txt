@@ -52,6 +52,7 @@ add_library(helix_core STATIC
     ui/menu/menu_view.cpp
     ui/menu/notes_page.cpp
     ui/menu/number_page.cpp
+    ui/menu/profiles_page.cpp
     ui/menu/row_view.cpp
     ui/menu/segments.cpp)
 target_compile_features(helix_core PUBLIC cxx_std_20)

@@ -26,7 +26,8 @@ final class OverlayWindows {
     private static final int HEIGHT = 4;
     private static final int TOUCHABLE = 5;
     private static final int OPACITY = 6;
-    private static final int FIELDS = 7;
+    private static final int KEEPS_AWAKE = 7;
+    private static final int FIELDS = 8;
 
     private static final long REPLACE_DELAY_MS = 150;
 
@@ -105,6 +106,9 @@ final class OverlayWindows {
         int flags = wanted[at + TOUCHABLE] != 0
                 ? params.flags & ~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
                 : params.flags | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+        flags = wanted[at + KEEPS_AWAKE] != 0
+                ? flags | WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+                : flags & ~WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON;
         float alpha = wanted[at + OPACITY] / 100f;
         if (params.flags == flags && params.alpha == alpha
                 && params.x == wanted[at + X] && params.y == wanted[at + Y]

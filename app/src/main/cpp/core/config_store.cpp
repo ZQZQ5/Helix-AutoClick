@@ -17,10 +17,15 @@ namespace {
 
 constexpr int kVersion = 2;
 constexpr const char* kCursorHeader = "[cursor]";
+// Les autres configs, chacune suivie de ses curseurs. La config active est écrite avec le reste, au
+// début : un Helix d'avant les configs la relit, et ignore celles-ci.
+constexpr const char* kProfileHeader = "[profile]";
+constexpr const char* kProfileCursorHeader = "[profile_cursor]";
 // Les fractions sont écrites en entiers pour ne pas dépendre du séparateur décimal local.
 constexpr int kFractionScale = 10'000;
 // Très au-delà du besoin, et assez loin de la limite d'un int pour numéroter sans déborder.
 constexpr int kMaxCursorId = 1'000'000'000;
+constexpr int kMaxProfileId = 1'000'000'000;
 
 // --- Les réglages sauvegardés --------------------------------------------------------------
 // Une ligne par réglage, qui sert dans les deux sens : `file` est un Writer ou un Reader.
@@ -38,12 +43,27 @@ void visitTiming(auto& file, auto& timing) {
     file.number("click_limit", timing.clickLimit, 0, kMaxClickLimit);
 }
 
+// Tout d'une config, sauf ses curseurs.
+void visitSetup(auto& file, auto& setup) {
+    visitTiming(file, setup.timing);
+    file.number("next_cursor_id", setup.nextCursorId, 1, kMaxCursorId);
+    file.flag("pause_on_touch", setup.pauseOnTouch);
+    file.duration("resume_after", setup.resumeAfter, kMaxDurationMs);
+}
+
+void visitProfile(auto& file, auto& profile) {
+    file.number("id", profile.id, 0, kMaxProfileId);
+    file.text("app", profile.app.package);
+    file.text("label", profile.app.label);
+    file.flag("on", profile.on);
+}
+
 void visitGlobals(auto& file, auto& config) {
     file.choice("language", config.language, kLastLanguage);
-    visitTiming(file, config.timing);
-    file.number("next_cursor_id", config.nextCursorId, 1, kMaxCursorId);
-    file.flag("pause_on_touch", config.pauseOnTouch);
-    file.duration("resume_after", config.resumeAfter, kMaxDurationMs);
+    visitSetup(file, config);
+    file.number("next_profile_id", config.nextProfileId, 1, kMaxProfileId);
+    file.number("active_profile", config.activeProfile, 0, kMaxProfileId);
+    file.number("general_profile", config.generalProfile, 0, kMaxProfileId);
     file.flag("check_updates", config.checkUpdates);
     file.version("dismissed_update", config.dismissedUpdate);
     file.number("panel_size", config.panelSize, 0, 2);
@@ -51,6 +71,7 @@ void visitGlobals(auto& file, auto& config) {
     file.number("panel_opacity", config.panelOpacity, kMinOpacity, 100);
     file.flag("panel_right", config.panelOnRight);
     file.fraction("panel_y", config.panelY);
+    file.flag("keep_awake", config.keepAwake);
     file.flag("overlay_visible", config.overlayVisible);
     file.flag("compact", config.compact);
 }
@@ -109,8 +130,14 @@ public:
     }
 
     void version(const std::string& key, const Version& value) { line(key, toString(value)); }
+    void text(const std::string& key, std::string value) {
+        // Une valeur tient sur une ligne : un nom d'appli peut contenir n'importe quoi.
+        std::replace_if(value.begin(), value.end(),
+                        [](char c) { return static_cast<unsigned char>(c) < ' '; }, ' ');
+        line(key, value);
+    }
 
-    std::string text() const { return text_; }
+    std::string written() const { return text_; }
 
 private:
     void line(const std::string& key, const std::string& value) {
@@ -158,6 +185,10 @@ public:
         const auto found = section_.find(key);
         if (found != section_.end()) value = parseVersion(found->second).value_or(value);
     }
+    void text(const std::string& key, std::string& value) const {
+        const auto found = section_.find(key);
+        if (found != section_.end()) value = found->second;
+    }
     void duration(const std::string& key, Duration& value, std::int64_t maxMs) const {
         number(key + "_ms", value.ms, 0, maxMs);
         choice(key + "_unit", value.unit, kLastUnit);
@@ -182,8 +213,13 @@ private:
 };
 
 struct File {
+    struct Saved {
+        Section profile;
+        std::vector<Section> cursors;
+    };
     Section globals;
     std::vector<Section> cursors;
+    std::vector<Saved> profiles;
 };
 
 File split(const std::string& text) {
@@ -195,6 +231,10 @@ File split(const std::string& text) {
     while (std::getline(in, line)) {
         if (line == kCursorHeader) {
             current = &file.cursors.emplace_back();
+        } else if (line == kProfileHeader) {
+            current = &file.profiles.emplace_back().profile;
+        } else if (line == kProfileCursorHeader && !file.profiles.empty()) {
+            current = &file.profiles.back().cursors.emplace_back();
         } else if (line.starts_with('[')) {
             current = &unknown;
         } else if (const auto eq = line.find('='); eq != std::string::npos) {
@@ -213,21 +253,59 @@ void readVersion1(const Section& globals, Config& config) {
 }
 
 // Identifiants uniques et liens valides : le reste de l'appli s'y fie sans revérifier.
-void repairLinks(Config& config) {
-    for (const Cursor& cursor : config.cursors) {
+void repairLinks(Setup& setup) {
+    for (const Cursor& cursor : setup.cursors) {
         // Au-dessus des liens aussi : un nouvel identifiant ne doit pas ranimer un lien cassé.
-        config.nextCursorId =
-            std::max({config.nextCursorId, cursor.id + 1, cursor.afterCursor + 1});
+        setup.nextCursorId =
+            std::max({setup.nextCursorId, cursor.id + 1, cursor.afterCursor + 1});
     }
     std::set<int> used;
-    for (Cursor& cursor : config.cursors) {
-        if (cursor.id == 0 || !used.insert(cursor.id).second) cursor.id = config.nextCursorId++;
+    for (Cursor& cursor : setup.cursors) {
+        if (cursor.id == 0 || !used.insert(cursor.id).second) cursor.id = setup.nextCursorId++;
     }
-    for (Cursor& cursor : config.cursors) {
-        if (config.canFollow(cursor.id, cursor.afterCursor)) continue;
+    for (Cursor& cursor : setup.cursors) {
+        if (setup.canFollow(cursor.id, cursor.afterCursor)) continue;
         cursor.trigger = Trigger::Interval;
         cursor.afterCursor = 0;
     }
+}
+
+// Sans effet si le fichier n'en contient aucun : `setup` garde alors les siens.
+void readCursors(std::vector<Section>& sections, Setup& setup) {
+    if (sections.empty()) return;
+    sections.resize(std::min(sections.size(), kMaxCursors));
+    setup.cursors.clear();
+    for (const Section& section : sections) {
+        Reader reader(section);
+        Cursor& cursor = setup.cursors.emplace_back();
+        visitCursor(reader, cursor);
+        // Fichier d'avant « color_chosen » : une couleur autre que le noir de départ a
+        // forcément été choisie, et ne doit pas être remplacée.
+        if (!section.contains("color_chosen")) cursor.color.chosen = cursor.color.rgb != 0;
+    }
+}
+
+// Au moins une générale, une seule config par appli, des identifiants uniques et valides.
+void repairProfiles(Config& config) {
+    for (const Profile& profile : config.profiles) {
+        config.nextProfileId = std::max(config.nextProfileId, profile.id + 1);
+    }
+    std::set<int> ids;
+    std::set<std::string> apps;
+    std::size_t generals = 0;
+    std::erase_if(config.profiles, [&](const Profile& profile) {
+        if (!ids.insert(profile.id).second || profile.id == 0) return true;
+        if (profile.general()) return ++generals > kMaxGeneralConfigs;
+        return !apps.insert(profile.app.package).second || apps.size() > kMaxAppConfigs;
+    });
+    if (config.generalProfiles().empty()) {
+        config.profiles.insert(config.profiles.begin(), Profile{config.nextProfileId++, {}, true, {}});
+    }
+    const Profile* general = config.findProfile(config.generalProfile);
+    if (!general || !general->general()) config.generalProfile = config.generalProfiles().front();
+    if (!config.findProfile(config.activeProfile)) config.activeProfile = config.generalProfile;
+    // Son contenu est déjà dans `config`.
+    config.findProfile(config.activeProfile)->setup = Setup{};
 }
 
 }  // namespace
@@ -240,7 +318,17 @@ std::string serialize(const Config& config) {
         writer.header(kCursorHeader);
         visitCursor(writer, cursor);
     }
-    return writer.text();
+    for (const Profile& profile : config.profiles) {
+        writer.header(kProfileHeader);
+        visitProfile(writer, profile);
+        if (profile.id == config.activeProfile) continue;
+        visitSetup(writer, profile.setup);
+        for (const Cursor& cursor : profile.setup.cursors) {
+            writer.header(kProfileCursorHeader);
+            visitCursor(writer, cursor);
+        }
+    }
+    return writer.written();
 }
 
 Config deserialize(const std::string& text, const Config& defaults) {
@@ -249,21 +337,22 @@ Config deserialize(const std::string& text, const Config& defaults) {
     Reader globals(file.globals);
     visitGlobals(globals, config);
 
-    if (!file.cursors.empty()) {
-        file.cursors.resize(std::min(file.cursors.size(), kMaxCursors));
-        config.cursors.clear();
-        for (const Section& section : file.cursors) {
-            Reader reader(section);
-            Cursor& cursor = config.cursors.emplace_back();
-            visitCursor(reader, cursor);
-            // Fichier d'avant « color_chosen » : une couleur autre que le noir de départ a
-            // forcément été choisie, et ne doit pas être remplacée.
-            if (!section.contains("color_chosen")) cursor.color.chosen = cursor.color.rgb != 0;
-        }
-    } else if (!file.globals.contains("version")) {
+    readCursors(file.cursors, config);
+    if (file.cursors.empty() && !file.globals.contains("version")) {
         readVersion1(file.globals, config);
     }
     repairLinks(config);
+
+    if (!file.profiles.empty()) config.profiles.clear();
+    for (File::Saved& saved : file.profiles) {
+        Reader reader(saved.profile);
+        Profile& profile = config.profiles.emplace_back();
+        visitProfile(reader, profile);
+        visitSetup(reader, profile.setup);
+        readCursors(saved.cursors, profile.setup);
+        repairLinks(profile.setup);
+    }
+    repairProfiles(config);
     return config;
 }
 

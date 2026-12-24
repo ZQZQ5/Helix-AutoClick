@@ -75,6 +75,10 @@ void App::setServiceConnected(bool connected) {
         updateHold();
         updateWatch();
     }
+    watchingApps_ = false;  // Android repart de zéro avec chaque service.
+    app_ = {};
+    followApp();
+    if (watchingApps_) platform_->askAppInFront();
     refresh();
 }
 
@@ -153,6 +157,58 @@ void App::pickCaptured(const ScreenImage* image) {
     }
     cursor->color.choose(colorAt(*image, at));
     stopPicking();
+    configChanged(true);
+}
+
+// --- Configs -----------------------------------------------------------------------------------
+
+void App::appInFront(const AppInfo& app) {
+    if (app == app_) return;
+    app_ = app;
+    const int before = config_.activeProfile;
+    followApp();
+    if (config_.activeProfile == before) {
+        platform_->requestFrame(kMenuSurface);
+        return;
+    }
+    if (menuOpen_) menu_.open();  // La page ouverte parlait peut-être d'un curseur de l'autre.
+    configChanged(true);
+}
+
+void App::followApp() {
+    // À la première config d'appli, puis plus jamais s'il n'en reste aucune : Helix n'a pas à
+    // savoir ce qui s'affiche quand il n'en fait rien.
+    if (const bool watch = serviceConnected_ && config_.hasAppProfiles(); watch != watchingApps_) {
+        watchingApps_ = watch;
+        platform_->watchApps(watch);
+    }
+    const int wanted = config_.profileFor(app_.package);
+    if (wanted == config_.activeProfile) return;
+    config_.activate(wanted);
+    dropSetup();
+}
+
+void App::dropSetup() {
+    // Des clics pensés pour une appli n'ont rien à faire dans une autre.
+    engine_.stop();
+    stopPicking();
+    cursors_.clear();
+}
+
+void App::addGeneralConfig() {
+    const int before = config_.activeProfile;
+    if (!config_.addGeneral()) return;
+    if (config_.activeProfile != before) dropSetup();
+    platform_->hapticTick();
+    configChanged(true);
+}
+
+void App::removeConfig(int id) {
+    const int before = config_.activeProfile;
+    if (!config_.removeProfile(id)) return;
+    if (config_.activeProfile != before) dropSetup();
+    followApp();
+    platform_->hapticTick();
     configChanged(true);
 }
 
@@ -246,7 +302,8 @@ std::vector<WindowSpec> App::windows() const {
         }
     }
     if (overlayShown()) {
-        all.push_back({kPanelSurface, dock_.bounds(), true, config_.panelOpacity});
+        all.push_back({kPanelSurface, dock_.bounds(), true, config_.panelOpacity,
+                       config_.keepAwake});
     }
     if (menuOpen_) all.push_back({kMenuSurface, {0, 0, screen_.w, screen_.h}, true, 100});
     // Le temps de lire une couleur, rien de Helix ne doit cacher l'écran.
@@ -472,6 +529,7 @@ void App::pickMissingColor() {
 // --- Menu ---------------------------------------------------------------------------------------
 
 void App::openMenu() {
+    platform_->askAppInFront();  // Pour proposer sa config à l'appli affichée.
     menu_.open();
     showMenu();
 }
@@ -501,6 +559,7 @@ void App::applyConfig(const Config& config, bool final) {
     config_ = config;
     strings_ = Strings(config_.language);
     if (final) platform_->hapticTick();
+    followApp();
     configChanged(final);
     if (final) pickMissingColor();
 }
@@ -510,7 +569,8 @@ void App::applyConfig(const Config& config, bool final) {
 UiState App::state() const {
     return {serviceConnected_, engine_.running(), animate_,        platform_->canCaptureScreen(),
             config_,           strings_,          &update_,
-            dock_.onRight(),   platform_->mayBlockAccess()};
+            dock_.onRight(),   platform_->mayBlockAccess(),
+            app_.package.empty() ? nullptr : &app_};
 }
 
 std::vector<Point> App::cursorPoints() const {

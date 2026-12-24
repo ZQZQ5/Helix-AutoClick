@@ -72,6 +72,7 @@ Config richConfig() {
     config.panelY = 0.9f;
     config.overlayVisible = true;
     config.compact = true;
+    config.keepAwake = true;
 
     Cursor& cursor = config.cursors[1];
     cursor.position = {0.25f, 0.75f};
@@ -269,6 +270,114 @@ TEST(version1SettingsSurviveTheUpdate) {
 
     CHECK_EQ(read("click_limit=1000000000\n").timing.clickLimit, kMaxClickLimit);
     CHECK_EQ(serialize(read(serialize(r))), serialize(r));  // Devient une version 2 normale.
+}
+
+// Une config où chaque case se reconnaît à son intervalle.
+void setInterval(Config& config, int ms) { config.timing.interval = {ms, Unit::Milliseconds}; }
+
+TEST(everyConfigKeepsItsOwnSetup) {
+    Config config;
+    config.language = Language::English;
+    setInterval(config, 10);
+    CHECK(config.addGeneral());  // La 2, copie de la 1, devient la config choisie.
+    CHECK_EQ(config.generalProfile, config.activeProfile);
+    CHECK_EQ(config.timing.interval.ms, 10);
+    setInterval(config, 20);
+    config.addCursor({0.1f, 0.2f});
+
+    CHECK(config.enableApp({"com.jeu", "Mon jeu"}));
+    CHECK_EQ(config.timing.interval.ms, 20);  // Rien ne change tant qu'on ne l'active pas.
+    config.activate(config.profileFor("com.jeu"));
+    CHECK_EQ(config.cursors.size(), 2u);
+    setInterval(config, 30);
+    CHECK(config.removeCursor(1));
+
+    const std::vector<int> generals = config.generalProfiles();
+    CHECK_EQ(generals.size(), 2u);
+    config.activate(generals[0]);
+    CHECK_EQ(config.timing.interval.ms, 10);
+    CHECK_EQ(config.cursors.size(), 1u);
+    config.activate(config.profileFor("com.autre"));
+    CHECK_EQ(config.timing.interval.ms, 20);
+    CHECK_EQ(config.cursors.size(), 2u);
+    config.activate(config.profileFor("com.jeu"));
+    CHECK_EQ(config.timing.interval.ms, 30);
+    CHECK_EQ(config.cursors.size(), 1u);
+    config.activate(999);
+    CHECK_EQ(config.timing.interval.ms, 30);
+    CHECK(config.language == Language::English);  // Commun à toutes.
+
+    CHECK(read(serialize(config)) == config);
+    config.activate(generals[0]);
+    CHECK(read(serialize(config)) == config);
+}
+
+TEST(anAppConfigCanSleep) {
+    Config config;
+    CHECK(!config.hasAppProfiles());
+    CHECK(!config.enableApp({"", "Accueil"}));
+    config.enableApp({"com.jeu", "Game"});
+    const int own = config.profileFor("com.jeu");
+    CHECK(own != config.generalProfile);
+    config.findProfile(own)->on = false;
+    CHECK_EQ(config.profileFor("com.jeu"), config.generalProfile);
+    CHECK(!config.hasAppProfiles());
+    config.enableApp({"com.jeu", "Jeu"});  // La même se réveille, sous son nouveau nom.
+    CHECK_EQ(config.profileFor("com.jeu"), own);
+    CHECK_EQ(config.findProfile(own)->app.label, "Jeu");
+    CHECK_EQ(config.profiles.size(), 2u);
+}
+
+TEST(removingAConfigFallsBack) {
+    Config config;
+    CHECK(!config.removeProfile(1));  // La dernière générale.
+    setInterval(config, 10);
+    config.addGeneral();
+    setInterval(config, 20);
+    config.addGeneral();
+    setInterval(config, 30);
+    config.enableApp({"com.jeu", "Jeu"});
+    config.activate(config.profileFor("com.jeu"));
+    CHECK(config.removeProfile(config.activeProfile));
+    CHECK_EQ(config.timing.interval.ms, 30);
+    CHECK(config.removeProfile(config.generalProfile));
+    CHECK_EQ(config.timing.interval.ms, 20);
+    CHECK(config.removeProfile(config.generalProfiles().front()));
+    CHECK_EQ(config.timing.interval.ms, 20);
+    CHECK_EQ(config.profiles.size(), 1u);
+    CHECK(!config.removeProfile(77));
+    while (config.addGeneral()) {}
+    CHECK_EQ(config.generalProfiles().size(), kMaxGeneralConfigs);
+}
+
+TEST(brokenConfigsAreRepaired) {
+    // Un fichier d'avant les configs : tout devient la première générale.
+    const Config old = read("version=2\ninterval_ms=70\n[cursor]\nid=4\n");
+    CHECK_EQ(old.profiles.size(), 1u);
+    CHECK_EQ(old.activeProfile, old.generalProfile);
+    CHECK_EQ(old.timing.interval.ms, 70);
+
+    const Config config = read(
+        "version=2\nactive_profile=9\ngeneral_profile=3\n[cursor]\nid=1\n"
+        "[profile_cursor]\nid=8\n"
+        "[profile]\nid=3\napp=com.jeu\nlabel=A = B\ninterval_ms=5\n[profile_cursor]\nid=0\n"
+        "[profile_cursor]\nid=2\ntrigger=1\nafter_cursor=2\n"
+        "[profile]\nid=3\napp=com.double\n[profile]\nid=5\napp=com.jeu\n[profile]\n");
+    CHECK_EQ(config.cursors.size(), 1u);
+    const Profile* game = config.appProfile("com.jeu");
+    CHECK(game && game->id == 3 && game->app.label == "A = B");
+    if (!game) return;
+    CHECK_EQ(game->setup.timing.interval.ms, 5);
+    CHECK_EQ(game->setup.cursors.size(), 2u);
+    CHECK(game->setup.cursors[1].trigger == Trigger::Interval);
+    CHECK(config.appProfile("com.double") == nullptr);
+    CHECK(config.findProfile(config.generalProfile)->general());
+    CHECK_EQ(config.activeProfile, config.generalProfile);
+    CHECK(read(serialize(config)) == config);
+
+    Config odd;
+    odd.enableApp({"com.jeu", "Sur\ndeux [lignes]=1"});
+    CHECK_EQ(read(serialize(odd)).profiles.back().app.label, "Sur deux [lignes]=1");
 }
 
 TEST(swipesStayOnTheScreen) {

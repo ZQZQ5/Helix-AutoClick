@@ -98,8 +98,8 @@ final class NativeBridge {
     static native void stopClicking();
 
     /**
-     * Les fenêtres flottantes, du dessous vers le dessus. Sept entiers chacune : surface, x, y,
-     * largeur, hauteur, touchable, opacité en %.
+     * Les fenêtres flottantes, du dessous vers le dessus. Huit entiers chacune : surface, x, y,
+     * largeur, hauteur, touchable, opacité en %, garde l'écran allumé.
      */
     static native int[] windows();
 
@@ -126,6 +126,9 @@ final class NativeBridge {
 
     /** L'écran principal vient au premier plan. */
     static native void homeOpened();
+
+    /** Thread principal. Noms vides à l'accueil du téléphone et dans Helix. */
+    static native void appInFront(String name, String label);
 
     // Mise à jour : thread principal.
 
@@ -215,6 +218,16 @@ final class NativeBridge {
         context.startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                 Uri.fromParts("package", context.getPackageName(), null))
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+    }
+
+    static void watchApps(boolean on) {
+        ClickService service = ClickService.instance();
+        if (service != null) service.watchApps(on);
+    }
+
+    static void askAppInFront() {
+        ClickService service = ClickService.instance();
+        if (service != null) service.askAppInFront();
     }
 
     static void openHome() {

@@ -12,6 +12,7 @@ Le moteur, l'interface et le rendu sont écrits en C++ ; le Java se limite à ce
   - Cliquer seulement si une couleur est présente, ou absente, avec une pipette à loupe.
   - Durée d'appui, nombre de clics, couleur du curseur.
 - **Toucher ou glisser**, au choix pour chaque curseur, avec une arrivée à déplacer sur l'écran.
+- **Une config par appli**, chargée dès qu'elle s'ouvre, et jusqu'à neuf configs générales.
 - **Clic direct**, au choix : active le bouton de l'appli sans toucher l'écran, quand elle le permet.
 - **Pause au toucher** : les clics s'arrêtent quand vous touchez l'écran, puis reprennent.
 - **Mises à jour depuis l'appli**, avec les nouveautés de chaque version.
@@ -30,8 +31,9 @@ Android 7 ou plus récent ; Android 11 pour les conditions de couleur.
 3. Activez « Afficher le panneau », placez les curseurs, et démarrez.
 
 Helix ne lit l'écran que pour les curseurs réglés sur une couleur, et les boutons des autres applis
-que pour les curseurs en clic direct. Il n'enregistre aucune image et n'envoie rien : Internet ne
-sert qu'à consulter les versions publiées ici.
+que pour les curseurs en clic direct. Il ne suit le nom de l'appli ouverte que si au moins une appli a
+sa config. Il n'enregistre aucune image et n'envoie rien : Internet ne sert qu'à consulter les versions
+publiées ici.
 
 ## Compiler
 

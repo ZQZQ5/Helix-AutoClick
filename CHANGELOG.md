@@ -1,5 +1,17 @@
 # Journal des modifications
 
+## 0.0.6 — 24 décembre 2026
+
+### Nouveau
+- **Config par appli** : une appli peut avoir ses curseurs, leurs positions et leurs temps. Ils se
+  chargent dès qu'elle s'ouvre. À activer dans les réglages, ligne « Configuration », depuis l'appli.
+- **Plusieurs configs générales**, pour toutes les autres applis : de 1 à 9, à changer en un appui.
+- **Garder l'écran allumé** : pas de veille tant que le panneau est affiché.
+
+### Changé
+- Pour les configs par appli, Helix lit le nom de l'appli ouverte. Il ne le suit que si au moins une
+  appli a sa config, et n'envoie rien.
+
 ## 0.0.5 — 24 décembre 2026
 
 ### Changé

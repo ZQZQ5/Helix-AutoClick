@@ -43,6 +43,8 @@ struct UiState {
     bool panelOnRight = true;
     // Android 13 et plus : l'accessibilité peut être refusée à une appli installée hors magasin.
     bool mayBlockAccess = false;
+    // L'appli affichée ; nul à l'accueil du téléphone, dans Helix, ou si on ne le sait pas.
+    const AppInfo* app = nullptr;
 };
 
 // Tout ce qu'une vue peut demander.
@@ -52,6 +54,10 @@ public:
     virtual void installUpdate() = 0;  // Télécharge, puis laisse Android demander confirmation.
     virtual void dismissUpdate() = 0;  // Ne plus annoncer cette version ; elle reste proposée.
     virtual void showUpdate() = 0;     // Ouvre l'annonce sur l'écran principal.
+
+    // Configs
+    virtual void addGeneralConfig() = 0;
+    virtual void removeConfig(int id) = 0;
 
     // Panneau et écran principal
     virtual void toggleOverlay() = 0;

@@ -3,6 +3,7 @@
 #include "ui/menu/cursor_page.h"
 #include "ui/menu/notes_page.h"
 #include "ui/menu/number_page.h"
+#include "ui/menu/profiles_page.h"
 
 namespace helix::menu {
 namespace {
@@ -32,6 +33,11 @@ std::string summary(const Cursor& cursor, const UiState& state) {
 std::vector<Row> GeneralPage::rows(const UiState& state) {
     std::vector<Row> rows;
     if (state.update) addVersion(rows, state);
+    rows.push_back(link(state.strings(Text::Configuration),
+                        nameOf(*state.config.findProfile(state.config.activeProfile), state),
+                        [this] {
+                            navigator_.push(std::make_unique<ProfilesPage>(navigator_, actions_));
+                        }));
     rows.push_back(section(state.strings(Text::AllCursors)));
     addTimingRows(rows, state, navigator_, state.config.timing, true, true,
                   [](Config& next) { return &next.timing; });
@@ -95,6 +101,9 @@ void GeneralPage::addDisplay(std::vector<Row>& rows, const UiState& state) {
     rows.push_back(slider(t(Text::PanelOpacity), t.percent(config.panelOpacity),
                           {kMinOpacity, 100, 5}, config.panelOpacity,
                           [](Config& next, int percent) { next.panelOpacity = percent; }));
+    rows.push_back(toggle(t(Text::KeepAwake), config.keepAwake,
+                          [](Config& next, int on) { next.keepAwake = on != 0; }));
+    if (config.keepAwake) rows.push_back(note(t(Text::KeepAwakeNote)));
     rows.push_back(choice(
         t(Text::LanguageLabel), kLanguages, static_cast<int>(config.language),
         [](Config& next, int language) { next.language = static_cast<Language>(language); }));
