@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Fond de fenêtre avant la première image : même teinte que ui/theme.h. -->
+    <color name="background">#0D0D0E</color>
+    <color name="logo_black">#111112</color>
+    <color name="logo_blue">#3D5AFE</color>
+</resources>

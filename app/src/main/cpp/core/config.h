@@ -1,0 +1,142 @@
+#pragma once
+
+#include <cstdint>
+#include <vector>
+
+#include "core/duration.h"
+#include "core/geometry.h"
+
+// Tout ce que l'utilisateur peut régler. Données pures : ni Android, ni dessin, ni thread.
+// Pour ajouter un réglage ou une condition, suivre les recettes de docs/ARCHITECTURE.md.
+// Les constantes kLast… servent à relire le fichier : les tenir à jour avec leur énumération,
+// sinon une nouvelle valeur serait oubliée au redémarrage.
+namespace helix {
+
+enum class Language { French = 0, English = 1 };
+inline constexpr Language kLastLanguage = Language::English;
+
+// Ce qui déclenche les clics d'un curseur.
+enum class Trigger {
+    Interval = 0,     // À son rythme.
+    AfterCursor = 1,  // Un clic chaque fois qu'un autre curseur vient de cliquer.
+};
+inline constexpr Trigger kLastTrigger = Trigger::AfterCursor;
+
+enum class ColorRule {
+    Off = 0,
+    Is = 1,     // Ne clique que si la couleur est là.
+    IsNot = 2,  // Ne clique que si la couleur n'est pas là.
+};
+inline constexpr ColorRule kLastColorRule = ColorRule::IsNot;
+
+// Condition sur la couleur affichée sous le curseur.
+struct ColorCondition {
+    ColorRule rule = ColorRule::Off;
+    std::uint32_t rgb = 0;  // 0xRRGGBB
+    int tolerance = 10;     // En pourcent ; 0 = couleur exacte.
+    // Regarder de nouveau l'écran avant chaque clic. Sinon, une vérification récente suffit :
+    // plus rapide, mais quelques clics peuvent partir juste après un changement de couleur.
+    bool recheck = true;
+    // Faux tant que `rgb` n'a été ni choisi ni lu : l'appli prend alors d'elle-même la couleur
+    // sous le curseur, plutôt que de surveiller un noir que personne n'a demandé.
+    bool chosen = false;
+
+    bool active() const { return rule != ColorRule::Off; }
+    void choose(std::uint32_t color) {
+        rgb = color;
+        chosen = true;
+    }
+
+    friend bool operator==(const ColorCondition&, const ColorCondition&) = default;
+};
+
+// Rend une attente imprévisible : tirée au hasard entre sa valeur et `upTo`, à chaque clic.
+// L'ordre des deux bornes n'a pas d'importance.
+struct Spread {
+    bool on = false;
+    Duration upTo{0, Unit::Milliseconds};
+
+    friend bool operator==(const Spread&, const Spread&) = default;
+};
+
+struct Timing {
+    Duration interval{100, Unit::Milliseconds};  // 0 = aussi vite que le système l'accepte.
+    Duration press{0, Unit::Milliseconds};       // 0 = choisie d'après l'intervalle.
+    std::int64_t clickLimit = 0;           // Par curseur ; 0 = sans fin.
+    Spread intervalSpread{};
+
+    // En millisecondes.
+    std::int64_t averageInterval() const {
+        return intervalSpread.on ? (interval.ms + intervalSpread.upTo.ms) / 2 : interval.ms;
+    }
+
+    friend bool operator==(const Timing&, const Timing&) = default;
+};
+
+struct Cursor {
+    int id = 0;              // Stable et unique ; ce que l'utilisateur voit est numberOf().
+    Point position{0.5f, 0.45f};  // Fraction de l'écran, valable après rotation.
+    bool enabled = true;
+
+    bool ownTiming = false;  // Sinon le curseur suit Config::timing.
+    Timing timing{};
+
+    Trigger trigger = Trigger::Interval;
+    int afterCursor = 0;  // Identifiant du curseur suivi, si trigger == AfterCursor.
+    Duration afterDelay{0, Unit::Milliseconds};
+    Spread delaySpread{};
+
+    ColorCondition color{};
+
+    std::uint32_t tint = 0;  // Couleur du curseur, 0xRRGGBB ; 0 = style d'origine.
+
+    // Vrai s'il se comporte autrement que les autres : il a alors un style à part.
+    bool customised() const {
+        return ownTiming || trigger != Trigger::Interval || color.rule != ColorRule::Off;
+    }
+
+    friend bool operator==(const Cursor&, const Cursor&) = default;
+};
+
+inline constexpr std::size_t kMaxCursors = 30;
+inline constexpr int kMinOpacity = 20;
+inline constexpr std::int64_t kMaxPressMs = 60'000;  // Limite d'Android pour un geste.
+inline constexpr std::int64_t kMaxClickLimit = 999'999;
+
+struct Config {
+    Language language = Language::French;
+
+    Timing timing;                          // Commun aux curseurs sans rythme à eux.
+    std::vector<Cursor> cursors{Cursor{1}};  // Jamais vide ; l'ordre donne le numéro affiché.
+    int nextCursorId = 2;
+
+    int panelSize = 1;  // 0 petit, 1 moyen, 2 grand.
+    int cursorSize = 1;
+    int panelOpacity = 100;  // En pourcent, de kMinOpacity à 100.
+    // En haut à droite : sur l'écran principal, il ne recouvre que le grand logo.
+    bool panelOnRight = true;
+    float panelY = 0.14f;  // Haut du panneau, en fraction de la hauteur d'écran.
+    bool overlayVisible = false;
+    bool compact = false;  // Mode mini : pastille seule, curseurs cachés.
+
+    Cursor* find(int id);
+    const Cursor* find(int id) const;
+    int numberOf(int id) const;  // 1 pour le premier ; 0 si l'identifiant est inconnu.
+
+    // Renvoie nullptr si kMaxCursors est atteint. Le pointeur ne survit pas à l'ajout suivant.
+    Cursor* addCursor(Point position);
+    // Le dernier curseur ne se supprime pas. Ceux qui le suivaient reprennent leur rythme.
+    bool removeCursor(int id);
+
+    const Timing& timingOf(const Cursor& cursor) const {
+        return cursor.ownTiming ? cursor.timing : timing;
+    }
+    // Vrai si le rythme commun décrit tous les curseurs actifs.
+    bool sharedTimingOnly() const;
+    // Faux pour lui-même, un inconnu, ou si cela ferait une boucle (1 attend 2 qui attend 1).
+    bool canFollow(int id, int leader) const;
+
+    friend bool operator==(const Config&, const Config&) = default;
+};
+
+}  // namespace helix

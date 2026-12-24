@@ -1,0 +1,1570 @@
+// Tests du module engine. Le Planner se teste avec un temps simulé ; seuls les derniers tests
+// attendent vraiment, avec le thread du ClickEngine.
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cstdint>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <random>
+#include <thread>
+#include <vector>
+
+#include "engine/click_engine.h"
+#include "engine/click_plan.h"
+#include "engine/color_watch.h"
+#include "engine/planner.h"
+#include "support/check.h"
+
+using namespace helix;
+using namespace std::chrono_literals;
+
+namespace {
+
+using Time = Planner::Time;
+
+constexpr Millis kOverhead{13};  // Mesuré sur téléphone : ce que coûte un geste, durée en plus.
+constexpr std::size_t kOldMaxStrokes = 10;  // Android 7 à 10.
+constexpr std::uint32_t kRed = 0xFF0000;
+constexpr std::uint32_t kBlue = 0x0000FF;
+
+Time at(std::int64_t ms) { return Time{} + 1h + Millis{ms}; }
+std::int64_t msOf(Time t) { return std::chrono::floor<Millis>(t - at(0)).count(); }
+
+// ---- Écriture courte des plans ----
+
+CursorPlan cursor(int id, Millis interval, Millis press = 0ms, std::int64_t limit = 0) {
+    CursorPlan c;
+    c.id = id;
+    c.at = {static_cast<float>(id * 10), static_cast<float>(id * 20)};
+    c.interval = interval;
+    c.press = press;
+    c.limit = limit;
+    return c;
+}
+
+CursorPlan follower(int id, int leader, Millis delay = 0ms, Millis press = 5ms) {
+    CursorPlan c = cursor(id, 100ms, press);
+    c.after = leader;
+    c.afterDelay = delay;
+    return c;
+}
+
+CursorPlan onColor(CursorPlan c, ColorRule rule, bool recheck, std::uint32_t rgb = kRed) {
+    c.color = {rule, rgb, 10, recheck};
+    return c;
+}
+
+// ---- Un téléphone simulé ----
+
+struct Click {
+    int id;
+    std::int64_t start;
+    std::int64_t end;
+};
+
+struct Phone {
+    Planner planner;
+    Time now = at(0);
+    std::int64_t horizon = 0;  // Un geste peut déborder : on ne compte que ce qui part avant.
+    std::vector<Click> clicks;
+    int gestures = 0;
+
+    explicit Phone(ClickPlan plan) { planner.start(std::move(plan), at(0)); }
+
+    // Exécute tout ce qui est dû avant `end`, comme le ferait ClickEngine.
+    void runUntil(std::int64_t end) {
+        horizon = end;
+        while (const auto due = planner.nextDue()) {
+            if (*due >= at(end)) break;
+            now = std::max(now, *due);
+            const auto strokes = planner.plan(now);
+            CHECK(!strokes.empty());
+            if (strokes.empty()) return;
+            const std::int64_t origin = msOf(now);
+            for (const Stroke& s : strokes) {
+                clicks.push_back({s.cursorId, origin + s.start.count(), origin + s.end().count()});
+            }
+            ++gestures;
+            now += Gesture{0, strokes}.length() + kOverhead;
+        }
+        now = std::max(now, at(end));
+    }
+
+    std::vector<Click> of(int id) const {
+        std::vector<Click> own;
+        for (const Click& c : clicks) {
+            if (c.id == id && c.start < horizon) own.push_back(c);
+        }
+        return own;
+    }
+    std::size_t count(int id) const { return of(id).size(); }
+};
+
+std::vector<int> ids(const std::vector<Stroke>& strokes) {
+    std::vector<int> result;
+    for (const Stroke& s : strokes) result.push_back(s.cursorId);
+    return result;
+}
+
+// ---- Règles valables pour tout geste ----
+
+bool isShort(Millis press) { return press <= 100ms; }
+
+void checkGesture(const std::vector<Stroke>& strokes, std::size_t maxStrokes = kMaxStrokes) {
+    if (strokes.empty()) return;
+    CHECK_EQ(strokes.front().start.count(), 0);
+    CHECK(strokes.size() <= maxStrokes);
+    for (std::size_t i = 0; i < strokes.size(); ++i) {
+        const Stroke& s = strokes[i];
+        CHECK(s.press >= 1ms);
+        CHECK(s.end() <= kMaxGestureLength);
+        std::size_t down = 1;
+        for (std::size_t j = 0; j < i; ++j) {
+            const Stroke& before = strokes[j];
+            CHECK(before.start <= s.start);
+            const bool touching = before.end() >= s.start;
+            if (touching) ++down;
+            CHECK(!(touching && before.cursorId == s.cursorId));
+            CHECK(!(touching && isShort(before.press) && isShort(s.press)));
+        }
+        CHECK(down <= kMaxSimultaneousStrokes);
+    }
+}
+
+}  // namespace
+
+// ==== click_plan ====
+
+// ---- Attentes au hasard ----
+
+TEST(random_interval_stays_within_bounds_and_varies) {
+    CursorPlan c = cursor(1, 100ms, 5ms);
+    c.intervalUpTo = 300ms;
+    Phone phone({c});
+    phone.runUntil(400'000);
+    const std::vector<Click> clicks = phone.of(1);
+    std::int64_t low = 1000;
+    std::int64_t high = 0;
+    for (std::size_t i = 1; i < clicks.size(); ++i) {
+        const std::int64_t gap = clicks[i].start - clicks[i - 1].start;
+        low = std::min(low, gap);
+        high = std::max(high, gap);
+        // Un geste en cours peut retarder un clic d'une quinzaine de ms, jamais l'avancer
+        // de plus que ce retard.
+        CHECK(gap >= 80 && gap <= 320);
+    }
+    CHECK(low < 110 && high > 290);
+    // 200 ms en moyenne : ni dérive, ni préférence pour un bout de l'intervalle.
+    CHECK(clicks.size() > 1900 && clicks.size() < 2100);
+}
+
+TEST(random_delay_between_two_cursors) {
+    CursorPlan second = follower(2, 1, 50ms);
+    second.afterDelayUpTo = 150ms;
+    Phone phone({cursor(1, 400ms, 10ms), second});
+    phone.runUntil(200'000);
+    const std::vector<Click> first = phone.of(1);
+    const std::vector<Click> then = phone.of(2);
+    CHECK(then.size() + 1 >= first.size());
+    std::int64_t low = 1000;
+    std::int64_t high = 0;
+    for (std::size_t i = 0; i < std::min(first.size(), then.size()); ++i) {
+        const std::int64_t delay = then[i].start - first[i].end;
+        low = std::min(low, delay);
+        high = std::max(high, delay);
+        CHECK(delay >= 50 && delay <= 170);
+    }
+    CHECK(low < 60 && high > 140);
+}
+
+TEST(random_bounds_work_in_any_order) {
+    Config config;
+    config.timing.interval = {300, Unit::Milliseconds};
+    config.timing.intervalSpread = {true, {100, Unit::Milliseconds}};
+    config.cursors[0].afterDelay = {2'000, Unit::Seconds};
+    config.cursors[0].delaySpread = {false, {5'000, Unit::Seconds}};
+    const ClickPlan plan = makePlan(config, {100, 100});
+    CHECK(plan[0].interval == 100ms && plan[0].intervalUpTo == 300ms);
+    CHECK(plan[0].afterDelay == 2s && plan[0].afterDelayUpTo == 2s);  // Hasard coupé : fixe.
+}
+
+TEST(changing_something_else_keeps_the_drawn_delay) {
+    CursorPlan second = follower(2, 1, 1000ms);
+    second.afterDelayUpTo = 5000ms;
+    Planner planner;
+    planner.start({cursor(1, 1h, 5ms), second}, at(0));
+    CHECK_EQ(planner.plan(at(0)).size(), 1u);
+    const auto due = planner.nextDue();
+    CHECK(due && *due >= at(1005) && *due <= at(5005));
+    second.press = 20ms;
+    planner.update({cursor(1, 1h, 5ms), second}, at(100));
+    CHECK(planner.nextDue() == due);
+    second.afterDelayUpTo = 1000ms;  // Nouvelles bornes : nouveau tirage, depuis le même clic.
+    planner.update({cursor(1, 1h, 5ms), second}, at(200));
+    CHECK(planner.nextDue() == at(1005));
+}
+
+TEST(positionsStayOnScreen) {
+    Cursor c;
+    c.position = {0.5f, 0.25f};
+    CHECK_EQ(onScreen(c, {1080, 2400}).x, 540.f);
+    CHECK_EQ(onScreen(c, {1080, 2400}).y, 600.f);
+    c.position = {1.f, 7.f};
+    CHECK_EQ(onScreen(c, {1080, 2400}).x, 1079.f);
+    CHECK_EQ(onScreen(c, {1080, 2400}).y, 2399.f);
+    c.position = {-1.f, 0.f};
+    CHECK_EQ(onScreen(c, {1080, 2400}).x, 0.f);
+    CHECK_EQ(onScreen(c, {0, 0}).x, 0.f);
+    CHECK_EQ(onScreen(c, {0, 0}).y, 0.f);
+}
+
+TEST(planAppliesTheConfig) {
+    Config config;
+    config.timing = {{200, Unit::Milliseconds}, {30, Unit::Milliseconds}, 7};
+    config.cursors = {Cursor{1}, Cursor{2}, Cursor{3}, Cursor{4}};
+    config.cursors[1].enabled = false;
+    config.cursors[2].ownTiming = true;
+    config.cursors[2].timing = {{2000, Unit::Seconds}, {0, Unit::Milliseconds}, 0};
+    config.cursors[2].afterCursor = 1;  // Sans effet : il est réglé sur « intervalle ».
+    config.cursors[3].trigger = Trigger::AfterCursor;
+    config.cursors[3].afterCursor = 1;
+    config.cursors[3].afterDelay = {500, Unit::Milliseconds};
+    config.cursors[3].color = {ColorRule::IsNot, kBlue, 25, false};
+
+    const ClickPlan plan = makePlan(config, {1000, 2000});
+    CHECK_EQ(plan.size(), 3u);
+    CHECK_EQ(plan[0].id, 1);
+    CHECK_EQ(plan[0].at.x, 500.f);
+    CHECK_EQ(plan[0].interval.count(), 200);
+    CHECK_EQ(plan[0].press.count(), 30);
+    CHECK_EQ(plan[0].limit, 7);
+    CHECK_EQ(plan[0].after, 0);
+    CHECK_EQ(plan[1].id, 3);
+    CHECK_EQ(plan[1].interval.count(), 2000);
+    CHECK_EQ(plan[1].press.count(), 0);
+    CHECK_EQ(plan[1].limit, 0);
+    CHECK_EQ(plan[1].after, 0);
+    CHECK_EQ(plan[2].id, 4);
+    CHECK_EQ(plan[2].after, 1);
+    CHECK_EQ(plan[2].afterDelay.count(), 500);
+    CHECK(plan[2].color == config.cursors[3].color);
+}
+
+// ==== color_watch ====
+
+namespace {
+
+// Une capture dont les lignes sont plus longues que l'image, comme sur un vrai téléphone.
+struct Capture {
+    int width;
+    int height;
+    std::size_t stride;
+    std::vector<std::uint8_t> bytes;
+
+    Capture(int w, int h, std::uint32_t rgb)
+        : width(w), height(h), stride(static_cast<std::size_t>(w) * 4 + 12),
+          bytes(stride * static_cast<std::size_t>(h), 0xAA) {
+        for (int y = 0; y < h; ++y) {
+            for (int x = 0; x < w; ++x) set(x, y, rgb);
+        }
+    }
+    void set(int x, int y, std::uint32_t rgb) {
+        std::uint8_t* p =
+            &bytes[static_cast<std::size_t>(y) * stride + static_cast<std::size_t>(x) * 4];
+        p[0] = static_cast<std::uint8_t>(rgb >> 16);
+        p[1] = static_cast<std::uint8_t>(rgb >> 8);
+        p[2] = static_cast<std::uint8_t>(rgb);
+        p[3] = 0xFF;
+    }
+    ScreenImage image() const { return {bytes.data(), width, height, stride}; }
+};
+
+}  // namespace
+
+TEST(toleranceIsPerChannel) {
+    CHECK(matches(0x102030, 0x102030, 0));
+    CHECK(!matches(0x102030, 0x102031, 0));
+    CHECK(matches(0x000000, 0x191919, 10));   // 25 sur 25,5 permis.
+    CHECK(!matches(0x000000, 0x00001A, 10));  // 26 sur une seule composante suffit.
+    CHECK(!matches(0x1A0000, 0x000000, 10));
+    CHECK(matches(0x000000, 0xFFFFFF, 100));
+}
+
+TEST(colorIsAveragedInsideTheImage) {
+    Capture capture(20, 10, 0x123456);
+    CHECK_EQ(colorAt(capture.image(), {10, 5}), 0x123456u);
+    // Un pixel parasite de 90 sur neuf ne pèse que 10.
+    Capture noisy(20, 10, 0);
+    noisy.set(11, 6, 0x5A0000);
+    CHECK_EQ(colorAt(noisy.image(), {10.9f, 5.2f}), 0x0A0000u);
+    CHECK_EQ(colorAt(noisy.image(), {9, 5}), 0u);
+    // Aux bords, seuls les pixels de l'image comptent : jamais ceux de remplissage (0xAA).
+    for (const Point p : {Point{0, 0}, Point{19, 0}, Point{0, 9}, Point{19, 9}, Point{-50, 400},
+                          Point{1e9f, -1e9f}}) {
+        CHECK_EQ(colorAt(capture.image(), p), 0x123456u);
+    }
+    Capture single(1, 1, kBlue);
+    CHECK_EQ(colorAt(single.image(), {0, 0}), kBlue);
+    CHECK_EQ(colorAt({}, {0, 0}), 0u);
+}
+
+TEST(onlyColorCursorsAreRead) {
+    Capture capture(200, 200, kBlue);
+    capture.set(20, 40, 0xFFFFFF);
+    ColorWatch watch;
+    CHECK(watch.sample(capture.image()).empty());
+    watch.setPlan({cursor(1, 100ms), onColor(cursor(2, 100ms), ColorRule::Is, true),
+                   onColor(cursor(3, 100ms), ColorRule::IsNot, false)},
+                  {200, 200});
+    const auto samples = watch.sample(capture.image());
+    CHECK_EQ(samples.size(), 2u);
+    CHECK_EQ(samples[0].cursorId, 2);
+    CHECK_EQ(samples[0].rgb, 0x1C1CFFu);  // Un pixel blanc sur neuf.
+    CHECK_EQ(samples[1].cursorId, 3);
+    CHECK_EQ(samples[1].rgb, kBlue);
+    CHECK(watch.sample({}).empty());
+    watch.setPlan({cursor(1, 100ms)}, {200, 200});
+    CHECK(watch.sample(capture.image()).empty());
+}
+
+TEST(aCaptureFromBeforeARotationIsIgnored) {
+    const ClickPlan plan{onColor(cursor(1, 100ms), ColorRule::Is, true)};
+    const Capture portrait(100, 200, kRed);
+    const Capture landscape(200, 100, kRed);
+    ColorWatch watch;
+    watch.setPlan(plan, {100, 200});
+    CHECK_EQ(watch.sample(portrait.image()).size(), 1u);
+    CHECK(watch.sample(landscape.image()).empty());
+    watch.setPlan(plan, {200, 100});
+    CHECK(watch.sample(portrait.image()).empty());
+    CHECK_EQ(watch.sample(landscape.image()).size(), 1u);
+    CHECK(watch.sample(Capture(200, 101, kRed).image()).empty());
+    CHECK(watch.sample(Capture(201, 100, kRed).image()).empty());
+}
+
+// ==== Planner : cadence ====
+
+TEST(pressDefaultsFollowTheInterval) {
+    const auto pressFor = [](Millis interval, Millis press) {
+        Planner p;
+        p.start({cursor(1, interval, press)}, at(0));
+        return p.plan(at(0)).front().press.count();
+    };
+    CHECK_EQ(pressFor(0ms, 0ms), 1);
+    CHECK_EQ(pressFor(1ms, 0ms), 1);
+    CHECK_EQ(pressFor(20ms, 0ms), 10);
+    CHECK_EQ(pressFor(80ms, 0ms), 40);
+    CHECK_EQ(pressFor(1h, 0ms), 40);
+    CHECK_EQ(pressFor(20ms, 300ms), 300);
+    CHECK_EQ(pressFor(20ms, 10min), 60'000);
+}
+
+TEST(aThousandClicksDoNotDrift) {
+    for (const Millis interval : {100ms, 37ms, 1000ms}) {
+        Phone phone({cursor(1, interval)});
+        phone.runUntil(1000 * interval.count());
+        const auto clicks = phone.of(1);
+        CHECK_EQ(clicks.size(), 1000u);
+        CHECK_EQ(clicks.back().start, 999 * interval.count());
+    }
+    // Plus vite que ce que les gestes permettent un par un : la moyenne tient quand même.
+    for (const Millis interval : {10ms, 13ms, 16ms}) {
+        Phone fast({cursor(1, interval)});
+        fast.runUntil(1000 * interval.count());
+        CHECK(fast.count(1) >= 998 && fast.count(1) <= 1000);
+    }
+}
+
+TEST(aLateReplyDoesNotShiftTheCadence) {
+    Planner p;
+    p.start({cursor(1, 100ms)}, at(0));
+    p.plan(at(0));
+    CHECK_EQ(p.plan(at(130)).size(), 1u);  // 30 ms de retard…
+    CHECK_EQ(msOf(*p.nextDue()), 200);     // … oubliés au clic d'après.
+}
+
+TEST(missedClicksAreNotCaughtUp) {
+    Planner p;
+    p.start({cursor(1, 50ms)}, at(0));
+    p.plan(at(0));
+    const auto late = p.plan(at(5000));
+    CHECK_EQ(late.size(), 2u);  // Pas 100 : le clic en retard, puis le suivant à sa cadence.
+    CHECK_EQ(late[1].start.count(), 50);
+    CHECK_EQ(msOf(*p.nextDue()), 5100);
+}
+
+TEST(aPressLongerThanTheIntervalWins) {
+    Phone phone({cursor(1, 10ms, 30ms)});
+    phone.runUntil(2000);
+    const auto clicks = phone.of(1);
+    for (std::size_t i = 1; i < clicks.size(); ++i) CHECK(clicks[i].start > clicks[i - 1].end);
+    CHECK(clicks.size() > 45);
+}
+
+TEST(nothingLeavesEarly) {
+    Planner p;
+    p.start({cursor(1, 100ms)}, at(500));
+    CHECK(p.plan(at(499)).empty());
+    CHECK_EQ(msOf(*p.nextDue()), 500);
+    CHECK_EQ(p.plan(at(500)).size(), 1u);
+    CHECK(p.plan(at(599)).empty());
+    CHECK_EQ(msOf(*p.nextDue()), 600);
+}
+
+TEST(hugeIntervalsDoNotOverflow) {
+    Planner p;
+    p.start({cursor(1, Millis{kMaxDurationMs}), follower(2, 1, Millis{kMaxDurationMs})}, at(0));
+    CHECK_EQ(ids(p.plan(at(0))).size(), 1u);
+    CHECK_EQ(msOf(*p.nextDue()), kMaxDurationMs);
+    p.update({cursor(1, Millis{kMaxDurationMs}), follower(2, 1, 0ms)}, at(1000));
+    CHECK_EQ(msOf(*p.nextDue()), 40);
+}
+
+// ==== Planner : plusieurs curseurs ====
+
+TEST(twoCursorsKeepTheirOwnPace) {
+    Phone phone({cursor(1, 100ms, 10ms), cursor(2, 250ms, 10ms)});
+    phone.runUntil(10'000);
+    CHECK_EQ(phone.count(1), 100u);
+    CHECK_EQ(phone.count(2), 40u);
+    // Chaque clic part à l'heure, au pire après l'appui de l'autre et la fin d'un geste.
+    const auto slow = phone.of(2);
+    for (std::size_t i = 0; i < slow.size(); ++i) {
+        const auto wait = slow[i].start - static_cast<std::int64_t>(i) * 250;
+        CHECK(wait >= 0 && wait <= 11 + kOverhead.count());
+    }
+}
+
+TEST(fiveCursorsShareOneGesture) {
+    ClickPlan plan;
+    for (int id = 1; id <= 5; ++id) plan.push_back(cursor(id, 1000ms, 10ms));
+    Planner p;
+    p.start(plan, at(0));
+    const auto strokes = p.plan(at(0));
+    CHECK(ids(strokes) == (std::vector<int>{1, 2, 3, 4, 5}));
+    for (std::size_t i = 0; i < strokes.size(); ++i) {
+        CHECK_EQ(strokes[i].start.count(), static_cast<std::int64_t>(i) * 11);
+        CHECK_EQ(strokes[i].at.x, static_cast<float>(strokes[i].cursorId * 10));
+    }
+    Phone phone(plan);
+    phone.runUntil(60'000);
+    for (int id = 1; id <= 5; ++id) CHECK_EQ(phone.count(id), 60u);
+}
+
+TEST(theEarliestDueGoesFirst) {
+    Planner p;
+    p.start({cursor(1, 100ms, 10ms), cursor(2, 70ms, 10ms)}, at(0));
+    p.plan(at(0));
+    // En retard tous les deux : 2 était dû à 70, 1 à 100.
+    CHECK(ids(p.plan(at(120))) == (std::vector<int>{2, 1, 2}));
+}
+
+TEST(whatIsDueWithinTheWindowIsGrouped) {
+    Planner p;
+    p.start({cursor(1, 1000ms, 5ms), cursor(2, 1000ms, 5ms)}, at(0));
+    p.update({cursor(1, 1000ms, 5ms)}, at(0));
+    p.plan(at(0));
+    p.update({cursor(1, 1000ms, 5ms), cursor(2, 1000ms, 5ms)}, at(941));
+    p.plan(at(941));  // 1 est dû à 1000 : 59 ms plus tard, donc dans le même geste.
+    CHECK_EQ(msOf(*p.nextDue()), 1941);
+    Planner q;
+    q.start({cursor(1, 60ms, 5ms)}, at(0));
+    CHECK_EQ(q.plan(at(0)).size(), 1u);  // Dû à 60 tout juste : au geste suivant.
+}
+
+TEST(flatOutIsShared) {
+    for (const int cursors : {1, 2, 3, 5}) {
+        ClickPlan plan;
+        for (int id = 1; id <= cursors; ++id) plan.push_back(cursor(id, 0ms));
+        Phone phone(plan);
+        phone.runUntil(5000);
+        std::size_t least = phone.clicks.size();
+        std::size_t most = 0;
+        for (int id = 1; id <= cursors; ++id) {
+            least = std::min(least, phone.count(id));
+            most = std::max(most, phone.count(id));
+        }
+        CHECK(most - least <= 1);
+        CHECK_EQ(phone.clicks.size(), static_cast<std::size_t>(phone.gestures) * kMaxStrokes);
+        // Ils alternent : jamais deux clics de suite du même.
+        for (std::size_t i = 1; cursors > 1 && i < phone.clicks.size(); ++i) {
+            CHECK(phone.clicks[i].id != phone.clicks[i - 1].id);
+        }
+        CHECK(phone.clicks.size() > 1800);
+    }
+}
+
+TEST(flatOutDoesNotStarveASlowCursor) {
+    Phone phone({cursor(1, 0ms), cursor(2, 200ms)});
+    phone.runUntil(10'000);
+    CHECK_EQ(phone.count(2), 50u);
+    CHECK(phone.count(1) > 2000);
+}
+
+TEST(aLongPressDoesNotBlockTheOthers) {
+    Planner p;
+    p.start({cursor(1, 10s, 5s), cursor(2, 500ms, 10ms)}, at(0));
+    const auto strokes = p.plan(at(0));
+    checkGesture(strokes);
+    CHECK_EQ(strokes.size(), 11u);  // L'appui long, et les dix clics de l'autre pendant ce temps.
+    CHECK_EQ(strokes[0].cursorId, 1);
+    CHECK_EQ(strokes[0].press.count(), 5000);
+    for (std::size_t i = 1; i < strokes.size(); ++i) {
+        CHECK_EQ(strokes[i].cursorId, 2);
+        CHECK_EQ(strokes[i].start.count(), static_cast<std::int64_t>(i - 1) * 500);
+    }
+    CHECK_EQ(msOf(*p.nextDue()), 5000);
+}
+
+TEST(longPressesOverlapButNotTheirOwn) {
+    Planner p;
+    p.start({cursor(1, 0ms, 300ms), cursor(2, 0ms, 200ms), cursor(3, 1000ms, 101ms),
+             cursor(4, 1000ms, 100ms), cursor(5, 1000ms, 100ms)},
+            at(0));
+    const auto strokes = p.plan(at(0));
+    checkGesture(strokes);
+    CHECK((std::vector<int>{1, 2, 3, 4}) ==
+          ids({strokes.begin(), strokes.begin() + 4}));  // Tous posés en même temps.
+    CHECK_EQ(strokes[3].start.count(), 0);
+    CHECK_EQ(strokes[4].cursorId, 5);
+    CHECK_EQ(strokes[4].start.count(), 101);
+}
+
+TEST(androidLimitsHold) {
+    ClickPlan holds;
+    for (int id = 1; id <= 12; ++id) holds.push_back(cursor(id, 1h, 5s));
+    Planner p;
+    p.start(holds, at(0));
+    auto strokes = p.plan(at(0));
+    checkGesture(strokes);
+    CHECK_EQ(strokes.size(), 12u);
+    CHECK_EQ(strokes[9].start.count(), 0);
+    CHECK_EQ(strokes[10].start.count(), 5001);  // Le onzième doigt attend qu'un autre se lève.
+
+    ClickPlan taps;
+    for (int id = 1; id <= 30; ++id) taps.push_back(cursor(id, 1h));
+    p.start(taps, at(0));
+    CHECK_EQ(p.plan(at(0)).size(), 20u);
+    strokes = p.plan(at(900));
+    CHECK_EQ(strokes.size(), 10u);
+    CHECK_EQ(strokes.front().cursorId, 21);
+
+    p.start({cursor(1, 1h, 60s), cursor(2, 1h, 60s), follower(3, 1, 0ms, 60s)}, at(0));
+    CHECK_EQ(p.plan(at(0)).size(), 2u);  // Le troisième dépasserait la minute : geste suivant.
+    CHECK_EQ(msOf(*p.nextDue()), 60'001 - 1);
+    CHECK(ids(p.plan(at(60'013))) == (std::vector<int>{3}));
+}
+
+TEST(olderAndroidsGetShorterGestures) {
+    ClickPlan taps;
+    for (int id = 1; id <= 12; ++id) taps.push_back(cursor(id, 1h, 5ms));
+    Planner p(kOldMaxStrokes);
+    p.start(taps, at(0));
+    const auto strokes = p.plan(at(0));
+    checkGesture(strokes, kOldMaxStrokes);
+    CHECK_EQ(strokes.size(), kOldMaxStrokes);
+    CHECK(ids(p.plan(at(100))) == (std::vector<int>{11, 12}));  // Le reste suit, rien ne se perd.
+    CHECK_EQ(msOf(*p.nextDue()), 3'600'000);
+}
+
+// ==== Planner : curseurs suiveurs ====
+
+TEST(aFollowerClicksAfterEachClick) {
+    Phone phone({cursor(1, 100ms, 10ms), follower(2, 1)});
+    phone.runUntil(10'000);
+    const auto lead = phone.of(1);
+    const auto next = phone.of(2);
+    CHECK_EQ(lead.size(), 100u);
+    CHECK_EQ(next.size(), 100u);
+    for (std::size_t i = 0; i < next.size(); ++i) CHECK_EQ(next[i].start, lead[i].end + 1);
+}
+
+TEST(aChainRunsInOneGesture) {
+    Planner p;
+    p.start({follower(3, 2), follower(2, 1), cursor(1, 1000ms, 10ms)}, at(0));
+    const auto strokes = p.plan(at(0));
+    CHECK(ids(strokes) == (std::vector<int>{1, 2, 3}));
+    CHECK_EQ(strokes[1].start.count(), 11);
+    CHECK_EQ(strokes[2].start.count(), 17);
+    CHECK_EQ(msOf(*p.nextDue()), 1000);
+}
+
+TEST(aFollowerWaitsForItsDelay) {
+    Phone phone({cursor(1, 1000ms, 10ms), follower(2, 1, 300ms), follower(3, 2, 20ms)});
+    phone.runUntil(10'000);
+    const auto lead = phone.of(1);
+    const auto second = phone.of(2);
+    const auto third = phone.of(3);
+    CHECK_EQ(second.size(), 10u);
+    CHECK_EQ(third.size(), 10u);
+    for (std::size_t i = 0; i < 10; ++i) {
+        CHECK_EQ(second[i].start, lead[i].end + 300);
+        CHECK_EQ(third[i].start, second[i].end + 20);
+    }
+}
+
+TEST(aSlowFollowerDoesNotPileUp) {
+    Phone phone({cursor(1, 100ms, 10ms), follower(2, 1, 450ms)});
+    phone.runUntil(10'000);
+    const auto next = phone.of(2);
+    CHECK_EQ(phone.count(1), 100u);
+    // Cinq clics du premier par clic du second, mais jamais zéro.
+    CHECK(next.size() >= 19 && next.size() <= 20);
+    for (std::size_t i = 1; i < next.size(); ++i) CHECK(next[i].start - next[i - 1].end >= 450);
+}
+
+TEST(aFollowerWithoutLeaderNeverClicks) {
+    Planner p;
+    p.start({follower(2, 9), follower(3, 3), follower(4, 5), follower(5, 4)}, at(0));
+    CHECK(!p.nextDue());
+    CHECK(p.plan(at(0)).empty());
+    CHECK(p.finished());
+}
+
+// ==== Planner : couleur ====
+
+TEST(recheckAllowsOneClickPerCapture) {
+    Planner p;
+    p.start({onColor(cursor(1, 50ms, 10ms), ColorRule::Is, true)}, at(0));
+    CHECK(!p.nextDue());
+    CHECK(p.plan(at(0)).empty());
+    CHECK(!p.finished());
+
+    p.setColors({{1, kRed}}, at(100));
+    CHECK_EQ(msOf(*p.nextDue()), 0);  // L'échéance était restée en attente.
+    CHECK_EQ(p.plan(at(140)).size(), 1u);
+    CHECK(!p.nextDue());
+    CHECK(p.plan(at(300)).empty());
+
+    p.setColors({{1, kRed}}, at(145));  // Demandée pendant l'appui : ne prouve rien.
+    CHECK(!p.nextDue());
+    p.setColors({{1, kRed}}, at(500));
+    CHECK_EQ(p.plan(at(540)).size(), 1u);
+    p.setColors({{1, kBlue}}, at(900));  // La couleur a changé.
+    CHECK(!p.nextDue());
+    CHECK(p.plan(at(940)).empty());
+}
+
+TEST(withoutRecheckARecentCaptureIsEnough) {
+    Planner p;
+    p.start({onColor(cursor(1, 20ms, 5ms), ColorRule::Is, false)}, at(0));
+    p.setColors({{1, kRed}}, at(0));
+    CHECK_EQ(p.plan(at(40)).size(), 3u);
+    CHECK_EQ(p.plan(at(500)).size(), 3u);
+    CHECK_EQ(p.plan(at(1470)).size(), 2u);  // À 1510, le relevé aura plus d'une seconde et demie.
+    CHECK(!p.nextDue());
+    CHECK(p.plan(at(1510)).empty());
+    p.setColors({{1, kRed}}, at(1600));
+    CHECK_EQ(p.plan(at(1650)).size(), 3u);
+}
+
+TEST(anExpiredCaptureDoesNotSpin) {
+    for (const bool recheck : {false, true}) {
+        Planner p;
+        p.start({onColor(cursor(1, 100ms), ColorRule::Is, recheck)}, at(0));
+        p.setColors({{1, kRed}}, at(0));
+        CHECK(p.nextDue().has_value());
+        CHECK(p.plan(at(3000)).empty());  // Le moteur était occupé trop longtemps.
+        CHECK(!p.nextDue());
+        p.setColors({{1, kRed}}, at(3100));
+        CHECK_EQ(msOf(*p.nextDue()), 0);
+        CHECK(!p.plan(at(3150)).empty());
+    }
+}
+
+TEST(isNotClicksOnAnyOtherColor) {
+    Planner p;
+    p.start({onColor(cursor(1, 100ms), ColorRule::IsNot, true)}, at(0));
+    CHECK(!p.nextDue());  // Sans relevé, on ne sait pas : pas de clic.
+    p.setColors({{1, 0xF01010}}, at(10));
+    CHECK(!p.nextDue());
+    p.setColors({{1, kBlue}}, at(20));
+    CHECK_EQ(p.plan(at(30)).size(), 1u);
+}
+
+TEST(aBlockedCursorDoesNotBlockTheOthers) {
+    Phone phone({onColor(cursor(1, 100ms), ColorRule::Is, true), cursor(2, 100ms), follower(3, 1)});
+    phone.runUntil(5000);
+    CHECK_EQ(phone.count(1), 0u);
+    CHECK_EQ(phone.count(2), 50u);
+    CHECK_EQ(phone.count(3), 0u);
+    phone.planner.setColors({{1, kRed}}, at(5000));
+    phone.runUntil(5100);
+    CHECK_EQ(phone.count(1), 1u);
+    CHECK_EQ(phone.count(3), 1u);
+}
+
+TEST(anOldCaptureNeverReplacesANewOne) {
+    Planner p;
+    p.start({onColor(cursor(1, 100ms), ColorRule::Is, true)}, at(0));
+    p.setColors({{1, kBlue}}, at(200));
+    p.setColors({{1, kRed}}, at(100));
+    CHECK(!p.nextDue());
+}
+
+// ==== Planner : fin ====
+
+TEST(limitsAreExact) {
+    Phone phone({cursor(1, 10ms, 5ms, 7), cursor(2, 0ms, 0ms, 45), cursor(3, 1000ms, 0ms, 3)});
+    CHECK(!phone.planner.finished());
+    phone.runUntil(100'000);
+    CHECK_EQ(phone.count(1), 7u);
+    CHECK_EQ(phone.count(2), 45u);
+    CHECK_EQ(phone.count(3), 3u);
+    CHECK(phone.planner.finished());
+    CHECK(phone.planner.plan(phone.now).empty());
+}
+
+TEST(finishedWaitsForTheLastFollower) {
+    Planner p;
+    p.start({cursor(1, 100ms, 10ms, 1), follower(2, 1, 2s), follower(3, 2)}, at(0));
+    CHECK_EQ(p.plan(at(0)).size(), 1u);
+    CHECK(!p.finished());
+    CHECK_EQ(msOf(*p.nextDue()), 2010);
+    CHECK(ids(p.plan(at(2010))) == (std::vector<int>{2, 3}));
+    CHECK(p.finished());
+    CHECK(!p.nextDue());
+
+    // Le suiveur a fini, pas celui qu'il suit.
+    CursorPlan once = follower(2, 1);
+    once.limit = 1;
+    p.start({cursor(1, 100ms), once, follower(3, 2)}, at(0));
+    CHECK_EQ(p.plan(at(0)).size(), 3u);
+    CHECK_EQ(p.plan(at(100)).size(), 1u);
+    CHECK(!p.finished());
+
+    // Un curseur bloqué par la couleur attend, mais n'a pas fini.
+    p.start({onColor(cursor(1, 100ms, 0ms, 1), ColorRule::Is, true), follower(2, 1)}, at(0));
+    CHECK(p.plan(at(0)).empty());
+    CHECK(!p.finished());
+
+    p.start({}, at(0));
+    CHECK(p.finished());
+    CHECK(!p.nextDue());
+}
+
+// ==== Planner : retour en arrière et réglages ====
+
+TEST(rollbackReplaysTheWholeGesture) {
+    Planner p;
+    p.start({cursor(1, 20ms, 5ms, 4), follower(2, 1, 0ms, 2ms), cursor(3, 5s, 5ms)},
+            at(0));
+    const auto first = p.plan(at(0));
+    CHECK_EQ(first.size(), 7u);
+    p.rollback(at(0), at(400));
+    CHECK_EQ(msOf(*p.nextDue()), 400);
+    CHECK(ids(p.plan(at(400))) == ids(first));
+    p.rollback(at(400), at(500));
+    p.rollback(at(650), at(700));  // Plus aucun geste à annuler : seule la reprise change.
+    CHECK_EQ(msOf(*p.nextDue()), 700);
+    // Le quatrième clic reste à faire : rien n'a été compté deux fois.
+    CHECK_EQ(p.plan(at(700)).size(), 7u);
+    CHECK(ids(p.plan(at(800))) == (std::vector<int>{1, 2}));
+}
+
+TEST(rollbackKeepsDistantDuesAndNewColors) {
+    Planner p;
+    p.start({onColor(cursor(1, 100ms), ColorRule::Is, true), cursor(2, 1h)}, at(0));
+    p.plan(at(0));
+    CHECK_EQ(msOf(*p.nextDue()), 3'600'000);
+    p.setColors({{1, kRed}}, at(10));
+    p.rollback(at(0), at(400));
+    CHECK(ids(p.plan(at(400))) == (std::vector<int>{1, 2}));
+    p.setColors({{1, kRed}}, at(500));
+    p.plan(at(510));
+    p.setColors({{1, kBlue}}, at(560));  // Pendant le geste qui sera annulé.
+    p.rollback(at(510), at(900));
+    CHECK(p.plan(at(900)).empty());
+    CHECK_EQ(msOf(*p.nextDue()), 400 + 3'600'000);
+}
+
+TEST(rollbackBeforeAnyGestureIsHarmless) {
+    Planner p;
+    p.start({cursor(1, 100ms)}, at(0));
+    p.rollback(at(20), at(50));
+    CHECK_EQ(msOf(*p.nextDue()), 50);
+}
+
+namespace {
+
+std::int64_t countOf(const std::vector<Stroke>& strokes, int id) {
+    const auto all = ids(strokes);
+    return std::count(all.begin(), all.end(), id);
+}
+
+}  // namespace
+
+TEST(clicksMadeBeforeATouchStayCounted) {
+    // Un appui de 30 s, et dix clics de l'autre curseur dans le même geste.
+    const ClickPlan plan{cursor(1, 1h, 30s), cursor(2, 1000ms, 10ms, 10)};
+    Planner p;
+    p.start(plan, at(0));
+    CHECK_EQ(countOf(p.plan(at(0)), 2), 10);
+    p.rollback(at(9500), at(9900));
+    CHECK(ids(p.plan(at(9900))) == (std::vector<int>{1}));  // Les dix clics sont faits.
+
+    p.start(plan, at(0));
+    p.plan(at(0));
+    p.rollback(at(4010), at(4400));  // Le cinquième appui se terminait juste là : à refaire.
+    CHECK_EQ(msOf(*p.nextDue()), 4400);
+    const auto rest = p.plan(at(4400));
+    CHECK_EQ(countOf(rest, 1), 1);
+    CHECK_EQ(countOf(rest, 2), 6);
+    CHECK_EQ(rest[2].start.count(), 1000);
+    p.rollback(at(4400 + 5011), at(9900));  // Annulé deux fois de suite.
+    CHECK_EQ(countOf(p.plan(at(9900)), 2), 0);
+}
+
+TEST(aFollowerRemembersWhatItSawBeforeATouch) {
+    const ClickPlan plan{cursor(1, 1h, 30s), cursor(2, 1000ms, 10ms), follower(3, 2, 100ms)};
+    Planner p;
+    p.start(plan, at(0));
+    p.plan(at(0));
+    // Le curseur suivi a cliqué à 2000, le suiveur n'a pas eu le temps : son clic reste dû.
+    p.rollback(at(2050), at(2060));
+    auto strokes = p.plan(at(2060));
+    CHECK_EQ(strokes[1].cursorId, 3);
+    CHECK_EQ(strokes[1].start.count(), 50);  // Dû à 2110, comme avant.
+    CHECK_EQ(strokes[2].cursorId, 2);
+    CHECK_EQ(strokes[2].start.count(), 940);
+    p.start(plan, at(0));
+    p.plan(at(0));
+    // Interrompu pendant l'appui de 2000 : le suiveur attend qu'il soit refait.
+    p.rollback(at(2005), at(2400));
+    strokes = p.plan(at(2400));
+    CHECK_EQ(strokes[1].cursorId, 2);
+    CHECK_EQ(strokes[2].cursorId, 3);
+    CHECK_EQ(strokes[2].start.count(), 110);
+}
+
+TEST(aFollowerInterruptedDuringItsPressStartsAgain) {
+    Planner p;
+    p.start({cursor(1, 1000ms, 10ms), follower(2, 1, 0ms, 2500ms)}, at(0));
+    CHECK(ids(p.plan(at(0))) == (std::vector<int>{1, 2, 1, 1}));
+    // Le clic de 1 à 1000 est fait, mais l'appui de 2 non : une seule échéance, tout de suite.
+    p.rollback(at(1500), at(1900));
+    CHECK_EQ(msOf(*p.nextDue()), 1900);
+    CHECK(ids(p.plan(at(1900))) == (std::vector<int>{2, 1, 1, 1}));
+}
+
+TEST(aTouchDoesNotRedrawRandomWaits) {
+    CursorPlan random = cursor(2, 300ms, 5ms);
+    random.intervalUpTo = 900ms;
+    Planner p;
+    p.start({cursor(1, 1h, 10s), random}, at(0));
+    std::vector<std::int64_t> starts;
+    for (const Stroke& s : p.plan(at(0))) {
+        if (s.cursorId == 2) starts.push_back(s.start.count());
+    }
+    CHECK(starts.size() > 6);
+    p.rollback(at(starts[3] + 6), at(starts[3] + 7));
+    p.update({random}, at(starts[3] + 7));  // Sans l'appui long, seul reste ce qu'on observe.
+    CHECK_EQ(msOf(*p.nextDue()), starts[4]);
+}
+
+TEST(aSettingChangedDuringATouchedGesture) {
+    const CursorPlan hold = cursor(1, 1h, 30s);
+    Planner p;
+    p.start({hold, cursor(2, 1000ms, 10ms)}, at(0));
+    p.plan(at(0));
+    p.update({hold, cursor(2, 60s, 10ms)}, at(3500));
+    p.rollback(at(4500), at(4600));
+    p.update({cursor(2, 60s, 10ms)}, at(4600));
+    CHECK_EQ(msOf(*p.nextDue()), 5000);  // Le nouvel intervalle ne compte pas les clics passés.
+
+    // Retiré puis remis pendant le geste : il repart de zéro, comme hors d'un geste.
+    p.start({hold, cursor(2, 1000ms, 10ms, 5)}, at(0));
+    p.plan(at(0));
+    p.update({hold}, at(2400));
+    p.update({hold, cursor(2, 1000ms, 10ms, 5)}, at(2500));
+    p.rollback(at(4500), at(4600));
+    CHECK_EQ(countOf(p.plan(at(4600)), 2), 5);
+}
+
+TEST(updateKeepsProgress) {
+    Planner p;
+    p.start({cursor(1, 1000ms, 0ms, 3), cursor(2, 1000ms)}, at(0));
+    p.plan(at(0));
+    p.plan(at(1000));
+    // 2 disparaît, 3 arrive et clique tout de suite, 1 garde son compte et son échéance.
+    p.update({cursor(3, 1000ms), cursor(1, 1000ms, 0ms, 3)}, at(1500));
+    CHECK(ids(p.plan(at(1500))) == (std::vector<int>{3}));
+    CHECK_EQ(msOf(*p.nextDue()), 2000);
+    CHECK(ids(p.plan(at(2000))) == (std::vector<int>{1}));
+    CHECK(ids(p.plan(at(3000))) == (std::vector<int>{3}));  // 1 a fait ses trois clics.
+    p.update({cursor(1, 1000ms, 0ms, 4)}, at(3100));        // La limite est relevée.
+    CHECK(!p.finished());
+    CHECK_EQ(p.plan(at(3100)).size(), 1u);
+    CHECK(p.finished());
+}
+
+TEST(aShorterIntervalActsAtOnce) {
+    Planner p;
+    p.start({cursor(1, 10h)}, at(0));
+    p.plan(at(0));
+    p.update({cursor(1, 50ms)}, at(5000));
+    CHECK_EQ(msOf(*p.nextDue()), 5050);
+    p.plan(at(5050));
+    p.update({cursor(1, 10h)}, at(5060));
+    CHECK_EQ(msOf(*p.nextDue()), 5150);  // Allonger ne retarde pas le clic déjà prévu.
+    p.plan(at(5150));
+    CHECK_EQ(msOf(*p.nextDue()), 5150 + 36'000'000);
+}
+
+TEST(updateDuringAGestureSurvivesItsRollback) {
+    Planner p;
+    p.start({cursor(1, 1000ms, 10ms, 5), cursor(2, 1000ms, 10ms)}, at(0));
+    p.plan(at(0));
+    p.update({cursor(1, 1000ms, 20ms, 5), cursor(3, 1000ms, 10ms)}, at(5));
+    p.rollback(at(5), at(400));
+    const auto strokes = p.plan(at(400));
+    CHECK(ids(strokes) == (std::vector<int>{1, 3}));
+    CHECK_EQ(strokes[0].press.count(), 20);
+}
+
+TEST(changingWhoIsFollowed) {
+    Planner p;
+    p.start({cursor(1, 1000ms, 10ms), follower(2, 1, 500ms)}, at(0));
+    p.plan(at(0));
+    p.update({cursor(1, 1000ms, 10ms), cursor(2, 1000ms, 5ms)}, at(100));
+    CHECK_EQ(msOf(*p.nextDue()), 100);  // Redevenu autonome : dû tout de suite.
+    CHECK(ids(p.plan(at(100))) == (std::vector<int>{2}));
+    p.update({cursor(1, 1000ms, 10ms), follower(2, 1)}, at(200));
+    CHECK_EQ(msOf(*p.nextDue()), 1000);  // De nouveau suiveur : il attend le prochain clic de 1.
+    CHECK(ids(p.plan(at(1000))) == (std::vector<int>{1, 2}));
+    p.update({cursor(1, 1000ms, 10ms), follower(2, 1, 10h)}, at(1500));
+    p.plan(at(2000));
+    p.update({cursor(1, 1000ms, 10ms), follower(2, 1, 20ms)}, at(2005));
+    CHECK_EQ(msOf(*p.nextDue()), 2030);  // Compté depuis la fin du clic de 1, à 2010.
+    p.update({follower(2, 1, 20ms)}, at(2020));
+    CHECK(!p.nextDue());  // Le curseur suivi a disparu.
+    CHECK(p.finished());
+}
+
+TEST(aMovedCursorNeedsANewCapture) {
+    CursorPlan c = onColor(cursor(1, 100ms), ColorRule::Is, true);
+    Planner p;
+    p.start({c}, at(0));
+    p.setColors({{1, kRed}}, at(10));
+    CHECK(p.nextDue().has_value());
+    c.at.x += 5;
+    p.update({c}, at(20));
+    CHECK(!p.nextDue());
+    p.setColors({{1, kRed}}, at(15));  // Capturée avant le déplacement : l'ancienne position.
+    CHECK(!p.nextDue());
+    p.setColors({{1, kRed}}, at(30));
+    CHECK(p.nextDue().has_value());
+}
+
+// ==== Planner : invariants sur des plans tirés au hasard ====
+
+namespace {
+
+// Rejoue ce que fait le moteur au hasard, et vérifie chaque clic avec ses propres comptes,
+// tenus sans rien partager avec le Planner.
+class RandomRun {
+public:
+    explicit RandomRun(std::uint32_t seed) : random_(seed) {
+        plan_ = randomPlan();
+        planner_.start(plan_, now_);
+    }
+
+    void run(int steps) {
+        for (int i = 0; i < steps && !planner_.finished(); ++i) step();
+        if (planner_.finished()) {
+            CHECK(!planner_.nextDue());
+            CHECK(planner_.plan(now_).empty());
+        }
+    }
+
+private:
+    struct Reading {
+        std::uint32_t rgb;
+        Time at;
+    };
+    struct Done {
+        int id;
+        Time start;
+        Time end;
+    };
+
+    int pick(int lo, int hi) { return std::uniform_int_distribution(lo, hi)(random_); }
+    bool chance(int percent) { return pick(1, 100) <= percent; }
+    Millis oneOf(std::initializer_list<int> values) {
+        return Millis{*(values.begin() + pick(0, static_cast<int>(values.size()) - 1))};
+    }
+
+    CursorPlan randomCursor(int id) {
+        CursorPlan c = cursor(id, oneOf({0, 1, 7, 16, 50, 100, 333, 5000, 3'600'000}),
+                              oneOf({0, 0, 0, 1, 20, 100, 101, 700, 5000, 60'000, 90'000}));
+        if (chance(30)) c.intervalUpTo = c.interval + oneOf({-1, 1, 40, 900});
+        if (chance(30)) c.limit = pick(1, 25);
+        if (chance(30)) {
+            c.after = pick(1, 12);  // Parfois absent, lui-même, ou en boucle.
+            c.afterDelay = oneOf({0, 0, 3, 40, 500, 20'000});
+            if (chance(30)) c.afterDelayUpTo = c.afterDelay + oneOf({-1, 1, 40, 900});
+        }
+        if (withColors_ && chance(30)) {
+            c = onColor(c, chance(50) ? ColorRule::Is : ColorRule::IsNot, chance(50));
+        }
+        return c;
+    }
+
+    ClickPlan randomPlan() {
+        ClickPlan plan;
+        const int count = chance(10) ? 30 : pick(1, 8);
+        for (int id = 1; id <= count; ++id) {
+            if (chance(90)) plan.push_back(randomCursor(id));
+        }
+        std::shuffle(plan.begin(), plan.end(), random_);
+        return plan;
+    }
+
+    void step() {
+        if (withColors_ && chance(60)) capture(now_ - Millis{pick(0, 80)});
+        const auto due = planner_.nextDue();
+        if (!withColors_) CHECK(due.has_value());  // Pas fini : quelque chose est prévu.
+        if (due) now_ = std::max(now_, *due);
+        // Le système réveille un thread un peu tard, et pas sur une milliseconde ronde.
+        now_ += std::chrono::microseconds{chance(80) ? pick(0, 3000) : pick(0, 2'000'000)};
+
+        const auto strokes = planner_.plan(now_);
+        checkGesture(strokes, maxStrokes_);
+        if (strokes.empty()) {
+            const auto next = planner_.nextDue();
+            CHECK(!next || *next > now_);
+            CHECK(withColors_);
+            now_ += 100ms;
+            return;
+        }
+        const std::vector<Done> before = done_;
+        for (const Stroke& s : strokes) checkClick(s);
+
+        const Time sent = now_;
+        const Millis length = Gesture{0, strokes}.length() + kOverhead;
+        now_ += length;
+        if (withColors_ && chance(30)) capture(sent + Millis{pick(0, 100)});
+        if (chance(10)) changePlan(sent);
+        if (chance(15)) {
+            now_ = sent + Millis{pick(0, static_cast<int>(length.count()))};
+            done_ = before;
+            for (const Stroke& s : strokes) {
+                const Done click{s.cursorId, sent + s.start, sent + s.end()};
+                if (click.end < now_) done_.push_back(click);
+            }
+            paceFrom_.clear();
+            planner_.rollback(now_, now_ + 400ms);
+            const auto next = planner_.nextDue();
+            CHECK(!next || *next >= now_ + 400ms);
+        }
+        forgetRemovedCursors();
+    }
+
+    void capture(Time when) {
+        std::vector<ColorSample> samples;
+        for (const CursorPlan& c : plan_) {
+            if (c.color.rule == ColorRule::Off || chance(10)) continue;
+            const std::uint32_t rgb = chance(70) ? kRed : kBlue;
+            samples.push_back({c.id, rgb});
+            const auto known = readings_.find(c.id);
+            if (known == readings_.end() || known->second.at <= when) readings_[c.id] = {rgb, when};
+        }
+        planner_.setColors(samples, when);
+    }
+
+    void changePlan(Time when) {
+        for (CursorPlan& c : plan_) {
+            const Point position = c.at;
+            if (chance(30)) c = randomCursor(c.id);
+            c.at = position;
+        }
+        if (plan_.size() > 1 && chance(30)) plan_.pop_back();
+        const int added = pick(1, 30);
+        if (!find(added)) plan_.push_back(randomCursor(added));
+        planner_.update(plan_, when);
+        paceFrom_.clear();
+    }
+
+    void forgetRemovedCursors() {
+        std::erase_if(done_, [this](const Done& d) { return !find(d.id); });
+        std::erase_if(readings_, [this](const auto& r) { return !find(r.first); });
+    }
+
+    const CursorPlan* find(int id) const {
+        const auto it = std::find_if(plan_.begin(), plan_.end(),
+                                     [id](const CursorPlan& c) { return c.id == id; });
+        return it == plan_.end() ? nullptr : &*it;
+    }
+
+    void checkClick(const Stroke& stroke) {
+        const CursorPlan* c = find(stroke.cursorId);
+        CHECK(c != nullptr);
+        if (!c) return;
+        const Done click{c->id, now_ + stroke.start, now_ + stroke.end()};
+        const Done* last = nullptr;
+        std::int64_t count = 0;
+        for (const Done& d : done_) {
+            if (d.id != c->id) continue;
+            last = &d;
+            ++count;
+        }
+        if (last) CHECK(click.start >= last->end + 1ms);
+        CHECK(c->limit == 0 || count < c->limit);
+        CHECK(stroke.press <= kMaxGestureLength);
+        if (c->after != 0) checkFollower(*c, click, last);
+        if (c->after == 0) checkPace(*c, click);
+        if (c->color.rule != ColorRule::Off) checkColor(*c, click, last);
+        done_.push_back(click);
+        ++clicks;
+    }
+
+    // Un clic du curseur suivi depuis le dernier clic du suiveur, et le délai écoulé.
+    void checkFollower(const CursorPlan& c, const Done& click, const Done* last) {
+        CHECK(c.after != c.id);
+        CHECK(std::any_of(done_.begin(), done_.end(), [&](const Done& d) {
+            return d.id == c.after && (!last || d.start >= last->start) &&
+                   d.end + c.afterDelay <= click.start;
+        }));
+    }
+
+    // Sur n'importe quelle durée, au plus un clic d'avance sur l'intervalle demandé.
+    void checkPace(const CursorPlan& c, const Done& click) {
+        const auto [entry, first] = paceFrom_.try_emplace(c.id, Pace{click.start, 0});
+        Pace& pace = entry->second;
+        if (first) return;
+        CHECK(click.start >= pace.since + c.interval * pace.clicks);
+        ++pace.clicks;
+    }
+
+    void checkColor(const CursorPlan& c, const Done& click, const Done* last) {
+        const auto reading = readings_.find(c.id);
+        CHECK(reading != readings_.end());
+        if (reading == readings_.end()) return;
+        CHECK(click.start - reading->second.at < 1500ms);
+        CHECK((reading->second.rgb == kRed) == (c.color.rule == ColorRule::Is));
+        if (c.color.recheck && last) CHECK(reading->second.at > last->end);
+    }
+
+    struct Pace {
+        Time since;
+        std::int64_t clicks;
+    };
+
+    std::mt19937 random_;
+    bool withColors_ = chance(50);
+    std::size_t maxStrokes_ = chance(50) ? kOldMaxStrokes : kMaxStrokes;
+    Time now_ = at(0);
+    ClickPlan plan_;
+    Planner planner_{maxStrokes_, static_cast<std::uint32_t>(random_())};
+    std::vector<Done> done_;
+    std::map<int, Reading> readings_;
+    std::map<int, Pace> paceFrom_;
+
+public:
+    std::int64_t clicks = 0;
+};
+
+}  // namespace
+
+TEST(randomPlansKeepTheRules) {
+    std::int64_t clicks = 0;
+    for (std::uint32_t seed = 1; seed <= 3000; ++seed) {
+        RandomRun run(seed);
+        const int before = testing::failures();
+        run.run(40);
+        clicks += run.clicks;
+        if (testing::failures() != before) {
+            std::printf("  graine %u\n", seed);
+            break;
+        }
+    }
+    std::printf("plans au hasard : %lld clics verifies\n", static_cast<long long>(clicks));
+    CHECK(clicks > 100'000);
+}
+
+TEST(everyLimitedPlanEnds) {
+    std::mt19937 random(7);
+    const auto pick = [&](int lo, int hi) { return std::uniform_int_distribution(lo, hi)(random); };
+    for (int round = 0; round < 500; ++round) {
+        ClickPlan plan;
+        const int count = pick(1, 10);
+        for (int id = 1; id <= count; ++id) {
+            CursorPlan c = cursor(id, Millis{pick(0, 200)}, Millis{pick(0, 150)}, pick(1, 30));
+            if (id > 1 && pick(0, 2) == 0) c.after = pick(1, id - 1);  // Sans boucle.
+            c.afterDelay = Millis{pick(0, 100)};
+            plan.push_back(c);
+        }
+        Phone phone(plan);
+        phone.runUntil(3'600'000);
+        CHECK(phone.planner.finished());
+        for (const CursorPlan& c : plan) {
+            const auto done = static_cast<std::int64_t>(phone.count(c.id));
+            if (c.after == 0) CHECK_EQ(done, c.limit);
+            if (c.after != 0) {
+                CHECK(done >= 1 && done <= c.limit);
+                CHECK(phone.count(c.id) <= phone.count(c.after));
+            }
+        }
+    }
+}
+
+TEST(limitsStayExactThroughCancellations) {
+    std::mt19937 random(11);
+    const auto pick = [&](int lo, int hi) { return std::uniform_int_distribution(lo, hi)(random); };
+    for (int round = 0; round < 500; ++round) {
+        ClickPlan plan;
+        const int count = pick(1, 8);
+        for (int id = 1; id <= count; ++id) {
+            const Millis press{pick(0, 3) == 0 ? pick(101, 8000) : pick(0, 60)};
+            CursorPlan c = cursor(id, Millis{pick(0, 1500)}, press, pick(1, 20));
+            c.intervalUpTo = Millis{pick(0, 2000)};
+            if (id > 1 && pick(0, 2) == 0) c.after = pick(1, id - 1);
+            c.afterDelay = Millis{pick(0, 300)};
+            plan.push_back(c);
+        }
+        Planner p(kMaxStrokes, static_cast<std::uint32_t>(round));
+        p.start(plan, at(0));
+        std::map<int, std::int64_t> done;  // Ce que l'écran a vraiment reçu.
+        Time now = at(0);
+        for (int step = 0; step < 5000 && !p.finished(); ++step) {
+            now = std::max(now, *p.nextDue());
+            const auto strokes = p.plan(now);
+            const Millis length = Gesture{0, strokes}.length() + kOverhead;
+            const bool cancelled = pick(0, 2) == 0;
+            const Millis played = cancelled ? Millis{pick(0, static_cast<int>(length.count()))}
+                                            : length;
+            for (const Stroke& s : strokes) done[s.cursorId] += s.end() < played ? 1 : 0;
+            if (cancelled) p.rollback(now + played, now + played + 400ms);
+            now += played;
+        }
+        CHECK(p.finished());
+        for (const CursorPlan& c : plan) {
+            if (c.after == 0) CHECK_EQ(done[c.id], c.limit);
+            if (c.after != 0) {
+                CHECK(done[c.id] >= 1 && done[c.id] <= std::min(c.limit, done[c.after]));
+            }
+        }
+    }
+}
+
+// ==== ClickEngine : avec le vrai thread ====
+
+namespace {
+
+// Un faux Android : note les gestes et y répond selon `mode`.
+class Bench {
+public:
+    enum class Mode { Complete, Cancel, Refuse, Silent };
+
+    std::atomic<Mode> mode{Mode::Complete};
+    std::atomic<int> stops{0};
+    std::atomic<bool> realistic{false};  // Le geste dure ce qu'il durerait sur un téléphone.
+
+    explicit Bench(std::size_t maxStrokes = kMaxStrokes)
+        : engine_([this](const Gesture& g) { return dispatch(g); }, [this] { ++stops; },
+                  maxStrokes) {
+        self_ = &engine_;
+    }
+
+    ClickEngine& engine() { return engine_; }
+
+    struct Sent {
+        Gesture gesture;
+        ClickEngine::Clock::time_point when;
+    };
+    std::vector<Sent> sent() {
+        std::lock_guard lock(mutex_);
+        return sent_;
+    }
+    std::size_t gestures() { return sent().size(); }
+    std::size_t clicks() {
+        std::size_t sum = 0;
+        for (const Sent& s : sent()) sum += s.gesture.strokes.size();
+        return sum;
+    }
+    // Attend une condition, sans dépendre de la charge du PC.
+    template <class Condition>
+    bool eventually(Condition condition, std::chrono::milliseconds limit = 3000ms) {
+        const auto end = ClickEngine::Clock::now() + limit;
+        while (!condition()) {
+            if (ClickEngine::Clock::now() > end) return false;
+            std::this_thread::sleep_for(2ms);
+        }
+        return true;
+    }
+
+private:
+    bool dispatch(const Gesture& gesture) {
+        {
+            std::lock_guard lock(mutex_);
+            sent_.push_back({gesture, ClickEngine::Clock::now()});
+        }
+        if (realistic) std::this_thread::sleep_for(gesture.length() + kOverhead);
+        const Mode now = mode;
+        if (now == Mode::Refuse) return false;
+        if (now != Mode::Silent) self_.load()->onGestureFinished(gesture.id, now == Mode::Complete);
+        return true;
+    }
+
+    std::mutex mutex_;
+    std::vector<Sent> sent_;
+    std::atomic<ClickEngine*> self_{nullptr};
+    ClickEngine engine_;  // Dernier membre : son thread utilise les autres.
+};
+
+double msBetween(ClickEngine::Clock::time_point a, ClickEngine::Clock::time_point b) {
+    return std::chrono::duration<double, std::milli>(b - a).count();
+}
+
+}  // namespace
+
+TEST(engineStartsThenStops) {
+    Bench b;
+    CHECK(!b.engine().running());
+    const auto asked = ClickEngine::Clock::now();
+    b.engine().start({cursor(1, 50ms), cursor(2, 50ms, 5ms)});
+    CHECK(b.engine().running());
+    std::this_thread::sleep_for(1000ms);
+    b.engine().stop();
+    CHECK(!b.engine().running());
+    std::this_thread::sleep_for(30ms);
+    const auto sent = b.sent();
+    CHECK(!sent.empty());
+    if (sent.empty()) return;
+    CHECK(msBetween(asked, sent.front().when) >= 250);
+    // Le dernier geste peut contenir deux clics de chaque : on mesure entre les premiers.
+    const std::size_t before = b.clicks() - sent.back().gesture.strokes.size();
+    const double average =
+        2 * msBetween(sent.front().when, sent.back().when) / static_cast<double>(before);
+    std::printf("50 ms demandees, %.1f ms mesurees sur %zu clics\n", average, before);
+    CHECK(average > 45 && average < 58);  // Large : le PC peut être chargé.
+    std::this_thread::sleep_for(200ms);
+    CHECK_EQ(b.gestures(), sent.size());
+    CHECK_EQ(b.stops.load(), 0);  // Arrêt demandé : pas de rappel.
+}
+
+TEST(engineWaitsForEachReply) {
+    Bench b;
+    b.mode = Bench::Mode::Silent;
+    b.engine().start({cursor(1, 20ms)});
+    CHECK(b.eventually([&] { return b.gestures() == 1; }));
+    b.engine().onGestureFinished(999, true);  // Réponse d'un autre geste : ignorée.
+    std::this_thread::sleep_for(200ms);
+    CHECK_EQ(b.gestures(), 1u);
+    b.engine().onGestureFinished(b.sent().back().gesture.id, true);
+    CHECK(b.eventually([&] { return b.gestures() == 2; }));
+}
+
+TEST(engineRetriesWithoutReply) {
+    Bench b;
+    b.mode = Bench::Mode::Silent;
+    b.engine().start({cursor(1, 1h, 0ms, 1)});
+    CHECK(b.eventually([&] { return b.gestures() == 2; }));
+    const auto sent = b.sent();
+    CHECK(msBetween(sent[0].when, sent[1].when) >= 1040);
+    b.engine().onGestureFinished(sent[0].gesture.id, true);  // Trop tard pour compter.
+    std::this_thread::sleep_for(50ms);
+    CHECK(b.engine().running());
+    b.engine().onGestureFinished(sent[1].gesture.id, true);
+    CHECK(b.eventually([&] { return b.stops == 1; }));
+    CHECK(!b.engine().running());
+}
+
+TEST(engineYieldsToTheFinger) {
+    Bench b;
+    b.engine().start({cursor(1, 20ms)});
+    CHECK(b.eventually([&] { return b.gestures() >= 3; }));
+    b.engine().setHeld(true);
+    std::this_thread::sleep_for(30ms);
+    const auto held = b.gestures();
+    std::this_thread::sleep_for(150ms);
+    CHECK_EQ(b.gestures(), held);
+
+    b.mode = Bench::Mode::Cancel;
+    const auto released = ClickEngine::Clock::now();
+    b.engine().setHeld(false);
+    b.engine().update({cursor(1, 0ms)});  // N'écourte pas la pause.
+    CHECK(b.eventually([&] { return b.gestures() == held + 2; }));
+    const auto sent = b.sent();
+    CHECK(msBetween(released, sent[held].when) >= 150);
+    CHECK(msBetween(sent[held].when, sent[held + 1].when) >= 400);
+    b.engine().stop();
+}
+
+TEST(engineReplaysACancelledGesture) {
+    Bench b;
+    b.mode = Bench::Mode::Cancel;
+    b.engine().start({cursor(1, 1h, 500ms, 1), cursor(2, 1h, 500ms, 1)});
+    CHECK(b.eventually([&] { return b.gestures() == 1; }));
+    b.mode = Bench::Mode::Complete;
+    CHECK(b.eventually([&] { return b.stops == 1; }));
+    const auto sent = b.sent();
+    CHECK_EQ(sent.size(), 2u);
+    CHECK_EQ(sent.back().gesture.strokes.size(), 2u);
+    CHECK(sent.back().gesture.id != sent.front().gesture.id);
+}
+
+TEST(engineCountsWhatWasDoneBeforeTheTouch) {
+    Bench b;
+    b.mode = Bench::Mode::Silent;
+    b.engine().start({cursor(1, 1h, 30s, 1), cursor(2, 100ms, 5ms, 10)});
+    CHECK(b.eventually([&] { return b.gestures() == 1; }));
+    std::this_thread::sleep_for(350ms);
+    b.mode = Bench::Mode::Complete;
+    const auto first = b.sent().front();
+    const auto finishedAfter = [](double ms) { return static_cast<int>((ms + 95) / 100); };
+    const int least = finishedAfter(msBetween(first.when, ClickEngine::Clock::now()));
+    b.engine().onGestureFinished(first.gesture.id, false);
+    const int most = finishedAfter(msBetween(first.when, ClickEngine::Clock::now()) + 50);
+    CHECK(b.eventually([&] { return b.stops == 1; }));
+    CHECK_EQ(b.gestures(), 2u);
+    const auto done = 10 - countOf(b.sent().back().gesture.strokes, 2);
+    CHECK(done >= std::min(least, 10) && done <= most);
+    CHECK_EQ(countOf(b.sent().back().gesture.strokes, 1), 1);
+}
+
+TEST(engineGivesUpWhenRefused) {
+    Bench b;
+    b.mode = Bench::Mode::Refuse;
+    b.engine().start({cursor(1, 20ms)});
+    CHECK(b.eventually([&] { return b.stops == 1; }));
+    CHECK(!b.engine().running());
+    CHECK_EQ(b.gestures(), 10u);
+    b.mode = Bench::Mode::Complete;  // Un nouveau départ repart de zéro.
+    b.engine().start({cursor(1, 20ms)});
+    CHECK(b.eventually([&] { return b.gestures() > 12; }));
+}
+
+TEST(engineRunsFlatOutAtZero) {
+    Bench b;
+    b.realistic = true;
+    b.engine().start({cursor(1, 0ms), cursor(2, 0ms)});
+    std::this_thread::sleep_for(750ms);
+    b.engine().stop();
+    std::printf("0 ms, deux curseurs : %zu clics en 0,5 s\n", b.clicks());
+    CHECK(b.clicks() > 90);
+    checkGesture(b.sent().front().gesture.strokes);
+    CHECK_EQ(b.sent().front().gesture.strokes.size(), 20u);
+}
+
+TEST(engineHonoursTheStrokeLimit) {
+    Bench b(kOldMaxStrokes);
+    b.engine().start({cursor(1, 0ms, 0ms, 15)});
+    CHECK(b.eventually([&] { return b.stops == 1; }));
+    const auto sent = b.sent();
+    CHECK_EQ(sent.size(), 2u);
+    CHECK_EQ(sent.front().gesture.strokes.size(), 10u);
+    CHECK_EQ(sent.back().gesture.strokes.size(), 5u);
+}
+
+TEST(engineStopsByItselfAtTheLimit) {
+    Bench b;
+    b.engine().start({cursor(1, 10ms, 5ms, 7), cursor(2, 30ms, 5ms, 2)});
+    CHECK(b.eventually([&] { return b.stops == 1; }));
+    CHECK(!b.engine().running());
+    CHECK_EQ(b.clicks(), 9u);
+    b.engine().start({});  // Rien à faire : s'arrête aussitôt, au lieu d'attendre pour rien.
+    CHECK(b.eventually([&] { return b.stops == 2; }));
+    CHECK_EQ(b.clicks(), 9u);
+}
+
+TEST(engineSleepsForHoursAndWakes) {
+    Bench b;
+    b.engine().start({cursor(1, 999'999h)});
+    CHECK(b.eventually([&] { return b.gestures() == 1; }));
+    std::this_thread::sleep_for(150ms);
+    CHECK_EQ(b.gestures(), 1u);
+    CHECK(b.engine().running());
+    b.engine().update({cursor(1, 20ms)});
+    CHECK(b.eventually([&] { return b.gestures() > 4; }, 1000ms));
+}
+
+TEST(engineWakesOnColor) {
+    Bench b;
+    b.engine().start({onColor(cursor(1, 10ms), ColorRule::Is, true)});
+    std::this_thread::sleep_for(400ms);
+    CHECK_EQ(b.gestures(), 0u);
+    CHECK(b.engine().running());
+    b.engine().setColors({{1, kBlue}}, ClickEngine::Clock::now());
+    std::this_thread::sleep_for(50ms);
+    CHECK_EQ(b.gestures(), 0u);
+    b.engine().setColors({{1, kRed}}, ClickEngine::Clock::now());
+    CHECK(b.eventually([&] { return b.gestures() == 1; }, 500ms));
+    std::this_thread::sleep_for(100ms);
+    CHECK_EQ(b.clicks(), 1u);  // Un seul appui par relevé.
+}
+
+TEST(aRestartForgetsTheGestureInFlight) {
+    Bench b;
+    b.mode = Bench::Mode::Silent;
+    b.engine().start({cursor(1, 1h, 60s, 1)});
+    CHECK(b.eventually([&] { return b.gestures() == 1; }));
+    b.engine().stop();
+    b.engine().start({cursor(2, 1h, 5ms, 1)});
+    // Le nouveau départ n'attend pas la fin de l'appui de 60 s.
+    CHECK(b.eventually([&] { return b.gestures() == 2; }, 1500ms));
+    const auto sent = b.sent();
+    CHECK_EQ(sent.back().gesture.strokes.front().cursorId, 2);
+    b.engine().onGestureFinished(sent.front().gesture.id, true);  // Ne compte pas pour lui.
+    std::this_thread::sleep_for(50ms);
+    CHECK_EQ(b.stops.load(), 0);
+    b.engine().onGestureFinished(sent.back().gesture.id, true);
+    CHECK(b.eventually([&] { return b.stops == 1; }, 500ms));
+}
+
+TEST(theStoppedCallbackMayRestart) {
+    std::atomic<ClickEngine*> self{nullptr};
+    std::atomic<int> stops{0};
+    ClickEngine engine(
+        [&](const Gesture& g) {
+            self.load()->onGestureFinished(g.id, true);
+            return true;
+        },
+        [&] {
+            if (++stops == 1) self.load()->start({cursor(1, 10ms, 0ms, 1)});
+        });
+    self = &engine;
+    engine.start({cursor(1, 10ms, 0ms, 1)});
+    for (int i = 0; i < 300 && stops < 2; ++i) std::this_thread::sleep_for(10ms);
+    CHECK_EQ(stops.load(), 2);
+}
+
+TEST(concurrentCallsAreSafe) {
+    auto b = std::make_unique<Bench>();
+    ClickEngine& engine = b->engine();
+    std::vector<std::thread> threads;
+    for (int t = 0; t < 4; ++t) {
+        threads.emplace_back([&engine, t] {
+            std::mt19937 random(static_cast<std::uint32_t>(t));
+            for (int i = 0; i < 1500; ++i) {
+                switch (random() % 7) {
+                    case 0: engine.start({cursor(1, 0ms), cursor(2, 5ms, 0ms, 3)}); break;
+                    case 1: engine.stop(); break;
+                    case 2: engine.update({cursor(2, 0ms), follower(3, 2)}); break;
+                    case 3: engine.setHeld(true); break;
+                    case 4: engine.setHeld(false); break;
+                    case 5: engine.onGestureFinished(random() % 50, random() % 2 == 0); break;
+                    default: engine.setColors({{1, kRed}}, ClickEngine::Clock::now()); break;
+                }
+                if (i % 50 == 0) std::this_thread::sleep_for(1ms);
+            }
+        });
+    }
+    for (std::thread& t : threads) t.join();
+    engine.stop();
+    engine.setHeld(false);
+    std::this_thread::sleep_for(50ms);
+    const auto quiet = b->gestures();
+    const int stops = b->stops;
+    engine.start({cursor(1, 10ms, 0ms, 2)});  // Il marche toujours.
+    CHECK(b->eventually([&] { return b->stops == stops + 1; }));
+    CHECK_EQ(b->gestures(), quiet + 1);
+    engine.start({cursor(1, 0ms)});
+    b.reset();  // Détruit en pleine marche.
+}
+
+HELIX_TEST_MAIN()

@@ -1,0 +1,166 @@
+#include "ui/menu/cursor_page.h"
+
+#include "ui/menu/color_page.h"
+#include "ui/menu/number_page.h"
+#include "ui/painter.h"
+
+namespace helix::menu {
+namespace {
+
+// Modifie ce curseur dans la configuration reçue ; sans effet s'il a disparu entre-temps.
+template <class Change>
+auto onCursor(int id, Change change) {
+    return [id, change](Config& next, auto... value) {
+        if (Cursor* cursor = next.find(id)) change(*cursor, value...);
+    };
+}
+
+std::vector<int> possibleLeaders(const Config& config, int id) {
+    std::vector<int> leaders;
+    for (const Cursor& other : config.cursors) {
+        if (config.canFollow(id, other.id)) leaders.push_back(other.id);
+    }
+    return leaders;
+}
+
+// Le curseur suivi gardé en mémoire peut, depuis, s'être mis à suivre celui-ci : on revérifie.
+void setTrigger(Config& next, int id, Trigger trigger) {
+    Cursor* cursor = next.find(id);
+    if (!cursor) return;
+    if (trigger == Trigger::AfterCursor && !next.canFollow(id, cursor->afterCursor)) {
+        const std::vector<int> leaders = possibleLeaders(next, id);
+        if (leaders.empty()) return;  // Personne à suivre : la page dit pourquoi rien ne change.
+        cursor->afterCursor = leaders.front();
+    }
+    cursor->trigger = trigger;
+}
+
+}  // namespace
+
+std::vector<Row> CursorPage::rows(const UiState& state) {
+    const Cursor& cursor = *state.config.find(id_);
+    const Strings& t = state.strings;
+    std::vector<Row> rows;
+
+    Row enabled = toggle(t(Text::CursorEnabled), cursor.enabled,
+                         onCursor(id_, [](Cursor& c, int on) { c.enabled = on != 0; }));
+    enabled.mark = markOf(cursor, state.config);
+    rows.push_back(std::move(enabled));
+
+    addTrigger(rows, cursor, state);
+    addTiming(rows, cursor, state);
+    addColor(rows, cursor, state);
+    addAppearance(rows, cursor, state);
+    if (state.config.cursors.size() > 1) {
+        rows.push_back(dangerButton(t(Text::DeleteCursor), t(Text::DeleteAgain),
+                                    [this] { actions_.removeCursor(id_); }));
+    }
+    return rows;
+}
+
+void CursorPage::addTrigger(std::vector<Row>& rows, const Cursor& cursor, const UiState& state) {
+    const Strings& t = state.strings;
+    rows.push_back(section(t(Text::WhenToClick)));
+    rows.push_back(choice(t(Text::TriggerLabel), {t(Text::TriggerInterval), t(Text::TriggerAfter)},
+                          static_cast<int>(cursor.trigger), [id = id_](Config& next, int trigger) {
+                              setTrigger(next, id, static_cast<Trigger>(trigger));
+                          }));
+    const std::vector<int> leaders = possibleLeaders(state.config, id_);
+    if (leaders.empty()) rows.push_back(note(t(Text::NobodyToFollow)));
+    if (cursor.trigger != Trigger::AfterCursor || leaders.empty()) return;
+
+    std::vector<std::string> numbers;
+    int followed = -1;
+    for (const int leader : leaders) {
+        if (leader == cursor.afterCursor) followed = static_cast<int>(numbers.size());
+        numbers.push_back(std::to_string(state.config.numberOf(leader)));
+    }
+    rows.push_back(choice(t(Text::FollowedCursor), std::move(numbers), followed,
+                          onCursor(id_, [leaders](Cursor& c, int i) {
+                              c.afterCursor = leaders[static_cast<std::size_t>(i)];
+                          })));
+    if (const Cursor* leader = state.config.find(cursor.afterCursor); leader && !leader->enabled) {
+        const std::string number = std::to_string(state.config.numberOf(leader->id));
+        rows.push_back(note(t(Text::FollowedIsOff, number)));
+    }
+    addWaitRows(rows, state, navigator_, Text::FollowDelay, Text::HintDelay, cursor.afterDelay,
+                cursor.delaySpread, [id = id_](Config& next) {
+                    Cursor* c = next.find(id);
+                    return c ? WaitRef{&c->afterDelay, &c->delaySpread} : WaitRef{};
+                });
+}
+
+void CursorPage::addTiming(std::vector<Row>& rows, const Cursor& cursor, const UiState& state) {
+    rows.push_back(toggle(state.strings(Text::OwnTiming), cursor.ownTiming,
+                          [id = id_](Config& next, int on) {
+                              Cursor* c = next.find(id);
+                              if (!c) return;
+                              c->ownTiming = on != 0;
+                              // Part du rythme commun, pour n'avoir à changer que ce qui diffère.
+                              if (c->ownTiming) c->timing = next.timing;
+                          }));
+    if (!cursor.ownTiming) return;
+    // Un suiveur clique quand l'autre a cliqué : un intervalle n'aurait pas de sens.
+    addTimingRows(rows, state, navigator_, cursor.timing, cursor.trigger == Trigger::Interval,
+                  [id = id_](Config& next) {
+                      Cursor* c = next.find(id);
+                      return c ? &c->timing : nullptr;
+                  });
+}
+
+void CursorPage::addColor(std::vector<Row>& rows, const Cursor& cursor, const UiState& state) {
+    const Strings& t = state.strings;
+    const ColorCondition& color = cursor.color;
+    rows.push_back(section(t(Text::ColorCondition)));
+    if (!state.canReadColors) {
+        rows.push_back(note(t(Text::ColorNeedsNewerAndroid)));
+        return;
+    }
+    rows.push_back(choice(
+        t(Text::ColorRuleLabel), {t(Text::ColorOff), t(Text::ColorIs), t(Text::ColorIsNot)},
+        static_cast<int>(color.rule),
+        onCursor(id_, [](Cursor& c, int rule) { c.color.rule = static_cast<ColorRule>(rule); })));
+    if (color.rule == ColorRule::Off) return;
+
+    Row watched = link(t(Text::WatchedColor), hexCode(color.rgb), [this] {
+        navigator_.push(std::make_unique<ColorPage>(ColorSpec{
+            Text::WatchedColor,
+            [id = id_](const Config& config) { return config.find(id)->color.rgb; },
+            onCursor(id_, [](Cursor& c, std::uint32_t rgb) { c.color.choose(rgb); }),
+            {}}));
+    });
+    watched.swatch = color.rgb;
+    rows.push_back(std::move(watched));
+    rows.push_back(button(t(Text::PickColor), [this] { actions_.openColorPicker(id_); }));
+    rows.push_back(slider(
+        t(Text::Tolerance), t.percent(color.tolerance), {0, 100, 1}, color.tolerance,
+        onCursor(id_, [](Cursor& c, int percent) { c.color.tolerance = percent; })));
+    rows.push_back(toggle(t(Text::Recheck), color.recheck,
+                          onCursor(id_, [](Cursor& c, int on) { c.color.recheck = on != 0; })));
+    rows.push_back(note(t(Text::RecheckNote)));
+}
+
+void CursorPage::addAppearance(std::vector<Row>& rows, const Cursor& cursor,
+                               const UiState& state) {
+    const Strings& t = state.strings;
+    const auto store = onCursor(id_, [](Cursor& c, std::uint32_t tint) { c.tint = tint; });
+    const std::vector<std::uint32_t> colors = tintPalette();
+
+    rows.push_back(section(t(Text::Appearance)));
+    Row tints = palette(colors, cursor.tint, [store, colors](Config& next, int i) {
+        store(next, colors[static_cast<std::size_t>(i)]);
+    });
+    tints.zeroIsOriginal = true;
+    const bool custom = tints.current < 0;
+    rows.push_back(std::move(tints));
+
+    Row other = link(t(Text::CustomColor), custom ? hexCode(cursor.tint) : "", [this, store] {
+        navigator_.push(std::make_unique<ColorPage>(ColorSpec{
+            Text::CursorTint, [id = id_](const Config& config) { return config.find(id)->tint; },
+            store, [id = id_](const Config& config) { return markOf(*config.find(id), config); }}));
+    });
+    if (custom) other.swatch = cursor.tint;
+    rows.push_back(std::move(other));
+}
+
+}  // namespace helix::menu

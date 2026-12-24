@@ -1,0 +1,172 @@
+package com.helix.autoclick;
+
+import android.annotation.SuppressLint;
+import android.content.Context;
+import android.content.Intent;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.Typeface;
+import android.os.Handler;
+import android.os.Looper;
+import android.provider.Settings;
+import android.util.SparseArray;
+import android.view.HapticFeedbackConstants;
+
+import java.io.File;
+
+/** Seul point de passage entre Android et le C++ (voir android/jni_bridge.cpp). */
+final class NativeBridge {
+    // Mêmes valeurs que dans app/platform.h. Les curseurs commencent à FIRST_CURSOR.
+    static final int HOME = 0;
+    static final int PANEL = 1;
+    static final int MENU = 2;
+    static final int FIRST_CURSOR = 100;
+
+    // Mêmes valeurs que helix::TouchAction.
+    static final int TOUCH_DOWN = 0;
+    static final int TOUCH_MOVE = 1;
+    static final int TOUCH_UP = 2;
+    static final int TOUCH_CANCEL = 3;
+
+    private static final SparseArray<NativeView> views = new SparseArray<>();
+    // Mêmes valeurs que helix::Font.
+    private static final String[] FONTS = {"Inter-Regular.otf", "Inter-SemiBold.otf",
+            "JetBrainsMono-Regular.ttf", "JetBrainsMono-SemiBold.ttf"};
+    private static final Typeface[] typefaces = new Typeface[FONTS.length];
+    @SuppressLint("StaticFieldLeak")  // Contexte de l'application : vit autant que le processus.
+    private static Context context;
+
+    static {
+        System.loadLibrary("helix");
+    }
+
+    private NativeBridge() {}
+
+    static void start(Context applicationContext) {
+        context = applicationContext;
+        for (int i = 0; i < FONTS.length; i++) {
+            typefaces[i] = Typeface.createFromAsset(context.getAssets(), "fonts/" + FONTS[i]);
+        }
+        init(new File(context.getFilesDir(), "settings.txt").getPath(),
+                context.getString(R.string.language));
+    }
+
+    /** Suit « Supprimer les animations ». Lu dans les réglages : marche sans aucune fenêtre. */
+    static void readAnimationSetting() {
+        setAnimated(Settings.Global.getFloat(context.getContentResolver(),
+                Settings.Global.ANIMATOR_DURATION_SCALE, 1) != 0);
+    }
+
+    static synchronized void attach(NativeView view) {
+        views.put(view.surface, view);
+    }
+
+    static synchronized void detach(NativeView view) {
+        if (views.get(view.surface) == view) views.remove(view.surface);
+    }
+
+    private static synchronized NativeView view(int surface) {
+        return views.get(surface);
+    }
+
+    // --- Java vers C++ ---
+
+    /** language : « fr » ou « en ». Sert tant que l'utilisateur n'a pas choisi. */
+    private static native void init(String configPath, String language);
+
+    static native void setServiceConnected(boolean connected);
+
+    static native void setScreen(int width, int height, int cutoutLeft, int cutoutTop,
+            int cutoutRight, int cutoutBottom, float density);
+
+    static native void setHomeInsets(int left, int top, int right, int bottom);
+
+    private static native void setAnimated(boolean animate);
+
+    static native void stopClicking();
+
+    /**
+     * Les fenêtres flottantes, du dessous vers le dessus. Sept entiers chacune : surface, x, y,
+     * largeur, hauteur, touchable, opacité en %.
+     */
+    static native int[] windows();
+
+    /** Renvoie true s'il faut redessiner à la prochaine image. */
+    static native boolean draw(int surface, Bitmap bitmap, float density, float fontScale);
+
+    static native void touch(int surface, int action, float x, float y, float screenX,
+            float screenY);
+
+    /** Depuis n'importe quel thread. */
+    static native void gestureFinished(long id, boolean completed);
+
+    /** Depuis n'importe quel thread. requestedAtNanos : System.nanoTime(). */
+    static native void watchCaptured(Bitmap image, long requestedAtNanos);
+
+    /** Thread principal. image vaut null si la capture a échoué. */
+    static native void pickCaptured(Bitmap image);
+
+    // --- C++ vers Java : appelées depuis n'importe quel thread ---
+
+    static boolean dispatchGesture(long id, float[] points, int[] times) {
+        ClickService service = ClickService.instance();
+        return service != null && service.dispatch(id, points, times);
+    }
+
+    static void syncWindows() {
+        ClickService service = ClickService.instance();
+        if (service != null) service.requestSync();
+    }
+
+    static void requestFrame(int surface) {
+        NativeView view = view(surface);
+        if (view != null) view.postInvalidateOnAnimation();
+    }
+
+    static void watchScreen(boolean on) {
+        ClickService service = ClickService.instance();
+        if (service != null) service.watchScreen(on);
+    }
+
+    static void captureForPick() {
+        ClickService service = ClickService.instance();
+        if (service != null) {
+            service.captureForPick();
+        } else {
+            new Handler(Looper.getMainLooper()).post(() -> pickCaptured(null));
+        }
+    }
+
+    static void openServiceSettings() {
+        context.startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+    }
+
+    static void hapticTick() {
+        NativeView view = view(PANEL);
+        if (view == null) view = view(HOME);
+        if (view != null) view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+    }
+
+    /** Dessine le texte dans une des polices de FONTS. metrics reçoit {largeur, ligne de base}. */
+    static Bitmap renderText(String text, float size, int font, float tracking,
+            float[] metrics) {
+        Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG);
+        paint.setTextSize(size);
+        paint.setTypeface(typefaces[font]);
+        paint.setLetterSpacing(tracking);
+        // Mêmes variantes de lettres que la feuille de style du site.
+        paint.setFontFeatureSettings("'cv11', 'ss01'");
+        Paint.FontMetrics lines = paint.getFontMetrics();
+        float advance = paint.measureText(text);
+        int baseline = (int) Math.ceil(-lines.top);
+        int width = Math.max(1, (int) Math.ceil(advance) + 1);
+        int height = Math.max(1, baseline + (int) Math.ceil(lines.bottom));
+        Bitmap bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ALPHA_8);
+        new Canvas(bitmap).drawText(text, 0, baseline, paint);
+        metrics[0] = advance;
+        metrics[1] = baseline;
+        return bitmap;
+    }
+}

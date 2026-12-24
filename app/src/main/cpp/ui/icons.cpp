@@ -1,0 +1,39 @@
+#include "ui/icons.h"
+
+namespace helix::icons {
+namespace {
+constexpr float kStroke = 1.7f;
+}
+
+void gear(Canvas& canvas, Point center, float s, Color c) {
+    constexpr int kTeeth = 8;
+    canvas.ring(center, 5.9f * s, 1.9f * s, c);
+    canvas.ring(center, 2.3f * s, 1.5f * s, c);
+    for (int i = 0; i < kTeeth; ++i) {
+        const float angle = 6.2831853f * (static_cast<float>(i) + 0.5f) / kTeeth;
+        const Point out{std::cos(angle), std::sin(angle)};
+        canvas.line(center + out * (7.0f * s), center + out * (8.1f * s), 2.5f * s, c);
+    }
+}
+
+void cross(Canvas& canvas, Point center, float s, Color c) {
+    const float d = 4.4f * s;
+    canvas.line(center - Point{d, d}, center + Point{d, d}, kStroke * s, c);
+    canvas.line(center + Point{-d, d}, center + Point{d, -d}, kStroke * s, c);
+}
+
+void backspace(Canvas& canvas, Point center, float s, Color c) {
+    const auto at = [&](float x, float y) { return center + Point{x, y} * s; };
+    const Point outline[] = {at(-9, 0), at(-4, -6), at(8, -6), at(8, 6), at(-4, 6), at(-9, 0)};
+    for (int i = 0; i < 5; ++i) canvas.line(outline[i], outline[i + 1], kStroke * s, c);
+    canvas.line(at(-0.5f, -2.5f), at(4.5f, 2.5f), kStroke * s, c);
+    canvas.line(at(-0.5f, 2.5f), at(4.5f, -2.5f), kStroke * s, c);
+}
+
+void chevron(Canvas& canvas, Point center, float s, int direction, Color c) {
+    const float x = 2.4f * s * static_cast<float>(direction);
+    canvas.line(center + Point{-x, -4.8f * s}, center + Point{x, 0}, kStroke * s, c);
+    canvas.line(center + Point{-x, 4.8f * s}, center + Point{x, 0}, kStroke * s, c);
+}
+
+}  // namespace helix::icons

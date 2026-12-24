@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Helix AutoClick</string>
+    <string name="language">fr</string>
+    <string name="service_summary">Clique à votre place aux endroits choisis</string>
+    <string name="service_description">Permet à Helix d\'afficher son panneau et ses curseurs par-dessus les autres applis, et de toucher l\'écran aux endroits que vous avez choisis.\n\nHelix ne regarde l\'écran que pour les curseurs réglés sur une couleur : pour prendre cette couleur, puis pour la vérifier pendant les clics. Chaque image est effacée dès que la couleur est lue. Elle n\'est jamais enregistrée ni envoyée : Helix n\'a pas accès à Internet.</string>
+</resources>

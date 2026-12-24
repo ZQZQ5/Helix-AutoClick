@@ -1,0 +1,19 @@
+# Compilation
+.gradle/
+.cxx/
+build/
+*.apk
+
+# Propre à chaque machine
+.idea/
+local.properties
+
+# Clé de signature : ne doit jamais être publiée
+*.jks
+*.keystore
+keystore.properties
+
+# Fichiers laissés par les tests
+*.config.txt
+*.config.txt.tmp
+*.settings.txt

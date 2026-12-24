@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Le service envoie des gestes et, à partir d'Android 11, capture l'écran pour les conditions de
+     couleur. Il ne reçoit aucun événement et ne lit pas le contenu des applis.
+     isAccessibilityTool reste absent : Android le réserve aux aides pour personnes handicapées. -->
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:accessibilityFeedbackType="feedbackGeneric"
+    android:canPerformGestures="true"
+    android:canRetrieveWindowContent="false"
+    android:canTakeScreenshot="true"
+    android:description="@string/service_description"
+    android:settingsActivity="com.helix.autoclick.MainActivity"
+    android:summary="@string/service_summary"
+    tools:targetApi="30" />

@@ -1,0 +1,131 @@
+#pragma once
+
+#include <cstdint>
+#include <string>
+
+#include "core/config.h"
+#include "core/duration.h"
+
+namespace helix {
+
+// Tous les textes affichés par le C++ : X(identifiant, français, anglais).
+// Ajouter un texte = une ligne ici. « {} » est remplacé par une valeur.
+#define HELIX_TEXTS(X)                                                                            \
+    /* Écran principal : titre, mot en bleu, explication */                                       \
+    X(UnauthorizedTitle, "Autorisez Helix à cliquer.", "Allow Helix to click.")                   \
+    X(UnauthorizedAccent, "cliquer", "click")                                                     \
+    X(UnauthorizedLead,                                                                           \
+      "Activez Helix dans les réglages d'accessibilité : Android l'exige pour toucher l'écran à " \
+      "votre place.",                                                                             \
+      "Turn Helix on in the accessibility settings: Android requires it to touch the screen for " \
+      "you.")                                                                                     \
+    X(HiddenTitle, "Panneau masqué.", "Panel hidden.")                                            \
+    X(HiddenAccent, "masqué", "hidden")                                                           \
+    X(HiddenLead, "Affichez-le par-dessus vos autres applis.", "Show it over your other apps.")   \
+    X(ReadyTitle, "Prêt à cliquer.", "Ready to click.")                                           \
+    X(ReadyAccent, "cliquer", "click")                                                            \
+    X(ReadyLead, "Placez les curseurs, puis lancez les clics.", "Place the cursors, then start.") \
+    X(RunningTitle, "Clic en cours.", "Now clicking.")                                            \
+    X(RunningAccent, "cours", "clicking")                                                         \
+    X(RunningLead, "Masquer le panneau arrête aussi les clics.",                                  \
+      "Hiding the panel also stops the clicks.")                                                  \
+    X(OpenServiceSettings, "Ouvrir les réglages", "Open settings")                                \
+    X(QuickSettings, "Réglages rapides", "Quick settings")                                        \
+    X(ShowPanel, "Afficher le panneau", "Show panel")                                             \
+    /* Menu : page générale */                                                                    \
+    X(Settings, "Réglages", "Settings")                                                           \
+    X(AllCursors, "Rythme commun", "Shared timing")                                               \
+    X(Interval, "Intervalle", "Interval")                                                         \
+    X(Random, "Au hasard entre deux valeurs", "Random between two values")                        \
+    X(UpTo, "Jusqu'à", "Up to")                                                                   \
+    X(PressDuration, "Durée d'appui", "Press duration")                                           \
+    X(ClickCount, "Nombre de clics", "Number of clicks")                                          \
+    X(Automatic, "Auto", "Auto")                                                                  \
+    X(Unlimited, "Illimité", "Unlimited")                                                         \
+    X(Cursors, "Curseurs", "Cursors")                                                             \
+    X(CursorNumber, "Curseur {}", "Cursor {}")                                                    \
+    X(AddCursor, "Ajouter un curseur", "Add a cursor")                                            \
+    X(Display, "Affichage", "Display")                                                            \
+    X(PanelSize, "Taille du panneau", "Panel size")                                               \
+    X(CursorSize, "Taille des curseurs", "Cursor size")                                           \
+    X(PanelOpacity, "Opacité du panneau", "Panel opacity")                                        \
+    X(LanguageLabel, "Langue", "Language")                                                        \
+    /* Résumé d'un curseur dans la liste */                                                       \
+    X(SummaryOff, "Désactivé", "Off")                                                             \
+    X(SummaryAfter, "Après le {}", "After {}")                                                    \
+    X(SummaryLeaderOff, "Le {} est désactivé", "{} is off")                                       \
+    X(SummaryColor, "Couleur", "Colour")                                                          \
+    /* Menu : page d'un curseur */                                                                \
+    X(CursorEnabled, "Actif", "Active")                                                           \
+    X(WhenToClick, "Quand cliquer", "When to click")                                              \
+    X(TriggerLabel, "Déclencheur", "Trigger")                                                     \
+    X(TriggerInterval, "Son rythme", "On its own")                                                \
+    X(TriggerAfter, "Après un autre", "After another")                                            \
+    X(FollowedCursor, "Curseur suivi", "Follows")                                                 \
+    X(FollowDelay, "Délai", "Delay")                                                              \
+    X(NobodyToFollow, "« Après un autre » : aucun curseur à suivre pour l'instant.",              \
+      "“After another”: there is no cursor to follow yet.")                                       \
+    X(FollowedIsOff, "Le curseur {} est désactivé : celui-ci ne cliquera pas.",                   \
+      "Cursor {} is off, so this one will not click.")                                            \
+    X(OwnTiming, "Rythme à part", "Own timing")                                                   \
+    X(ColorCondition, "Condition de couleur", "Colour condition")                                 \
+    X(ColorRuleLabel, "Cliquer", "Click")                                                         \
+    X(ColorOff, "Toujours", "Always")                                                             \
+    X(ColorIs, "Si présente", "If there")                                                         \
+    X(ColorIsNot, "Si absente", "If gone")                                                        \
+    X(WatchedColor, "Couleur surveillée", "Watched colour")                                       \
+    X(PickColor, "Choisir la couleur à l'écran", "Pick the colour on screen")                     \
+    X(PickerHint, "Glissez le doigt jusqu'à la couleur", "Drag to the colour")                    \
+    X(Cancel, "Annuler", "Cancel")                                                                \
+    X(Tolerance, "Tolérance", "Tolerance")                                                        \
+    X(Recheck, "Vérifier avant chaque clic", "Check before every click")                          \
+    X(RecheckNote, "Plus sûr, mais 3 clics par seconde au maximum.",                              \
+      "Safer, but 3 clicks per second at most.")                                            \
+    X(ColorNeedsNewerAndroid, "Cette condition demande Android 11 ou plus récent.",               \
+      "This condition needs Android 11 or later.")                                                \
+    X(Appearance, "Apparence", "Appearance")                                                      \
+    X(CursorTint, "Couleur du curseur", "Cursor colour")                                          \
+    X(CustomColor, "Autre couleur", "Another colour")                                             \
+    X(Hue, "Teinte", "Hue")                                                                       \
+    X(Saturation, "Saturation", "Saturation")                                                     \
+    X(Brightness, "Luminosité", "Brightness")                                                     \
+    X(DeleteCursor, "Supprimer ce curseur", "Delete this cursor")                                 \
+    X(DeleteAgain, "Appuyez encore pour supprimer", "Tap again to delete")                        \
+    /* Menu : saisie au clavier */                                                                \
+    X(HintInterval, "0 : aussi vite que possible", "0: as fast as possible")                      \
+    X(HintUpTo, "Une attente différente à chaque clic", "A different wait for every click")       \
+    X(HintPress, "0 : choisie automatiquement", "0: chosen automatically")                        \
+    X(HintCount, "0 : sans fin", "0: endless")                                                    \
+    X(HintDelay, "0 : tout de suite", "0: right away")                                            \
+    X(HintMax, "{} au maximum", "{} at most")                                                     \
+    X(Clicks, "clics", "clicks")                                                                  \
+    X(Confirm, "Valider", "Confirm")
+
+enum class Text {
+#define X(id, fr, en) id,
+    HELIX_TEXTS(X)
+#undef X
+};
+
+// Les textes et formats d'une langue.
+class Strings {
+public:
+    explicit Strings(Language language = Language::French) : language_(language) {}
+
+    const char* operator()(Text id) const;
+    std::string operator()(Text id, const std::string& value) const;  // Remplace « {} ».
+
+    std::string number(Duration duration) const;  // « 1,5 » ou « 1.5 »
+    std::string duration(Duration duration) const;  // « 1,5 s » ou « 1.5 s »
+    // « 100 ms », ou « 100–300 ms » et « 800 ms – 2 s » pour une attente au hasard.
+    std::string wait(Duration duration, const Spread& spread) const;
+    std::string percent(int value) const;           // « 60 % » ou « 60% »
+    // « 10 clics/s », « 12 clics/min »… vide quand le rythme n'a rien d'instructif.
+    std::string clickRate(std::int64_t intervalMs) const;
+    char decimalSeparator() const { return language_ == Language::French ? ',' : '.'; }
+
+private:
+    Language language_;
+};
+
+}  // namespace helix

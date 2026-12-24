@@ -1,0 +1,155 @@
+#pragma once
+
+#include <atomic>
+#include <chrono>
+#include <map>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "app/click_feedback.h"
+#include "app/panel_dock.h"
+#include "app/platform.h"
+#include "core/config.h"
+#include "core/config_store.h"
+#include "engine/click_engine.h"
+#include "engine/color_watch.h"
+#include "gfx/text.h"
+#include "i18n/strings.h"
+#include "ui/cursor_view.h"
+#include "ui/home_view.h"
+#include "ui/menu/menu_view.h"
+#include "ui/panel_view.h"
+#include "ui/picker_view.h"
+
+namespace helix {
+
+struct WindowSpec {
+    SurfaceId surface = kPanelSurface;
+    Rect bounds;  // En pixels d'écran.
+    bool touchable = true;
+    int opacity = 100;  // En pourcent ; 0 = présente mais invisible.
+};
+
+// Relie la configuration, le moteur et les vues. Tout s'exécute sur le thread principal
+// d'Android, sauf les méthodes marquées « tout thread ».
+class App final : private Actions {
+public:
+    using Time = std::chrono::steady_clock::time_point;
+
+    // `systemLanguage` : utilisée tant que l'utilisateur n'a pas choisi.
+    App(std::unique_ptr<Platform> platform, std::unique_ptr<TextRasterizer> rasterizer,
+        std::string configPath, Language systemLanguage);
+
+    void setServiceConnected(bool connected);
+    void setScreen(Size size, Insets cutout, float density);
+    void setHomeInsets(Insets insets);
+    void setAnimated(bool animate);
+    void stopClicking();
+
+    // Les fenêtres flottantes à afficher, du dessous vers le dessus.
+    std::vector<WindowSpec> windows() const;
+
+    // Renvoie true s'il faut redessiner à la prochaine image.
+    bool draw(SurfaceId surface, Canvas& canvas, float density, float fontScale);
+    void touch(SurfaceId surface, TouchEvent event);
+
+    void gestureFinished(std::uint64_t id, bool completed);  // Tout thread.
+    // `requestedAt` : instant où la capture a été demandée.
+    void watchCaptured(const ScreenImage& image, Time requestedAt);  // Tout thread.
+    void pickCaptured(const ScreenImage* image);  // Thread principal ; nullptr = échec.
+
+private:
+    // Lecture d'une couleur à l'écran : Helix s'efface, une capture arrive, puis la couleur sous
+    // le curseur est prise d'office, ou la pipette s'ouvre.
+    enum class Picking { None, Automatic, OpeningPicker, InPicker };
+
+    void toggleOverlay() override;
+    void toggleRunning() override;
+    void toggleCompact() override;
+    void openServiceSettings() override;
+    void movePanel(Point topLeft) override;
+    void dropPanel() override;
+    void addCursor() override;
+    void removeCursor(int id) override;
+    void moveCursor(int id, Point center) override;
+    void dropCursor(int id) override;
+    void openColorPicker(int id) override;
+    void closeColorPicker(std::optional<std::uint32_t> rgb) override;
+    void openMenu() override;
+    void openCursorMenu(int id) override;
+    void closeMenu() override;
+    void applyConfig(const Config& config, bool final) override;
+
+    UiState state() const;
+    bool overlayShown() const { return serviceConnected_ && config_.overlayVisible; }
+    bool cursorsShown() const { return overlayShown() && !config_.compact; }
+    std::vector<Point> cursorPoints() const;
+    CursorView& cursorView(int id);
+    bool drawPanel(Canvas& canvas, const Metrics& metrics, float dt);
+    float panelUnit() const;
+
+    void showMenu();
+    void startPicking(Picking how, int id);
+    void stopPicking();
+    // Prend la couleur sous un curseur qui en surveille une sans qu'elle ait été choisie.
+    void pickMissingColor();
+    bool helixInTheWay() const { return !fingers_.empty() || menuOpen_ || picking_ != Picking::None; }
+    void updateHold();
+    void trackFinger(SurfaceId surface, const TouchEvent& event);
+    bool cancelledByUs(SurfaceId surface, const TouchEvent& event) const;
+    bool blursColorOf(const Cursor& cursor, Point at) const;
+    void placePanel(bool animate);
+    // Les curseurs actifs, sauf ceux que le panneau couvre malgré tout : Helix ne doit jamais
+    // cliquer sur lui-même.
+    ClickPlan plan() const;
+    void updatePlan();
+    void updateWatch();  // Tout thread.
+    // À appeler après toute modification de config_.
+    void configChanged(bool save);
+    void refresh();
+    void engineStopped();  // Thread du moteur.
+    float frameTime(SurfaceId surface);
+
+    std::unique_ptr<Platform> platform_;
+    const std::string configPath_;
+    Config config_;
+    Strings strings_;
+
+    bool serviceConnected_ = false;
+    std::atomic<bool> animate_{true};
+    bool menuOpen_ = false;
+    bool pillWindow_ = false;  // La fenêtre du panneau est réduite à la pastille.
+    Picking picking_ = Picking::None;
+    int pickingFor_ = 0;  // Identifiant du curseur.
+
+    // Les doigts posés sur Helix, un par fenêtre : plusieurs peuvent l'être à la fois.
+    struct Finger {
+        Time since;
+        Point from;
+    };
+    std::map<SurfaceId, Finger> fingers_;
+
+    Size screen_{};
+    Insets cutout_{};
+    float density_ = 1;
+
+    TextEngine text_;
+    HomeView home_;
+    PanelView panel_;
+    PanelDock dock_;
+    MenuView menu_;
+    PickerView picker_;
+    std::map<int, CursorView> cursors_;  // Par identifiant de curseur.
+    std::map<SurfaceId, Metrics> metrics_;
+    std::map<SurfaceId, Time> lastFrame_;
+
+    ClickFeedback feedback_;
+    ColorWatch colors_;
+    std::atomic<bool> wantsColors_{false};
+    // Les captures demandées avant cet instant montrent peut-être encore Helix.
+    std::atomic<Time> colorsValidFrom_{Time::max()};
+    ClickEngine engine_;  // Dernier membre : son thread s'arrête avant que le reste disparaisse.
+};
+
+}  // namespace helix

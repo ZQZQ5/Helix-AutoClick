@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 7 : pas encore d'icône adaptative, la tuile est dessinée ici. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="512"
+    android:viewportHeight="512">
+    <path
+        android:fillColor="@color/logo_black"
+        android:pathData="M112,0H400A112,112 0 0,1 512,112V400A112,112 0 0,1 400,512H112A112,112 0 0,1 0,400V112A112,112 0 0,1 112,0Z" />
+    <group
+        android:scaleX="1"
+        android:scaleY="1"
+        android:translateX="0"
+        android:translateY="0">
+        <path
+            android:pathData="M186,117L297,232M210,276L326,393"
+            android:strokeWidth="70"
+            android:strokeColor="#FFFFFF"
+            android:strokeLineCap="round" />
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M106,209a35,35 0 1,0 70,0a35,35 0 1,0 -70,0z" />
+        <path
+            android:fillColor="@color/logo_blue"
+            android:pathData="M335,303a35,35 0 1,0 70,0a35,35 0 1,0 -70,0z" />
+    </group>
+</vector>

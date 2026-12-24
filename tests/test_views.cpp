@@ -1,0 +1,693 @@
+// Les vues hors menu : curseurs flottants, panneau et écran principal, avec un faux contrôleur.
+
+#include <algorithm>
+#include <map>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "support/check.h"
+#include "support/fakes.h"
+#include "ui/cursor_view.h"
+#include "ui/home_view.h"
+#include "ui/panel_view.h"
+#include "ui/picker_view.h"
+#include "ui/theme.h"
+
+using namespace helix;
+using namespace helix::testing::panel;
+
+namespace {
+
+constexpr float kFrame = 1.f / 60;
+
+// Note tout ce que les vues demandent, sans rien faire : une demande de trop se voit aussi.
+struct Recorder final : Actions {
+    std::vector<std::string> calls;
+    Point moved{};
+    Config applied;
+
+    void toggleOverlay() override { calls.push_back("overlay"); }
+    void toggleRunning() override { calls.push_back("run"); }
+    void toggleCompact() override { calls.push_back("compact"); }
+    void openServiceSettings() override { calls.push_back("authorize"); }
+    void movePanel(Point p) override { calls.push_back("movePanel"), moved = p; }
+    void dropPanel() override { calls.push_back("dropPanel"); }
+    void addCursor() override { calls.push_back("add"); }
+    void removeCursor(int id) override { calls.push_back("remove " + std::to_string(id)); }
+    void moveCursor(int id, Point p) override {
+        calls.push_back("move " + std::to_string(id)), moved = p;
+    }
+    void dropCursor(int id) override { calls.push_back("drop " + std::to_string(id)); }
+    void openColorPicker(int id) override { calls.push_back("pick " + std::to_string(id)); }
+    void closeColorPicker(std::optional<std::uint32_t> rgb) override {
+        calls.push_back(rgb ? "couleur " + std::to_string(*rgb) : "annuler");
+    }
+    void openMenu() override { calls.push_back("menu"); }
+    void openCursorMenu(int id) override { calls.push_back("cursorMenu " + std::to_string(id)); }
+    void closeMenu() override { calls.push_back("closeMenu"); }
+    void applyConfig(const Config& config, bool final) override {
+        calls.push_back(std::string(final ? "apply" : "preview") +
+                        (config.language == Language::French ? " fr" : " en"));
+        applied = config;
+    }
+
+    // Les appels depuis la dernière fois, séparés par des virgules.
+    std::string take() {
+        std::string all;
+        for (const std::string& call : calls) all += (all.empty() ? "" : ", ") + call;
+        calls.clear();
+        return all;
+    }
+};
+
+struct Image {
+    int w, h;
+    std::vector<std::uint32_t> pixels;
+
+    explicit Image(Size size)
+        : w(static_cast<int>(size.w)), h(static_cast<int>(size.h)),
+          pixels(static_cast<std::size_t>(w) * static_cast<std::size_t>(h)) {}
+    Canvas canvas() { return {pixels.data(), w, h, static_cast<std::size_t>(w) * 4}; }
+    std::uint32_t at(int x, int y) const {
+        return pixels[static_cast<std::size_t>(y) * static_cast<std::size_t>(w) +
+                      static_cast<std::size_t>(x)];
+    }
+    std::uint32_t center() const { return at(w / 2, h / 2); }
+    int painted() const {
+        return static_cast<int>(
+            std::count_if(pixels.begin(), pixels.end(), [](std::uint32_t p) { return p != 0; }));
+    }
+};
+
+std::uint32_t opaque(std::uint32_t rgb) {
+    return 0xFF000000u | (rgb & 0xFF) << 16 | (rgb & 0xFF00) | rgb >> 16;
+}
+
+Config withCursors(int count) {
+    Config config;
+    while (static_cast<int>(config.cursors.size()) < count) config.addCursor({0.5f, 0.5f});
+    return config;
+}
+
+// Un curseur flottant posé sur l'écran, comme App le ferait vivre.
+struct CursorFixture {
+    Config config;
+    bool running = false;
+    bool animate = true;
+    float density = 3;
+    Point center{500, 800};
+    Recorder actions;
+    TextEngine text{std::make_unique<testing::BlockText>()};
+    CursorView view;
+
+    explicit CursorFixture(int cursors = 1, int id = 1)
+        : config(withCursors(cursors)), view(id, text, actions) {}
+
+    Metrics metrics() const {
+        return {CursorView::windowSize(density, config.cursorSize), density, 1};
+    }
+    bool draw(Image& image, float dt = kFrame) {
+        const Strings strings(config.language);
+        Canvas canvas = image.canvas();
+        return view.draw(canvas, metrics(), {true, running, animate, true, config, strings}, dt);
+    }
+    bool draw(float dt = kFrame) {
+        Image image(metrics().size);
+        return draw(image, dt);
+    }
+    // L'image une fois les animations terminées.
+    Image settled() {
+        Image image(metrics().size);
+        for (int i = 0; i < 120; ++i) draw(image);
+        return image;
+    }
+    void touch(TouchAction action, Point screen) {
+        view.touch({action, screen - center + Point{metrics().size.w / 2, metrics().size.h / 2},
+                    screen},
+                   metrics(), center);
+    }
+};
+
+struct PanelFixture {
+    Config config;
+    bool running = false;
+    bool animate = false;
+    Recorder actions;
+    PanelView view{actions};
+    float u = 3;
+
+    bool draw(Image& image, float dt = kFrame) {
+        const Strings strings(config.language);
+        Canvas canvas = image.canvas();
+        return view.draw(canvas, {{static_cast<float>(image.w), static_cast<float>(image.h)}, 3, 1},
+                         {true, running, animate, true, config, strings}, dt, u);
+    }
+    Image drawn() {
+        Image image(PanelView::windowSize(u, view.collapsed(config)));
+        draw(image);
+        return image;
+    }
+    void touch(TouchAction action, Point dp, Point screenShift = {}) {
+        const Strings strings(config.language);
+        const Point local = dp * u;
+        view.touch({action, local, local + screenShift}, {PanelView::windowSize(u, false), 3, 1},
+                   {true, running, animate, true, config, strings}, {100, 200}, u);
+    }
+    std::string tap(Point dp) {
+        touch(TouchAction::Down, dp);
+        touch(TouchAction::Up, dp);
+        return actions.take();
+    }
+};
+
+struct Screen {
+    Size size;
+    float density;
+    float fontScale;
+    Insets insets;
+};
+
+const Screen kScreens[] = {
+    {{1080, 2340}, 2.625f, 1, {0, 84, 0, 63}},      // Téléphone
+    {{1080, 2340}, 2.625f, 1.5f, {0, 84, 0, 63}},   // Grande police
+    {{2340, 1080}, 2.625f, 1, {84, 60, 0, 63}},     // Paysage
+    {{480, 800}, 1.5f, 1.3f, {0, 36, 0, 0}},        // Petit téléphone
+    {{1080, 800}, 2.625f, 1, {0, 0, 0, 63}},        // Écran partagé en deux
+    {{540, 1200}, 2.625f, 1, {0, 0, 0, 0}},         // Partagé dans la largeur
+    {{2560, 1600}, 2, 1, {0, 48, 0, 48}},           // Tablette
+};
+
+struct HomeFixture {
+    Config config;
+    Screen screen;
+    bool service = true;
+    bool running = false;
+    Recorder actions;
+    TextEngine text{std::make_unique<testing::BlockText>()};
+    HomeView view{text, actions};
+
+    HomeFixture(const Screen& s, Language language) : screen(s) {
+        config.language = language;
+        view.setInsets(s.insets);
+    }
+    Metrics metrics() const { return {screen.size, screen.density, screen.fontScale}; }
+    Image drawn() {
+        const Strings strings(config.language);
+        Image image(screen.size);
+        Canvas canvas = image.canvas();
+        view.draw(canvas, metrics(), {service, running, false, true, config, strings}, kFrame);
+        return image;
+    }
+    std::string tap(Point p) {
+        const Strings strings(config.language);
+        const UiState state{service, running, false, true, config, strings};
+        view.touch({TouchAction::Down, p, p}, metrics(), state);
+        view.touch({TouchAction::Up, p, p}, metrics(), state);
+        return actions.take();
+    }
+    // Appuie partout, tous les `probe` dp, et rend la zone de chaque action : la mise en page
+    // reste libre d'évoluer.
+    std::map<std::string, Rect> zones(float probe = 8) {
+        const float step = probe * screen.density;
+        std::map<std::string, Rect> found;
+        for (float y = 1; y < screen.size.h; y += step) {
+            for (float x = 1; x < screen.size.w; x += step) {
+                const std::string action = tap({x, y});
+                if (action.empty()) continue;
+                Rect& r = found.try_emplace(action, Rect{x, y, 0, 0}).first->second;
+                const float right = std::max(r.right(), x + step);
+                const float bottom = std::max(r.bottom(), y + step);
+                r.x = std::min(r.x, x), r.y = std::min(r.y, y);
+                r.w = right - r.x, r.h = bottom - r.y;
+            }
+        }
+        return found;
+    }
+};
+
+// Ce que demande le choix de l'autre langue.
+const char* other(Language language) {
+    return language == Language::French ? "apply en" : "apply fr";
+}
+
+}  // namespace
+
+// --- Curseurs --------------------------------------------------------------------------------
+
+TEST(cursorWindowKeepsItsSize) {
+    for (const float density : {1.f, 1.5f, 2.625f, 3.f, 3.5f}) {
+        constexpr float kDp[] = {36, 48, 72};
+        for (int size = 0; size < 3; ++size) {
+            const Size window = CursorView::windowSize(density, size);
+            CHECK_EQ(window.w, window.h);
+            CHECK(static_cast<int>(window.w) % 2 == 1);
+            CHECK(std::fabs(window.w - kDp[size] * density) <= 1);
+        }
+    }
+}
+
+TEST(cursorDragKeepsGrabOffset) {
+    CursorFixture f(3, 2);
+    f.touch(TouchAction::Down, {510, 790});
+    f.touch(TouchAction::Move, {520, 790});  // Moins de 8 dp : le doigt tremble.
+    CHECK_EQ(f.actions.take(), "");
+    f.touch(TouchAction::Move, {610, 890});
+    CHECK_EQ(f.actions.take(), "move 2");
+    CHECK_EQ(f.actions.moved.x, 600.f);
+    CHECK_EQ(f.actions.moved.y, 900.f);
+    f.touch(TouchAction::Move, {511, 790});  // Une fois parti, il suit même près du départ.
+    CHECK_EQ(f.actions.take(), "move 2");
+    CHECK_EQ(f.actions.moved.x, 501.f);
+    f.touch(TouchAction::Up, {511, 790});
+    CHECK_EQ(f.actions.take(), "drop 2");
+}
+
+TEST(cursorHoldOpensMenuOnce) {
+    for (const bool animate : {true, false}) {
+        CursorFixture f(3, 2);
+        f.animate = animate;
+        f.settled();
+        CHECK(!f.draw());
+        for (int press = 0; press < 2; ++press) {
+            f.touch(TouchAction::Down, f.center);
+            f.touch(TouchAction::Move, f.center + Point{10, 10});  // Un léger tremblement.
+            for (int i = 0; i < 4; ++i) CHECK(f.draw(0.1f));
+            CHECK_EQ(f.actions.take(), "");
+            f.draw(0.06f);
+            CHECK_EQ(f.actions.take(), "cursorMenu 2");
+            for (int i = 0; i < 10; ++i) f.draw(0.1f);
+            f.touch(TouchAction::Move, f.center + Point{200, 0});
+            f.touch(TouchAction::Up, f.center + Point{200, 0});
+            CHECK_EQ(f.actions.take(), "");
+        }
+        f.settled();
+        CHECK(!f.draw());
+    }
+}
+
+TEST(cursorMoveCancelsHold) {
+    CursorFixture f;
+    f.touch(TouchAction::Down, f.center);
+    f.draw(0.3f);
+    f.touch(TouchAction::Move, f.center + Point{30, 0});
+    CHECK_EQ(f.actions.take(), "move 1");
+    for (int i = 0; i < 10; ++i) f.draw(0.1f);
+    CHECK_EQ(f.actions.take(), "");
+    f.touch(TouchAction::Up, f.center + Point{30, 0});
+    CHECK_EQ(f.actions.take(), "drop 1");
+}
+
+TEST(cursorShortTapDoesNothing) {
+    for (const TouchAction end : {TouchAction::Up, TouchAction::Cancel}) {
+        CursorFixture f;
+        f.touch(TouchAction::Down, f.center);
+        f.draw(0.2f);
+        f.touch(end, f.center);
+        for (int i = 0; i < 10; ++i) f.draw(0.1f);
+        CHECK_EQ(f.actions.take(), "");
+    }
+}
+
+TEST(cursorHoldShowsProgress) {
+    CursorFixture f;
+    const auto ringPixel = [&](float heldFor) {
+        Image image(f.metrics().size);
+        f.touch(TouchAction::Down, f.center);
+        f.draw(image, heldFor);
+        f.touch(TouchAction::Up, f.center);
+        return image.at(image.w / 2 + 6, image.h / 2 - 21 * 3);  // Juste après midi.
+    };
+    CHECK_EQ(ringPixel(0.05f), 0u);
+    CHECK(ringPixel(0.3f) != 0u);
+    f.animate = false;
+    CHECK_EQ(ringPixel(0.3f), 0u);
+}
+
+// Les couleurs de l'écran sont lues au centre pendant la marche : rien ne doit s'y dessiner.
+TEST(runningCursorCenterIsTransparent) {
+    std::vector<Cursor> looks(4);
+    looks[1].color = {ColorRule::Is, 0xFF0000, 10, true};
+    looks[2].tint = 0x101010;
+    looks[3].ownTiming = true;
+    looks[3].enabled = false;
+    for (const float density : {1.f, 1.5f, 2.625f, 3.5f}) {
+        for (int size = 0; size < 3; ++size) {
+            for (const Cursor& look : looks) {
+                CursorFixture f(12, 12);
+                Cursor& cursor = f.config.cursors.back();
+                cursor = look;
+                cursor.id = 12;
+                f.density = density;
+                f.config.cursorSize = size;
+                f.running = true;
+                Image image = f.settled();
+                f.view.pulse();
+                for (int frame = 0; frame < 40; ++frame) {
+                    f.draw(image);
+                    int dirty = 0;
+                    for (int y = 0; y < image.h; ++y) {
+                        for (int x = 0; x < image.w; ++x) {
+                            const Point d{static_cast<float>(x - image.w / 2),
+                                          static_cast<float>(y - image.h / 2)};
+                            if (length(d) <= 4 * density && image.at(x, y) != 0) ++dirty;
+                        }
+                    }
+                    CHECK_EQ(dirty, 0);
+                }
+                CHECK(image.painted() > 0);
+            }
+        }
+    }
+}
+
+TEST(cursorPulseIsDrawn) {
+    CursorFixture f;
+    f.running = true;
+    const int calm = f.settled().painted();
+    f.view.pulse();
+    Image image(f.metrics().size);
+    CHECK(f.draw(image));
+    CHECK(image.painted() > calm);
+}
+
+TEST(cursorMarkFollowsConfig) {
+    Config config = withCursors(1);
+    CursorMark mark = markOf(config.cursors[0], config);
+    CHECK(!mark.segmented && !mark.faded);
+    CHECK_EQ(mark.number, 0);
+
+    config = withCursors(3);
+    Cursor& cursor = config.cursors[2];
+    CHECK_EQ(markOf(cursor, config).number, 3);
+    cursor.tint = 0x22C55E;
+    mark = markOf(cursor, config);
+    CHECK(!mark.segmented);
+    CHECK_EQ(mark.ring.g, Color::hex(0x22C55E).g);
+    cursor.color = {ColorRule::IsNot, 0xE11D48, 10, true};
+    cursor.enabled = false;
+    mark = markOf(cursor, config);
+    CHECK(mark.segmented && mark.faded);
+    CHECK_EQ(mark.dot.r, Color::hex(0xE11D48).r);
+}
+
+TEST(cursorStylesLookDifferent) {
+    CursorFixture f;
+    Cursor& cursor = f.config.cursors[0];
+    const int ringX = CursorView::windowSize(3, 1).w / 2 + 11 * 3;
+    const Image original = f.settled();
+    CHECK_EQ(original.center(), opaque(0x3D5AFE));
+    CHECK_EQ(original.at(ringX, original.h / 2), opaque(0xFFFFFF));
+
+    cursor.tint = 0x22C55E;
+    CHECK_EQ(f.settled().at(ringX, original.h / 2), opaque(0x22C55E));
+
+    cursor.ownTiming = true;  // Quatre arcs : l'anneau s'ouvre sur les axes.
+    CHECK_EQ(f.settled().at(ringX, original.h / 2), 0u);
+
+    cursor.color = {ColorRule::Is, 0xE11D48, 10, true};
+    CHECK_EQ(f.settled().center(), opaque(0xE11D48));
+
+    cursor.enabled = false;
+    CHECK((f.settled().center() >> 24) < 200);
+}
+
+TEST(cursorMarkFitsItsWindow) {
+    TextEngine text(std::make_unique<testing::BlockText>());
+    constexpr float kU = 4;
+    Image image({80 * kU, 80 * kU});
+    CursorMark mark = markOf(Cursor{1}, Config{});
+    mark.number = 28;
+    for (const bool segmented : {false, true}) {
+        mark.segmented = segmented;
+        for (const float grabbed : {0.f, 1.f}) {
+            for (const float running : {0.f, 1.f}) {
+                Canvas canvas = image.canvas();
+                canvas.clear({0, 0, 0, 0});
+                drawCursorMark(canvas, text, {40 * kU, 40 * kU}, kU, mark, running, grabbed);
+                int outside = 0;
+                for (int y = 0; y < image.h; ++y) {
+                    for (int x = 0; x < image.w; ++x) {
+                        const bool inside = std::abs(x - image.w / 2) <= 24 * kU &&
+                                            std::abs(y - image.h / 2) <= 24 * kU;
+                        if (!inside && image.at(x, y) != 0) ++outside;
+                    }
+                }
+                CHECK_EQ(outside, 0);
+            }
+        }
+    }
+}
+
+TEST(removedCursorIsBlank) {
+    CursorFixture f(1, 7);
+    Image image(f.metrics().size);
+    CHECK(!f.draw(image));
+    CHECK_EQ(image.painted(), 0);
+}
+
+// --- Panneau ---------------------------------------------------------------------------------
+
+TEST(panelButtons) {
+    PanelFixture f;
+    f.drawn();
+    CHECK_EQ(f.tap(kLogo), "compact");
+    CHECK_EQ(f.tap(kRun), "run");
+    CHECK_EQ(f.tap(kSettings), "menu");
+    CHECK_EQ(f.tap(kHide), "overlay");
+    f.touch(TouchAction::Down, kRun);
+    f.touch(TouchAction::Up, kSettings);  // Relevé ailleurs : l'utilisateur a changé d'avis.
+    CHECK_EQ(f.actions.take(), "");
+}
+
+TEST(panelStopsOnPress) {
+    PanelFixture f;
+    f.running = true;
+    f.touch(TouchAction::Down, kRun);
+    CHECK_EQ(f.actions.take(), "run");
+    f.running = false;
+    f.touch(TouchAction::Up, kRun);
+    CHECK_EQ(f.actions.take(), "");
+}
+
+TEST(panelDrag) {
+    PanelFixture f;
+    f.touch(TouchAction::Down, kRun);
+    f.touch(TouchAction::Move, kRun, {10, 0});
+    CHECK_EQ(f.actions.take(), "");
+    f.touch(TouchAction::Move, kRun, {60, 90});
+    CHECK_EQ(f.actions.take(), "movePanel");
+    CHECK_EQ(f.actions.moved.x, 160.f);
+    CHECK_EQ(f.actions.moved.y, 290.f);
+    f.touch(TouchAction::Up, kRun, {60, 90});
+    CHECK_EQ(f.actions.take(), "dropPanel");
+}
+
+TEST(panelFolds) {
+    PanelFixture f;
+    f.animate = true;
+    f.drawn();
+    f.config.compact = true;
+    Image image(PanelView::windowSize(f.u, false));
+    CHECK(f.draw(image));
+    CHECK(!f.view.collapsed(f.config));
+    for (int i = 0; i < 120; ++i) f.draw(image);
+    CHECK(f.view.collapsed(f.config));
+    const Size pill = PanelView::windowSize(f.u, true);
+    CHECK(pill.h < PanelView::windowSize(f.u, false).h / 4);
+    CHECK_EQ(f.tap({pill.w / 2 / f.u, pill.h / 2 / f.u}), "compact");
+}
+
+TEST(panelFitsShortScreens) {
+    for (const float density : {1.f, 2.f, 3.f}) {
+        const Size screen{640 * density, 320 * density};
+        for (int size = 0; size < 3; ++size) {
+            const float u = PanelView::unit(screen, density, size);
+            CHECK(PanelView::windowSize(u, false).h <= screen.h);
+            CHECK(u >= 0.8f * density);
+        }
+    }
+}
+
+// --- Écran principal ---------------------------------------------------------------------------
+
+TEST(homeButtonsOnEveryScreen) {
+    for (const Screen& screen : kScreens) {
+        for (const Language language : {Language::French, Language::English}) {
+            HomeFixture f(screen, language);
+            f.drawn();
+            const auto ready = f.zones();
+            CHECK_EQ(ready.size(), 3u);
+            CHECK(ready.contains("overlay"));
+            CHECK(ready.contains("menu"));
+            CHECK(ready.contains(other(language)));
+
+            f.service = false;
+            f.drawn();
+            const auto locked = f.zones();
+            CHECK_EQ(locked.size(), 2u);
+            CHECK(locked.contains("authorize"));
+            CHECK(locked.contains(other(language)));
+        }
+    }
+}
+
+TEST(homeLanguageTouchIsLargeEnough) {
+    constexpr float kProbe = 4;
+    for (const Screen& screen : kScreens) {
+        HomeFixture f(screen, Language::French);
+        f.service = false;
+        const Rect zone = f.zones(kProbe)["apply en"];
+        // La zone trouvée dépasse la vraie d'un pas de recherche au plus.
+        CHECK(zone.w > (40 + kProbe) * screen.density - 1);
+        CHECK(zone.h > (40 + kProbe) * screen.density - 1);
+    }
+}
+
+TEST(homeLanguageChangesNothingElse) {
+    HomeFixture f(kScreens[0], Language::French);
+    f.config.timing.interval = {250, Unit::Milliseconds};
+    f.config.addCursor({0.2f, 0.3f});
+    const Point english = f.zones()["apply en"].center();
+    CHECK_EQ(f.tap(english), "apply en");
+    CHECK(f.actions.applied.timing == f.config.timing);
+    CHECK_EQ(f.actions.applied.cursors.size(), 2u);
+    const Image french = f.drawn();
+    f.config.language = Language::English;
+    CHECK(f.drawn().pixels != french.pixels);
+    CHECK_EQ(f.tap(english), "");  // Déjà choisie.
+}
+
+TEST(homeSlidingOffCancels) {
+    HomeFixture f(kScreens[0], Language::French);
+    const Point toggle = f.zones()["overlay"].center();
+    const Strings strings(f.config.language);
+    const UiState state{true, false, false, true, f.config, strings};
+    f.view.touch({TouchAction::Down, toggle, toggle}, f.metrics(), state);
+    f.view.touch({TouchAction::Move, {5, 5}, {5, 5}}, f.metrics(), state);
+    f.view.touch({TouchAction::Up, toggle, toggle}, f.metrics(), state);
+    CHECK_EQ(f.actions.take(), "");
+}
+
+// Avec des lettres plus larges que les vraies, aucun texte ne doit déborder dans les marges.
+TEST(homeTextStaysInsideMargins) {
+    for (const Screen& screen : kScreens) {
+        for (const Language language : {Language::French, Language::English}) {
+            for (int step = 0; step < 4; ++step) {
+                HomeFixture f(screen, language);
+                f.service = step > 0;
+                f.config.overlayVisible = step > 1;
+                f.running = step > 2;
+                f.config.timing.interval = {123'456'789, Unit::Minutes};
+                const Image image = f.drawn();
+                const int margin = static_cast<int>(6 * screen.density);
+                int bright = 0;
+                for (int y = 0; y < image.h; ++y) {
+                    for (int x = 0; x < margin; ++x) {
+                        // Le halo du logo est bleu : seul un texte met autant de rouge.
+                        if ((image.at(x, y) & 0xFF) > 0x80) ++bright;
+                        if ((image.at(image.w - 1 - x, y) & 0xFF) > 0x80) ++bright;
+                    }
+                }
+                CHECK_EQ(bright, 0);
+            }
+        }
+    }
+}
+
+// --- Pipette --------------------------------------------------------------------------------------
+
+namespace {
+
+// Un écran dont chaque pixel dit où il est : rouge = colonne, vert = ligne (en dizaines).
+Layer gradient(int w, int h) {
+    std::vector<std::uint32_t> pixels(static_cast<std::size_t>(w) * static_cast<std::size_t>(h));
+    for (int y = 0; y < h; ++y) {
+        for (int x = 0; x < w; ++x) {
+            pixels[static_cast<std::size_t>(y) * static_cast<std::size_t>(w) +
+                   static_cast<std::size_t>(x)] =
+                0xFF000000u | static_cast<std::uint32_t>(y / 10) << 8 | static_cast<std::uint32_t>(x / 10);
+        }
+    }
+    Layer layer;
+    layer.assign(pixels.data(), w, h, static_cast<std::size_t>(w) * 4);
+    return layer;
+}
+
+std::uint32_t exactPixel(const Layer& image, Point at) {
+    const std::uint32_t p = image.row(static_cast<int>(at.y))[static_cast<int>(at.x)];
+    return (p & 0xFF) << 16 | (p & 0xFF00) | (p >> 16 & 0xFF);
+}
+
+struct PickerFixture {
+    Recorder actions;
+    TextEngine text{std::make_unique<testing::BlockText>()};
+    PickerView picker{text, actions, exactPixel};
+    Metrics metrics;
+
+    PickerFixture(Size size, float density, Point start) : metrics{size, density, 1} {
+        picker.open(gradient(static_cast<int>(size.w), static_cast<int>(size.h)), start);
+    }
+    void touch(TouchAction action, Point at) { picker.touch({action, at, at}, metrics); }
+    // Cherche le bouton en touchant l'écran ligne par ligne : la position exacte ne compte pas.
+    bool press(const std::string& expected) {
+        for (float y = metrics.size.h - 1; y > 0; y -= 10 * metrics.density) {
+            for (const float x : {metrics.size.w * 0.3f, metrics.size.w * 0.7f}) {
+                PickerView probe = picker;
+                probe.touch({TouchAction::Down, {x, y}, {x, y}}, metrics);
+                probe.touch({TouchAction::Up, {x, y}, {x, y}}, metrics);
+                if (!actions.calls.empty() && actions.calls.back() == expected) return true;
+                actions.calls.clear();
+            }
+        }
+        return false;
+    }
+};
+
+std::string colorAtPoint(float x, float y) {
+    const auto red = static_cast<std::uint32_t>(x) / 10;
+    const auto green = static_cast<std::uint32_t>(y) / 10;
+    return "couleur " + std::to_string(red << 16 | green << 8);
+}
+
+}  // namespace
+
+TEST(picker_starts_under_the_cursor) {
+    PickerFixture f({1080, 2400}, 3, {305, 1207});
+    CHECK(f.press(colorAtPoint(305, 1207)));  // Valider tout de suite.
+    CHECK(f.press("annuler"));
+}
+
+TEST(picker_follows_the_finger) {
+    PickerFixture f({1080, 2400}, 3, {305, 1207});
+    f.touch(TouchAction::Down, {900, 500});  // Loin du point : il vient sous le doigt.
+    CHECK(f.press(colorAtPoint(900, 500)));
+    f.touch(TouchAction::Move, {905, 520});
+    f.touch(TouchAction::Up, {905, 520});
+    f.touch(TouchAction::Down, {925, 560});  // Tout près : il garde son écart.
+    f.touch(TouchAction::Move, {935, 580});
+    f.touch(TouchAction::Up, {935, 580});
+    CHECK(f.press(colorAtPoint(915, 540)));
+    f.touch(TouchAction::Down, {500, 500});
+    f.touch(TouchAction::Move, {-50, 5000});  // Jamais hors de l'écran.
+    CHECK(f.press(colorAtPoint(0, 2399)));
+}
+
+TEST(picker_buttons_stay_reachable_everywhere) {
+    struct Screen {
+        Size size;
+        float density;
+    };
+    for (const Screen& s : {Screen{{1080, 2400}, 3}, Screen{{2400, 1080}, 3}, Screen{{480, 800}, 1.5f},
+                            Screen{{1600, 2560}, 2}, Screen{{1080, 1100}, 3}}) {
+        for (const float y : {0.02f, 0.5f, 0.98f}) {
+            for (const float x : {0.02f, 0.98f}) {
+                PickerFixture f(s.size, s.density, {s.size.w * x, s.size.h * y});
+                CHECK(f.press("annuler"));
+                CHECK(f.press(colorAtPoint(s.size.w * x, s.size.h * y)));
+            }
+        }
+    }
+}
+
+HELIX_TEST_MAIN()

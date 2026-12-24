@@ -1,0 +1,420 @@
+// Tests des données : durées, configuration, fichier de sauvegarde, textes.
+
+#include <cmath>
+#include <cstdio>
+#include <fstream>
+#include <set>
+#include <string>
+
+#include "core/config_store.h"
+#include "i18n/strings.h"
+#include "support/check.h"
+
+using namespace helix;
+
+namespace {
+
+bool near(float a, float b) { return std::fabs(a - b) < 1e-3f; }
+
+// Curseurs 1 à `count`, tous à leur rythme.
+Config withCursors(int count) {
+    Config config;
+    while (static_cast<int>(config.cursors.size()) < count) config.addCursor({0.5f, 0.5f});
+    return config;
+}
+
+void follow(Config& config, int id, int leader) {
+    config.find(id)->trigger = Trigger::AfterCursor;
+    config.find(id)->afterCursor = leader;
+}
+
+bool followsNobody(const Cursor& cursor) {
+    return cursor.trigger == Trigger::Interval && cursor.afterCursor == 0;
+}
+
+// Ce que le reste de l'appli tient pour acquis, quel que soit le fichier lu.
+void checkSound(const Config& config) {
+    CHECK(!config.cursors.empty() && config.cursors.size() <= kMaxCursors);
+    std::set<int> ids;
+    for (const Cursor& cursor : config.cursors) {
+        CHECK(cursor.id > 0 && cursor.id < config.nextCursorId);
+        CHECK(ids.insert(cursor.id).second);
+        CHECK(followsNobody(cursor) || config.canFollow(cursor.id, cursor.afterCursor));
+        CHECK(cursor.position.x >= 0 && cursor.position.x <= 1);
+        CHECK(cursor.position.y >= 0 && cursor.position.y <= 1);
+        CHECK(cursor.color.tolerance >= 0 && cursor.color.tolerance <= 100);
+        CHECK(cursor.color.rgb <= 0xFFFFFF && cursor.tint <= 0xFFFFFF);
+        CHECK(cursor.timing.press.ms >= 0 && cursor.timing.press.ms <= kMaxPressMs);
+    }
+}
+
+Config read(const std::string& text) {
+    const Config config = deserialize(text, Config{});
+    checkSound(config);
+    return config;
+}
+
+// Une configuration où chaque réglage s'écarte de sa valeur par défaut.
+Config richConfig() {
+    Config config = withCursors(4);
+    config.removeCursor(2);  // Un trou dans les identifiants.
+    config.language = Language::English;
+    config.timing = {{5'400'000, Unit::Hours}, {250, Unit::Milliseconds}, 500,
+                     {true, {7'200'000, Unit::Hours}}};
+    config.panelSize = 2;
+    config.cursorSize = 0;
+    config.panelOpacity = 60;
+    config.panelOnRight = false;
+    config.panelY = 0.9f;
+    config.overlayVisible = true;
+    config.compact = true;
+
+    Cursor& cursor = config.cursors[1];
+    cursor.position = {0.25f, 0.75f};
+    cursor.enabled = false;
+    cursor.ownTiming = true;
+    cursor.timing = {{1'500, Unit::Seconds}, {2'000, Unit::Seconds}, kMaxClickLimit};
+    cursor.trigger = Trigger::AfterCursor;
+    cursor.afterCursor = 4;
+    cursor.afterDelay = {90'000, Unit::Minutes};
+    cursor.delaySpread = {true, {120'000, Unit::Minutes}};
+    cursor.color = {ColorRule::IsNot, 0x0A0B0C, 35, false, true};
+    cursor.tint = 0xFF8800;
+    return config;
+}
+
+}  // namespace
+
+// --- Durées --------------------------------------------------------------------------------
+
+TEST(durationsReadAsTyped) {
+    CHECK_EQ(formatNumber({75, Unit::Milliseconds}, ','), "75");
+    CHECK_EQ(formatNumber({1'500, Unit::Seconds}, ','), "1,5");
+    CHECK_EQ(formatNumber({1'500, Unit::Seconds}, '.'), "1.5");
+    CHECK_EQ(formatNumber({90'000, Unit::Seconds}, ','), "90");
+    CHECK_EQ(formatNumber({10'800'000, Unit::Hours}, ','), "3");
+    CHECK_EQ(formatNumber({3'599'999, Unit::Hours}, ','), "1");  // 0,9999997 s'arrondit.
+
+    CHECK_EQ(parseDuration("", Unit::Seconds).ms, 0);
+    CHECK_EQ(parseDuration("0", Unit::Milliseconds).ms, 0);
+    CHECK_EQ(parseDuration(",", Unit::Seconds).ms, 0);
+    CHECK_EQ(parseDuration("1,5", Unit::Seconds).ms, 1'500);
+    CHECK_EQ(parseDuration("1.5", Unit::Seconds).ms, 1'500);
+    CHECK_EQ(parseDuration(",5", Unit::Seconds).ms, 500);
+    CHECK_EQ(parseDuration("2,", Unit::Seconds).ms, 2'000);
+    CHECK_EQ(parseDuration("0,25", Unit::Hours).ms, 900'000);
+    CHECK(parseDuration("7", Unit::Minutes) == (Duration{420'000, Unit::Minutes}));
+}
+
+TEST(durationsStayWithinTheMaximum) {
+    CHECK_EQ(parseDuration("999999", Unit::Hours).ms, 3'599'996'400'000LL);
+    CHECK_EQ(parseDuration("99999999999999999999999", Unit::Hours).ms, kMaxDurationMs);
+    CHECK_EQ(parseDuration("99999999999999999999999,999", Unit::Milliseconds).ms, kMaxDurationMs);
+}
+
+TEST(everyTypableDurationSurvivesARoundTrip) {
+    for (const Unit unit : {Unit::Seconds, Unit::Minutes, Unit::Hours}) {
+        for (const int whole : {0, 7, 59, 100'000, 999'999}) {
+            for (int thousandths = 0; thousandths < 1000; ++thousandths) {
+                std::string typed = std::to_string(whole);
+                if (thousandths > 0) {
+                    typed += ',' + std::to_string(1000 + thousandths).substr(1);
+                    typed.erase(typed.find_last_not_of('0') + 1);
+                }
+                CHECK_EQ(formatNumber(parseDuration(typed, unit), ','), typed);
+            }
+        }
+    }
+    for (const char* typed : {"0", "1", "100", "999999"}) {
+        CHECK_EQ(formatNumber(parseDuration(typed, Unit::Milliseconds), ','), typed);
+    }
+}
+
+// --- Curseurs ------------------------------------------------------------------------------
+
+TEST(addingCursorsStopsAtTheMaximum) {
+    Config config;
+    const Cursor* added = config.addCursor({0.2f, 0.8f});
+    CHECK(added && added->id == 2 && added->position.x == 0.2f && added->position.y == 0.8f);
+    CHECK(added && !added->customised() && added->enabled);
+    while (config.cursors.size() < kMaxCursors) CHECK(config.addCursor({}) != nullptr);
+    CHECK(config.addCursor({}) == nullptr);
+    CHECK_EQ(config.cursors.size(), kMaxCursors);
+    checkSound(config);
+}
+
+TEST(numbersFollowTheOrderAndIdsAreNotReused) {
+    Config config = withCursors(3);
+    CHECK_EQ(config.numberOf(3), 3);
+    CHECK(config.removeCursor(3));
+    CHECK(config.removeCursor(1));
+    CHECK_EQ(config.numberOf(2), 1);
+    CHECK_EQ(config.numberOf(1), 0);
+    CHECK(config.find(1) == nullptr);
+    CHECK_EQ(config.addCursor({})->id, 4);
+}
+
+TEST(removingACursorFreesItsFollowers) {
+    Config config = withCursors(4);
+    follow(config, 2, 1);
+    follow(config, 3, 1);
+    follow(config, 4, 3);
+    CHECK(!config.removeCursor(9));
+    CHECK(config.removeCursor(1));
+    CHECK(followsNobody(*config.find(2)));
+    CHECK(followsNobody(*config.find(3)));
+    CHECK(config.find(4)->trigger == Trigger::AfterCursor && config.find(4)->afterCursor == 3);
+
+    CHECK(config.removeCursor(2) && config.removeCursor(3));
+    CHECK(!config.removeCursor(4));  // Le dernier reste.
+    CHECK_EQ(config.cursors.size(), 1u);
+}
+
+TEST(followingNeverMakesALoop) {
+    Config config = withCursors(4);
+    CHECK(!config.canFollow(1, 1));
+    CHECK(!config.canFollow(1, 9) && !config.canFollow(9, 1) && !config.canFollow(1, 0));
+    CHECK(config.canFollow(1, 2) && config.canFollow(2, 1));
+
+    follow(config, 2, 1);
+    follow(config, 3, 2);
+    CHECK(!config.canFollow(1, 2));  // Directe.
+    CHECK(!config.canFollow(1, 3));  // Par l'intermédiaire de 2.
+    CHECK(config.canFollow(4, 3) && config.canFollow(3, 1) && config.canFollow(1, 4));
+
+    config.find(3)->trigger = Trigger::Interval;  // Un ancien choix ne compte plus.
+    CHECK(config.canFollow(1, 3));
+}
+
+TEST(followingSurvivesDamagedData) {
+    Config config = withCursors(4);
+    follow(config, 1, 2);
+    follow(config, 2, 3);
+    follow(config, 3, 1);
+    CHECK(!config.canFollow(1, 2));
+    CHECK(config.canFollow(4, 1));  // Boucle sans 4 : la réponse arrive quand même.
+    follow(config, 3, 77);
+    CHECK(config.canFollow(4, 1));
+}
+
+// --- Sauvegarde ----------------------------------------------------------------------------
+
+TEST(everySettingSurvivesARoundTrip) {
+    // Compare tout d'un coup : un réglage ajouté à richConfig() mais oublié dans
+    // config_store.cpp fait échouer ce test.
+    const Config config = richConfig();
+    CHECK(read(serialize(config)) == config);
+    CHECK(!(config == withCursors(3)));
+    CHECK(read(serialize(Config{})) == Config{});
+}
+
+TEST(colorsFromOlderFilesAreKept) {
+    const std::string cursor = "version=2\n[cursor]\nid=1\ncolor_rule=1\n";
+    CHECK(read(cursor + "color=6B84FF\n").cursors[0].color.chosen);
+    CHECK(!read(cursor + "color=000000\n").cursors[0].color.chosen);  // Le noir par défaut.
+    CHECK(read(cursor + "color=000000\ncolor_chosen=1\n").cursors[0].color.chosen);
+}
+
+TEST(theFileIsReadable) {
+    const std::string text = serialize(richConfig());
+    CHECK(text.starts_with("version=2\n"));
+    CHECK(text.find("\n[cursor]\nid=1\n") != std::string::npos);
+    CHECK(text.find("\ninterval_ms=5400000\ninterval_unit=3\n") != std::string::npos);
+    CHECK(text.find("\npanel_y=9000\n") != std::string::npos);
+    CHECK(text.find("\ncolor=0A0B0C\n") != std::string::npos);
+    CHECK(text.find("\ntint=FF8800\n") != std::string::npos);
+}
+
+TEST(settingsSurviveRestart) {
+    const std::string path = "test_core.settings.txt";
+    std::remove(path.c_str());
+    Config defaults;
+    defaults.language = Language::English;
+    CHECK(loadConfig(path, defaults).language == Language::English);
+
+    CHECK(saveConfig(Config{}, path));
+    CHECK(saveConfig(richConfig(), path));  // Remplace un fichier existant.
+    CHECK(!std::ifstream(path + ".tmp"));
+    CHECK_EQ(serialize(loadConfig(path, defaults)), serialize(richConfig()));
+    std::remove(path.c_str());
+    CHECK(!saveConfig(Config{}, "dossier_absent/settings.txt"));
+}
+
+TEST(version1SettingsSurviveTheUpdate) {
+    Config defaults;
+    defaults.language = Language::English;
+    const Config r = deserialize(
+        "interval_ms=5400000\ninterval_unit=3\npress_ms=250\npress_unit=0\nclick_limit=500\n"
+        "panel_size=2\ntarget_size=0\npanel_opacity=60\ntarget_x=2500\ntarget_y=7500\n"
+        "panel_right=0\npanel_y=9000\noverlay_visible=1\ncompact=1\n",
+        defaults);
+    checkSound(r);
+    CHECK(r.timing == (Timing{{5'400'000, Unit::Hours}, {250, Unit::Milliseconds}, 500}));
+    CHECK(r.panelSize == 2 && r.cursorSize == 0 && r.panelOpacity == 60);
+    CHECK(!r.panelOnRight && near(r.panelY, 0.9f) && r.overlayVisible && r.compact);
+    CHECK(r.language == Language::English);  // Absente de la version 1.
+    CHECK_EQ(r.cursors.size(), 1u);
+    CHECK(near(r.cursors[0].position.x, 0.25f) && near(r.cursors[0].position.y, 0.75f));
+    CHECK(!r.cursors[0].customised());
+
+    CHECK_EQ(read("click_limit=1000000000\n").timing.clickLimit, kMaxClickLimit);
+    CHECK_EQ(serialize(read(serialize(r))), serialize(r));  // Devient une version 2 normale.
+}
+
+TEST(valuesAreBroughtBackWithinBounds) {
+    const Config low = read(
+        "version=2\ninterval_ms=-7\npress_ms=-1\nclick_limit=-1\npanel_size=-1\ncursor_size=-1\n"
+        "panel_opacity=0\npanel_y=-5\nnext_cursor_id=-3\n"
+        "[cursor]\nid=-4\nx=-1\ny=-1\ncolor_tolerance=-1\nafter_delay_ms=-1\ncolor=-1\n");
+    CHECK(low.timing.interval.ms == 0 && low.timing.press.ms == 0 && low.timing.clickLimit == 0);
+    CHECK(low.panelSize == 0 && low.cursorSize == 0 && low.panelOpacity == kMinOpacity);
+    CHECK(low.panelY == 0 && low.cursors[0].position.x == 0 && low.cursors[0].position.y == 0);
+    CHECK(low.cursors[0].color.tolerance == 0 && low.cursors[0].afterDelay.ms == 0);
+
+    const std::string huge = "99999999999999999999999\n";
+    const Config high = read(
+        "version=2\ninterval_ms=" + huge + "press_ms=" + huge + "click_limit=" + huge +
+        "panel_size=" + huge + "cursor_size=9\npanel_opacity=101\npanel_y=10001\n" +
+        "next_cursor_id=" + huge + "[cursor]\nid=" + huge + "x=" + huge + "after_cursor=" + huge +
+        "color_tolerance=101\nafter_delay_ms=" + huge + "color=" + huge + "tint=1000000\n");
+    CHECK(high.timing.interval.ms == kMaxDurationMs && high.timing.press.ms == kMaxPressMs);
+    CHECK(high.timing.clickLimit == kMaxClickLimit);
+    CHECK(high.panelSize == 2 && high.cursorSize == 2 && high.panelOpacity == 100);
+    CHECK(high.panelY == 1 && high.cursors[0].position.x == 1);
+    CHECK(high.cursors[0].color.tolerance == 100);
+    CHECK_EQ(high.cursors[0].afterDelay.ms, kMaxDurationMs);
+}
+
+TEST(unknownChoicesKeepTheDefault) {
+    Config defaults;
+    defaults.language = Language::English;
+    const Config r = deserialize(
+        "version=2\nlanguage=9\ninterval_unit=4\n[cursor]\nid=1\ntrigger=5\ncolor_rule=-1\n",
+        defaults);
+    CHECK(r.language == Language::English && r.timing.interval.unit == Unit::Milliseconds);
+    CHECK(r.cursors[0].trigger == Trigger::Interval && r.cursors[0].color.rule == ColorRule::Off);
+}
+
+TEST(damagedFilesStillLoad) {
+    CHECK_EQ(serialize(read("")), serialize(Config{}));
+    CHECK_EQ(serialize(read("=\nrien\n\n[\n[]\n==\n\xFF\xFE=\x01\n")), serialize(Config{}));
+    CHECK_EQ(read("version=2\n").cursors.size(), 1u);
+    CHECK_EQ(read("version=2\npanel_y=abc\npanel_size=2x\n").panelSize, Config{}.panelSize);
+
+    // Un en-tête abîmé ne déborde ni sur le curseur d'avant, ni sur les clés globales.
+    const Config r = read("[cursor]\nid=1\nx=1000\n[curs\nx=9000\ncompact=1\n[cursor]\nid=2\n");
+    CHECK_EQ(r.cursors.size(), 2u);
+    CHECK(near(r.cursors[0].position.x, 0.1f) && !r.compact);
+
+    // Coupé n'importe où, le fichier donne toujours une configuration saine.
+    const std::string text = serialize(richConfig());
+    for (std::size_t size = 0; size < text.size(); ++size) read(text.substr(0, size));
+}
+
+TEST(tooManyCursorsAreIgnored) {
+    std::string text = "version=2\n";
+    for (int id = 1; id <= 40; ++id) text += "[cursor]\nid=" + std::to_string(id) + "\n";
+    const Config r = read(text);
+    CHECK_EQ(r.cursors.size(), kMaxCursors);
+    CHECK_EQ(r.cursors.back().id, static_cast<int>(kMaxCursors));
+}
+
+TEST(identifiersBecomeUnique) {
+    // 3 en double, un manquant, un nul ; le lien vers 3 garde le premier du nom.
+    const Config r = read(
+        "version=2\nnext_cursor_id=1\n[cursor]\nid=3\n[cursor]\nid=3\n[cursor]\nx=1\n"
+        "[cursor]\nid=0\n[cursor]\nid=7\ntrigger=1\nafter_cursor=3\n");
+    CHECK_EQ(r.cursors.size(), 5u);
+    CHECK_EQ(r.cursors[0].id, 3);
+    CHECK(r.cursors[1].id > 7 && r.cursors[2].id > 7 && r.cursors[3].id > 7);
+    CHECK_EQ(r.cursors[4].afterCursor, 3);
+
+    // Le curseur sans identifiant ne doit pas devenir par hasard celui d'un lien cassé.
+    const Config broken = read(
+        "version=2\n[cursor]\nid=1\ntrigger=1\nafter_cursor=2\n[cursor]\nx=1\n");
+    CHECK(followsNobody(broken.cursors[0]));
+}
+
+TEST(brokenLinksAreRemoved) {
+    const Config r = read(
+        "version=2\n"
+        "[cursor]\nid=4\ntrigger=1\nafter_cursor=1\n"   // Suit une boucle sans en être.
+        "[cursor]\nid=1\ntrigger=1\nafter_cursor=2\n"   // 1 → 2 → 3 → 1.
+        "[cursor]\nid=2\ntrigger=1\nafter_cursor=3\n"
+        "[cursor]\nid=3\ntrigger=1\nafter_cursor=1\n"
+        "[cursor]\nid=5\ntrigger=1\nafter_cursor=5\n"
+        "[cursor]\nid=6\ntrigger=1\nafter_cursor=99\n"
+        "[cursor]\nid=7\ntrigger=1\n");
+    CHECK(followsNobody(*r.find(1)));  // Un seul lien de la boucle suffit à l'ouvrir.
+    CHECK(r.find(2)->afterCursor == 3 && r.find(3)->afterCursor == 1);
+    CHECK_EQ(r.find(4)->afterCursor, 1);
+    CHECK(followsNobody(*r.find(5)) && followsNobody(*r.find(6)) && followsNobody(*r.find(7)));
+}
+
+// --- Textes --------------------------------------------------------------------------------
+
+TEST(everyTextExistsInEveryLanguage) {
+    constexpr Text kTexts[] = {
+#define X(id, fr, en) Text::id,
+        HELIX_TEXTS(X)
+#undef X
+    };
+    const Strings french(Language::French);
+    const Strings english(Language::English);
+    for (const Text text : kTexts) {
+        const std::string fr = french(text);
+        const std::string en = english(text);
+        CHECK(!fr.empty() && !en.empty());
+        CHECK_EQ(fr.find("{}") == std::string::npos, en.find("{}") == std::string::npos);
+    }
+    CHECK_EQ(french(Text::CursorNumber, "3"), "Curseur 3");
+    CHECK_EQ(english(Text::CursorNumber, "3"), "Cursor 3");
+    CHECK_EQ(english(Text::Confirm, "3"), "Confirm");  // Rien à remplacer.
+}
+
+TEST(numbersFollowTheLanguage) {
+    const Strings french(Language::French);
+    const Strings english(Language::English);
+    CHECK_EQ(french.number({1'500, Unit::Seconds}), "1,5");
+    CHECK_EQ(english.number({1'500, Unit::Seconds}), "1.5");
+    CHECK_EQ(french.duration({1'500, Unit::Seconds}), "1,5 s");
+    CHECK_EQ(english.duration({5'400'000, Unit::Hours}), "1.5 h");
+    CHECK_EQ(french.percent(60), "60 %");
+    CHECK_EQ(english.percent(60), "60%");
+}
+
+TEST(clickRateReadsNaturally) {
+    const Strings french(Language::French);
+    CHECK_EQ(french.clickRate(0), "vitesse max");
+    CHECK_EQ(french.clickRate(100), "10 clics/s");
+    CHECK_EQ(french.clickRate(300), "3,3 clics/s");
+    CHECK_EQ(french.clickRate(700), "1,4 clic/s");  // Singulier en dessous de 2.
+    CHECK_EQ(french.clickRate(1'000), "1 clic/s");
+    CHECK_EQ(french.clickRate(5'000), "12 clics/min");
+    CHECK_EQ(french.clickRate(7'200'000), "12 clics/jour");
+    CHECK(french.clickRate(999'999'999'999).empty());
+
+    const Strings english(Language::English);
+    CHECK_EQ(english.clickRate(0), "max speed");
+    CHECK_EQ(english.clickRate(100), "10 clicks/s");
+    CHECK_EQ(english.clickRate(700), "1.4 clicks/s");  // Pluriel sauf pour 1.
+    CHECK_EQ(english.clickRate(1'000), "1 click/s");
+    CHECK_EQ(english.clickRate(5'000), "12 clicks/min");
+    CHECK_EQ(english.clickRate(7'200'000), "12 clicks/day");
+    CHECK(english.clickRate(999'999'999'999).empty());
+}
+
+TEST(waitsReadWellInBothLanguages) {
+    const Strings french(Language::French);
+    const Strings english(Language::English);
+    const Duration tenth{100, Unit::Milliseconds};
+    CHECK_EQ(french.wait(tenth, {false, {300, Unit::Milliseconds}}), "100 ms");
+    CHECK_EQ(french.wait(tenth, {true, {300, Unit::Milliseconds}}), "100–300 ms");
+    CHECK_EQ(french.wait({500, Unit::Milliseconds}, {true, tenth}), "100–500 ms");
+    CHECK_EQ(french.wait(tenth, {true, tenth}), "100 ms");
+    CHECK_EQ(french.wait({800, Unit::Milliseconds}, {true, {1'500, Unit::Seconds}}),
+             "800 ms – 1,5 s");
+    CHECK_EQ(english.wait({1'500, Unit::Seconds}, {true, {3'000, Unit::Seconds}}), "1.5–3 s");
+}
+
+HELIX_TEST_MAIN()

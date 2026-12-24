@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <style name="Theme.Helix" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/background</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:enforceNavigationBarContrast" tools:targetApi="29">false</item>
+    </style>
+
+    <!-- Le menu apparaît en fondu mais disparaît d'un coup : en s'effaçant peu à peu, il
+         fausserait la couleur lue sur les captures d'écran. -->
+    <style name="Animation.Helix.Menu" parent="@android:style/Animation.Toast">
+        <item name="android:windowExitAnimation">@null</item>
+    </style>
+</resources>

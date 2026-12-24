@@ -1,0 +1,523 @@
+#include "app/app.h"
+
+#include <utility>
+
+#include "app/placement.h"
+
+namespace helix {
+namespace {
+
+// Écart entre deux curseurs posés automatiquement : ils restent faciles à attraper.
+constexpr float kCursorSpacing = 64;  // dp
+// Le temps qu'une de nos fenêtres ait vraiment quitté l'écran : son fondu dure 500 ms.
+constexpr auto kWindowsSettle = std::chrono::milliseconds{600};
+// Un clic injecté n'annule un toucher qu'à son tout début : ensuite, le moteur est suspendu.
+constexpr auto kOurCancelDelay = std::chrono::milliseconds{200};
+constexpr float kStillFinger = 8;     // dp
+constexpr float kMarkReach = 26;      // dp : anneau, onde et numéro d'un curseur de taille moyenne.
+
+Config defaultsFor(Language language) {
+    Config config;
+    config.language = language;
+    return config;
+}
+
+SurfaceId surfaceOf(int cursorId) { return kFirstCursorSurface + cursorId; }
+
+}  // namespace
+
+App::App(std::unique_ptr<Platform> platform, std::unique_ptr<TextRasterizer> rasterizer,
+         std::string configPath, Language systemLanguage)
+    : platform_(std::move(platform)),
+      configPath_(std::move(configPath)),
+      config_(loadConfig(configPath_, defaultsFor(systemLanguage))),
+      strings_(config_.language),
+      text_(std::move(rasterizer)),
+      home_(text_, *this),
+      panel_(*this),
+      menu_(text_, *this),
+      picker_(text_, *this,
+              [](const Layer& image, Point at) {
+                  return colorAt({image.row(0), image.width(), image.height(),
+                                  static_cast<std::size_t>(image.width()) * 4},
+                                 at);
+              }),
+      engine_(
+          [this](const Gesture& gesture) {
+              feedback_.sent(gesture);
+              return platform_->dispatchGesture(gesture);
+          },
+          [this] { engineStopped(); }, platform_->maxStrokes()) {}
+
+// --- Événements venant d'Android ---------------------------------------------------------
+
+void App::setServiceConnected(bool connected) {
+    serviceConnected_ = connected;
+    if (!connected) {
+        engine_.stop();
+        menuOpen_ = false;
+        fingers_.clear();
+        stopPicking();
+        updateHold();
+        updateWatch();
+    }
+    refresh();
+}
+
+void App::setScreen(Size size, Insets cutout, float density) {
+    // Android rappelle aussi pour un simple changement de fréquence d'affichage : replacer le
+    // panneau à ce moment-là l'arracherait du doigt.
+    if (size == screen_ && cutout == cutout_ && density == density_) return;
+    screen_ = size;
+    cutout_ = cutout;
+    density_ = density;
+    dock_.setScreen(size, cutout);
+    stopPicking();  // L'image figée ne correspond plus à l'écran.
+    // Une courte pause : les fenêtres rejoignent leur nouvelle place après nous.
+    engine_.setHeld(true);
+    placePanel(false);
+    updateHold();
+    refresh();
+}
+
+void App::setHomeInsets(Insets insets) {
+    home_.setInsets(insets);
+    platform_->requestFrame(kHomeSurface);
+}
+
+void App::setAnimated(bool animate) {
+    animate_ = animate;
+    refresh();
+}
+
+void App::stopClicking() {
+    if (!engine_.running()) return;
+    engine_.stop();
+    updateWatch();
+    refresh();
+}
+
+void App::gestureFinished(std::uint64_t id, bool completed) {
+    // Avant le moteur, qui peut envoyer aussitôt le geste suivant.
+    const std::vector<int> clicked = feedback_.finished(id, completed);
+    engine_.onGestureFinished(id, completed);
+    if (!animate_) return;
+    for (const int cursor : clicked) platform_->requestFrame(surfaceOf(cursor));
+}
+
+void App::watchCaptured(const ScreenImage& image, Time requestedAt) {
+    if (requestedAt < colorsValidFrom_.load()) return;
+    engine_.setColors(colors_.sample(image), requestedAt);
+}
+
+void App::pickCaptured(const ScreenImage* image) {
+    if (picking_ != Picking::Automatic && picking_ != Picking::OpeningPicker) return;
+    Cursor* cursor = config_.find(pickingFor_);
+    // Une image d'une autre taille date d'avant une rotation : elle montrerait un autre endroit.
+    const bool usable = image != nullptr && static_cast<float>(image->width) == screen_.w &&
+                        static_cast<float>(image->height) == screen_.h;
+    if (!usable || cursor == nullptr) {
+        stopPicking();
+        refresh();
+        return;
+    }
+    const Point at = onScreen(*cursor, screen_);
+    if (picking_ == Picking::OpeningPicker) {
+        Layer frozen;
+        frozen.assign(image->pixels, image->width, image->height, image->stride);
+        picker_.open(std::move(frozen), at);
+        picking_ = Picking::InPicker;
+        refresh();
+        return;
+    }
+    cursor->color.choose(colorAt(*image, at));
+    stopPicking();
+    configChanged(true);
+}
+
+// --- Fenêtres ---------------------------------------------------------------------------------
+
+std::vector<WindowSpec> App::windows() const {
+    std::vector<WindowSpec> all;
+    if (!serviceConnected_ || screen_.w <= 0) return all;
+    if (cursorsShown()) {
+        const Size size = CursorView::windowSize(density_, config_.cursorSize);
+        for (const Cursor& cursor : config_.cursors) {
+            const Point at = onScreen(cursor, screen_);
+            WindowSpec window;
+            window.surface = surfaceOf(cursor.id);
+            window.bounds = {std::floor(at.x) - std::floor(size.w / 2),
+                             std::floor(at.y) - std::floor(size.h / 2), size.w, size.h};
+            // En marche, les clics doivent traverser les curseurs pour atteindre l'appli dessous.
+            window.touchable = !engine_.running();
+            if (engine_.running() && blursColorOf(cursor, at)) window.opacity = 0;
+            all.push_back(window);
+        }
+    }
+    if (overlayShown()) {
+        all.push_back({kPanelSurface, dock_.bounds(), true, config_.panelOpacity});
+    }
+    if (menuOpen_) all.push_back({kMenuSurface, {0, 0, screen_.w, screen_.h}, true, 100});
+    // Le temps de lire une couleur, rien de Helix ne doit cacher l'écran.
+    if (picking_ == Picking::Automatic || picking_ == Picking::OpeningPicker) {
+        for (WindowSpec& window : all) window.opacity = 0;
+    }
+    if (picking_ == Picking::InPicker) {
+        all.push_back({kPickerSurface, {0, 0, screen_.w, screen_.h}, true, 100});
+    }
+    return all;
+}
+
+bool App::draw(SurfaceId surface, Canvas& canvas, float density, float fontScale) {
+    const float dt = frameTime(surface);
+    Metrics& metrics = metrics_[surface];
+    metrics = {{static_cast<float>(canvas.width()), static_cast<float>(canvas.height())},
+               density, fontScale};
+    switch (surface) {
+        case kHomeSurface: return home_.draw(canvas, metrics, state(), dt);
+        case kPanelSurface: return drawPanel(canvas, metrics, dt);
+        case kMenuSurface: return menu_.draw(canvas, metrics, state(), dt);
+        case kPickerSurface: picker_.draw(canvas, metrics, state()); return false;
+        default: break;
+    }
+    const int id = surface - kFirstCursorSurface;
+    if (config_.find(id) == nullptr) return false;  // Supprimé, sa fenêtre va disparaître.
+    CursorView& view = cursorView(id);
+    if (feedback_.take(id)) view.pulse();
+    return view.draw(canvas, metrics, state(), dt);
+}
+
+bool App::drawPanel(Canvas& canvas, const Metrics& metrics, float dt) {
+    const bool sliding = dock_.sliding();
+    if (sliding) {
+        dock_.step(dt);
+        platform_->syncWindows();
+    }
+    const bool more = panel_.draw(canvas, metrics, state(), dt, panelUnit());
+    if (panel_.collapsed(config_) != pillWindow_) {
+        pillWindow_ = !pillWindow_;
+        placePanel(false);
+    }
+    return more || sliding;
+}
+
+void App::touch(SurfaceId surface, TouchEvent event) {
+    // Un curseur posé sur l'écran principal : c'est notre propre clic qui arrive. Le suivre
+    // rouvrirait par exemple le menu sans fin, par-dessus « Arrêter ».
+    const std::vector<Point> points = cursorPoints();
+    if (surface == kHomeSurface && engine_.running() &&
+        std::any_of(points.begin(), points.end(),
+                    [&](Point p) { return length(event.screen - p) < 2; })) {
+        return;
+    }
+    if (cancelledByUs(surface, event)) event.action = TouchAction::Up;
+    // Avant toute sortie : un doigt levé d'une fenêtre qui disparaît doit être oublié aussi.
+    trackFinger(surface, event);
+    const auto known = metrics_.find(surface);
+    if (known == metrics_.end()) return;  // Pas encore dessinée, ou curseur supprimé.
+    const Metrics metrics = known->second;
+
+    switch (surface) {
+        case kHomeSurface: home_.touch(event, metrics, state()); break;
+        case kMenuSurface: menu_.touch(event, metrics, state()); break;
+        case kPickerSurface: picker_.touch(event, metrics); break;
+        case kPanelSurface: {
+            const Rect bounds = dock_.bounds();
+            panel_.touch(event, metrics, state(), {bounds.x, bounds.y}, panelUnit());
+            break;
+        }
+        default: {
+            const int id = surface - kFirstCursorSurface;
+            const Cursor* cursor = config_.find(id);
+            if (cursor == nullptr) return;
+            cursorView(id).touch(event, metrics, onScreen(*cursor, screen_));
+            break;
+        }
+    }
+    platform_->requestFrame(surface);
+}
+
+// --- Panneau et écran principal ---------------------------------------------------------------
+
+void App::toggleOverlay() {
+    config_.overlayVisible = !config_.overlayVisible;
+    // Masquer coupe tout : aucun clic ne part sans panneau visible pour l'arrêter.
+    if (!config_.overlayVisible) {
+        engine_.stop();
+        closeMenu();
+    }
+    platform_->hapticTick();
+    configChanged(true);
+}
+
+void App::toggleRunning() {
+    if (engine_.running()) {
+        engine_.stop();
+    } else if (overlayShown()) {
+        placePanel(false);
+        engine_.start(plan());
+    }
+    updateWatch();
+    platform_->hapticTick();
+    refresh();
+}
+
+void App::toggleCompact() {
+    config_.compact = !config_.compact;
+    // En s'ouvrant la fenêtre reprend sa taille avant l'animation ; en se repliant, après.
+    if (!config_.compact) pillWindow_ = false;
+    platform_->hapticTick();
+    configChanged(true);
+}
+
+void App::openServiceSettings() { platform_->openServiceSettings(); }
+
+void App::movePanel(Point topLeft) {
+    dock_.drag(topLeft);
+    platform_->syncWindows();
+}
+
+void App::dropPanel() {
+    dock_.drop(config_);
+    placePanel(!engine_.running());
+    saveConfig(config_, configPath_);
+}
+
+// --- Curseurs ---------------------------------------------------------------------------------
+
+void App::addCursor() {
+    if (screen_.w <= 0) return;
+    const Point spot = freeSpot(screen_, kCursorSpacing * density_, cursorPoints(), dock_.bounds());
+    if (config_.addCursor({spot.x / screen_.w, spot.y / screen_.h}) == nullptr) return;
+    platform_->hapticTick();
+    configChanged(true);
+}
+
+void App::removeCursor(int id) {
+    if (!config_.removeCursor(id)) return;
+    cursors_.erase(id);
+    metrics_.erase(surfaceOf(id));
+    lastFrame_.erase(surfaceOf(id));
+    fingers_.erase(surfaceOf(id));
+    platform_->hapticTick();
+    configChanged(true);
+}
+
+void App::moveCursor(int id, Point center) {
+    Cursor* cursor = config_.find(id);
+    if (cursor == nullptr || screen_.w <= 0) return;
+    cursor->position = {clampSafe(center.x / screen_.w, 0, 1), clampSafe(center.y / screen_.h, 0, 1)};
+    platform_->syncWindows();
+}
+
+void App::dropCursor(int) {
+    placePanel(true);
+    saveConfig(config_, configPath_);
+}
+
+// --- Couleur à l'écran -------------------------------------------------------------------------
+
+void App::openColorPicker(int id) { startPicking(Picking::OpeningPicker, id); }
+
+void App::closeColorPicker(std::optional<std::uint32_t> rgb) {
+    if (Cursor* cursor = config_.find(pickingFor_); cursor != nullptr && rgb) {
+        cursor->color.choose(*rgb);
+        platform_->hapticTick();
+    }
+    stopPicking();
+    configChanged(rgb.has_value());
+}
+
+void App::startPicking(Picking how, int id) {
+    if (picking_ != Picking::None || !platform_->canCaptureScreen()) return;
+    if (screen_.w <= 0 || config_.find(id) == nullptr) return;
+    picking_ = how;
+    pickingFor_ = id;
+    refresh();
+    platform_->captureForPick();
+}
+
+void App::stopPicking() {
+    picking_ = Picking::None;
+    pickingFor_ = 0;
+    picker_.close();
+}
+
+void App::pickMissingColor() {
+    for (const Cursor& cursor : config_.cursors) {
+        if (!cursor.color.active() || cursor.color.chosen) continue;
+        startPicking(Picking::Automatic, cursor.id);
+        return;
+    }
+}
+
+// --- Menu ---------------------------------------------------------------------------------------
+
+void App::openMenu() {
+    menu_.open();
+    showMenu();
+}
+
+void App::openCursorMenu(int id) {
+    menu_.openCursor(id);
+    showMenu();
+    pickMissingColor();
+}
+
+void App::showMenu() {
+    menuOpen_ = true;
+    // Les clics tomberaient sur le menu : ils reprennent à sa fermeture.
+    updateHold();
+    platform_->hapticTick();
+    refresh();
+}
+
+void App::closeMenu() {
+    if (!menuOpen_) return;
+    menuOpen_ = false;
+    updateHold();
+    refresh();
+}
+
+void App::applyConfig(const Config& config, bool final) {
+    config_ = config;
+    strings_ = Strings(config_.language);
+    if (final) platform_->hapticTick();
+    configChanged(final);
+    if (final) pickMissingColor();
+}
+
+// --- Cohérence ------------------------------------------------------------------------------------
+
+UiState App::state() const {
+    return {serviceConnected_, engine_.running(), animate_,        platform_->canCaptureScreen(),
+            config_,           strings_,          dock_.onRight()};
+}
+
+std::vector<Point> App::cursorPoints() const {
+    std::vector<Point> points;
+    points.reserve(config_.cursors.size());
+    for (const Cursor& cursor : config_.cursors) points.push_back(onScreen(cursor, screen_));
+    return points;
+}
+
+CursorView& App::cursorView(int id) {
+    Actions& actions = *this;  // Héritage privé : la conversion doit se faire ici.
+    return cursors_.try_emplace(id, id, text_, actions).first->second;
+}
+
+float App::panelUnit() const { return PanelView::unit(screen_, density_, config_.panelSize); }
+
+void App::updateHold() {
+    engine_.setHeld(helixInTheWay());
+    colorsValidFrom_ =
+        helixInTheWay() ? Time::max() : std::chrono::steady_clock::now() + kWindowsSettle;
+}
+
+void App::trackFinger(SurfaceId surface, const TouchEvent& event) {
+    if (event.action == TouchAction::Down) {
+        fingers_[surface] = {std::chrono::steady_clock::now(), event.screen};
+    } else if (event.action != TouchAction::Move) {
+        fingers_.erase(surface);
+    }
+    updateHold();
+}
+
+// Un clic injecté juste quand l'utilisateur pose le doigt annule son toucher : il n'y est pour
+// rien, et son appui doit compter. Le menu n'est pas concerné, le moteur y est déjà suspendu.
+bool App::cancelledByUs(SurfaceId surface, const TouchEvent& event) const {
+    const auto finger = fingers_.find(surface);
+    return event.action == TouchAction::Cancel && finger != fingers_.end() && engine_.running() &&
+           surface != kMenuSurface &&
+           std::chrono::steady_clock::now() - finger->second.since < kOurCancelDelay &&
+           length(event.screen - finger->second.from) < kStillFinger * density_;
+}
+
+// Vrai si le dessin de ce curseur, posé en `at`, déborde sur le point où un autre lit l'écran.
+bool App::blursColorOf(const Cursor& cursor, Point at) const {
+    const float reach = kMarkReach / 48 * CursorView::windowSize(density_, config_.cursorSize).w;
+    return std::any_of(config_.cursors.begin(), config_.cursors.end(), [&](const Cursor& other) {
+        return other.id != cursor.id && other.enabled && other.color.rule != ColorRule::Off &&
+               length(onScreen(other, screen_) - at) < reach;
+    });
+}
+
+void App::placePanel(bool animate) {
+    if (screen_.w <= 0) return;
+    dock_.setSize(PanelView::windowSize(panelUnit(), pillWindow_));
+    dock_.settle(config_, cursorPoints(), animate && animate_);
+    updatePlan();
+    platform_->syncWindows();
+    platform_->requestFrame(kPanelSurface);
+}
+
+ClickPlan App::plan() const {
+    ClickPlan plan = makePlan(config_, screen_);
+    if (overlayShown()) {
+        std::erase_if(plan, [panel = dock_.bounds()](const CursorPlan& cursor) {
+            return panel.contains(cursor.at);
+        });
+    }
+    return plan;
+}
+
+void App::updatePlan() {
+    if (screen_.w <= 0) return;
+    ClickPlan next = plan();
+    wantsColors_ = std::any_of(next.begin(), next.end(), [](const CursorPlan& cursor) {
+        return cursor.color.rule != ColorRule::Off;
+    });
+    colors_.setPlan(next, screen_);
+    engine_.update(std::move(next));
+    updateWatch();
+}
+
+void App::updateWatch() {
+    // Le moteur peut s'arrêter ou repartir pendant l'appel : on revérifie jusqu'à ce que la
+    // demande corresponde à l'état.
+    const auto wanted = [this] { return engine_.running() && wantsColors_; };
+    bool on = false;
+    do {
+        on = wanted();
+        platform_->watchScreen(on);
+    } while (on != wanted());
+}
+
+void App::configChanged(bool save) {
+    placePanel(false);
+    if (save) saveConfig(config_, configPath_);
+    refresh();
+}
+
+void App::refresh() {
+    std::vector<int> visible;
+    if (cursorsShown()) {
+        for (const Cursor& cursor : config_.cursors) visible.push_back(cursor.id);
+    }
+    updateHold();
+    platform_->syncWindows();
+    for (const SurfaceId s : {kHomeSurface, kPanelSurface, kMenuSurface, kPickerSurface}) {
+        platform_->requestFrame(s);
+    }
+    for (const int id : visible) platform_->requestFrame(surfaceOf(id));
+    feedback_.setVisible(std::move(visible));
+}
+
+void App::engineStopped() {
+    updateWatch();
+    platform_->syncWindows();
+    platform_->requestFrame(kHomeSurface);
+    platform_->requestFrame(kPanelSurface);
+    for (const int id : feedback_.visible()) platform_->requestFrame(surfaceOf(id));
+}
+
+float App::frameTime(SurfaceId surface) {
+    Time& last = lastFrame_[surface];
+    const Time now = std::chrono::steady_clock::now();
+    const float dt = std::chrono::duration<float>(now - last).count();
+    last = now;
+    // Première image après une pause : on repart d'un pas normal, sans saut.
+    return dt > 0.1f ? 1.f / 60.f : dt;
+}
+
+}  // namespace helix

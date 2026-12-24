@@ -1,0 +1,55 @@
+cmake_minimum_required(VERSION 3.20)
+project(helix LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+# Tout ce qui ne dépend pas d'Android : compilable et testable aussi sur PC.
+add_library(helix_core STATIC
+    app/app.cpp
+    app/click_feedback.cpp
+    app/panel_dock.cpp
+    app/placement.cpp
+    core/config.cpp
+    core/config_store.cpp
+    core/duration.cpp
+    engine/click_engine.cpp
+    engine/click_plan.cpp
+    engine/color_watch.cpp
+    engine/planner.cpp
+    gfx/canvas.cpp
+    gfx/text.cpp
+    i18n/strings.cpp
+    ui/cursor_mark.cpp
+    ui/cursor_view.cpp
+    ui/home_view.cpp
+    ui/icons.cpp
+    ui/logo.cpp
+    ui/painter.cpp
+    ui/panel_view.cpp
+    ui/picker_view.cpp
+    ui/menu/color_page.cpp
+    ui/menu/cursor_page.cpp
+    ui/menu/general_page.cpp
+    ui/menu/host.cpp
+    ui/menu/menu_view.cpp
+    ui/menu/number_page.cpp
+    ui/menu/row_view.cpp
+    ui/menu/segments.cpp)
+target_compile_features(helix_core PUBLIC cxx_std_20)
+target_include_directories(helix_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_compile_options(helix_core PRIVATE -Wall -Wextra -Wpedantic -Wshadow)
+
+if(ANDROID)
+    # Le rendu se fait au processeur : optimisé même en debug pour rester fluide.
+    target_compile_options(helix_core PRIVATE -O3)
+    set_target_properties(helix_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
+    add_library(helix SHARED android/jni_bridge.cpp)
+    target_compile_options(helix PRIVATE -Wall -Wextra -Wpedantic -Wshadow -fvisibility=hidden)
+    # Pages mémoire de 16 Ko : exigé par les appareils récents sous Android 15 et plus.
+    target_link_options(helix PRIVATE
+        -Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384)
+    target_link_libraries(helix PRIVATE helix_core jnigraphics log)
+endif()

@@ -1,0 +1,142 @@
+#pragma once
+
+#include <cstdint>
+#include <functional>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "core/config.h"
+#include "ui/cursor_mark.h"
+
+// Une ligne de réglage, décrite par des données : l'hôte sait la placer, la dessiner et la
+// toucher. Une page ne fait qu'assembler les fabriques ci-dessous.
+namespace helix::menu {
+
+// Marge de la carte, en dp : commune aux lignes, à l'en-tête et au clavier.
+inline constexpr float kPadding = 16;
+
+// Range la nouvelle valeur dans une copie de la configuration, que l'hôte applique ensuite.
+using Store = std::function<void(Config&, int)>;
+using Action = std::function<void()>;
+
+struct Range {
+    int min = 0;
+    int max = 100;
+    int step = 1;
+};
+
+struct Row {
+    enum class Kind { Section, Note, Link, Switch, Choice, Slider, Palette, Preview, Button };
+
+    Kind kind = Kind::Note;
+    std::string label;
+    std::string value;                    // Texte à droite.
+    std::optional<CursorMark> mark;       // Dessinée avant le libellé, ou dans l'aperçu.
+    std::optional<std::uint32_t> swatch;  // Pastille de couleur, 0xRRGGBB.
+
+    int current = 0;  // Interrupteur : 0 ou 1. Choix et palette : indice, -1 si aucun.
+    std::vector<std::string> options;
+    std::vector<std::uint32_t> colors;
+    bool zeroIsOriginal = false;  // Dans la palette, 0 est le style d'origine et non le noir.
+    Range range;
+    std::function<Color(float)> track;  // Dégradé du curseur glissant, de 0 à 1.
+
+    bool enabled = true;
+    std::string confirm;  // Non vide : l'action demande un second appui, sous ce libellé.
+
+    Store store;    // Interrupteur, choix, curseur glissant, palette (indice).
+    Action action;  // Lien, bouton.
+};
+
+inline Row section(std::string label) {
+    Row row;
+    row.kind = Row::Kind::Section;
+    row.label = std::move(label);
+    return row;
+}
+
+inline Row note(std::string text) {
+    Row row;
+    row.kind = Row::Kind::Note;
+    row.label = std::move(text);
+    return row;
+}
+
+inline Row link(std::string label, std::string value, Action action) {
+    Row row;
+    row.kind = Row::Kind::Link;
+    row.label = std::move(label);
+    row.value = std::move(value);
+    row.action = std::move(action);
+    return row;
+}
+
+inline Row toggle(std::string label, bool on, Store store) {
+    Row row;
+    row.kind = Row::Kind::Switch;
+    row.label = std::move(label);
+    row.current = on ? 1 : 0;
+    row.store = std::move(store);
+    return row;
+}
+
+inline Row choice(std::string label, std::vector<std::string> options, int current, Store store) {
+    Row row;
+    row.kind = Row::Kind::Choice;
+    row.label = std::move(label);
+    row.options = std::move(options);
+    row.current = current;
+    row.store = std::move(store);
+    return row;
+}
+
+inline Row slider(std::string label, std::string value, Range range, int current, Store store) {
+    Row row;
+    row.kind = Row::Kind::Slider;
+    row.label = std::move(label);
+    row.value = std::move(value);
+    row.range = range;
+    row.current = current;
+    row.store = std::move(store);
+    return row;
+}
+
+// `store` reçoit l'indice de la couleur choisie.
+inline Row palette(std::vector<std::uint32_t> colors, std::uint32_t current, Store store) {
+    Row row;
+    row.kind = Row::Kind::Palette;
+    row.current = -1;
+    for (std::size_t i = 0; i < colors.size(); ++i) {
+        if (colors[i] == current) row.current = static_cast<int>(i);
+    }
+    row.colors = std::move(colors);
+    row.store = std::move(store);
+    return row;
+}
+
+// Une couleur en grand, avec son code.
+inline Row preview(std::uint32_t color, std::string code) {
+    Row row;
+    row.kind = Row::Kind::Preview;
+    row.swatch = color;
+    row.value = std::move(code);
+    return row;
+}
+
+inline Row button(std::string label, Action action) {
+    Row row;
+    row.kind = Row::Kind::Button;
+    row.label = std::move(label);
+    row.action = std::move(action);
+    return row;
+}
+
+inline Row dangerButton(std::string label, std::string confirm, Action action) {
+    Row row = button(std::move(label), std::move(action));
+    row.confirm = std::move(confirm);
+    return row;
+}
+
+}  // namespace helix::menu

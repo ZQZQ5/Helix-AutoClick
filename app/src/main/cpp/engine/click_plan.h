@@ -1,0 +1,32 @@
+#pragma once
+
+#include <vector>
+
+#include "core/config.h"
+#include "engine/gesture.h"
+
+namespace helix {
+
+// Ce que le moteur doit savoir d'un curseur, une fois la configuration appliquée à l'écran.
+struct CursorPlan {
+    int id = 0;
+    Point at;  // En pixels d'écran.
+    Millis interval{100};
+    Millis intervalUpTo{0};  // Au-dessus de `interval` : tiré au hasard entre les deux.
+    Millis press{0};         // 0 = automatique.
+    std::int64_t limit = 0;  // 0 = sans fin.
+    int after = 0;           // Identifiant du curseur suivi ; 0 = à son rythme.
+    Millis afterDelay{0};
+    Millis afterDelayUpTo{0};
+    ColorCondition color{};
+};
+
+using ClickPlan = std::vector<CursorPlan>;
+
+// Position en pixels, toujours à l'intérieur de l'écran.
+Point onScreen(const Cursor& cursor, Size screen);
+
+// Un curseur désactivé n'y figure pas.
+ClickPlan makePlan(const Config& config, Size screen);
+
+}  // namespace helix

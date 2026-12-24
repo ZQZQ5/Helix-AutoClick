@@ -1,0 +1,313 @@
+// Pont entre NativeBridge.java et App. Aucune logique ici.
+
+#include <android/api-level.h>
+#include <android/bitmap.h>
+#include <android/log.h>
+#include <jni.h>
+
+#include <chrono>
+#include <iterator>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "app/app.h"
+
+namespace {
+
+using namespace helix;
+
+JavaVM* gVm = nullptr;
+jclass gBridge = nullptr;
+App* gApp = nullptr;  // Vit autant que le processus.
+
+struct Methods {
+    jmethodID dispatchGesture;
+    jmethodID syncWindows;
+    jmethodID requestFrame;
+    jmethodID watchScreen;
+    jmethodID captureForPick;
+    jmethodID openServiceSettings;
+    jmethodID hapticTick;
+    jmethodID renderText;
+} gMethods;
+
+// Rattache le thread du moteur à la JVM au premier appel, et le détache à sa fin.
+JNIEnv* currentEnv() {
+    JNIEnv* env = nullptr;
+    if (gVm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) == JNI_OK) return env;
+    struct Attachment {
+        JNIEnv* env = nullptr;
+        Attachment() { gVm->AttachCurrentThread(&env, nullptr); }
+        ~Attachment() { gVm->DetachCurrentThread(); }
+    };
+    thread_local Attachment attachment;
+    return attachment.env;
+}
+
+bool clearException(JNIEnv* env) {
+    if (!env->ExceptionCheck()) return false;
+    env->ExceptionDescribe();
+    env->ExceptionClear();
+    return true;
+}
+
+// Référence libérée en fin de portée. Le thread du moteur ne rend jamais la main à Java : sans
+// cela, chaque geste en laisserait derrière lui.
+template <class T>
+class LocalRef {
+public:
+    LocalRef(JNIEnv* env, T ref) : env_(env), ref_(ref) {}
+    ~LocalRef() { env_->DeleteLocalRef(ref_); }
+    LocalRef(const LocalRef&) = delete;
+    LocalRef& operator=(const LocalRef&) = delete;
+
+    T get() const { return ref_; }
+
+private:
+    JNIEnv* env_;
+    T ref_;
+};
+
+std::string toString(JNIEnv* env, jstring text) {
+    const char* chars = env->GetStringUTFChars(text, nullptr);
+    if (chars == nullptr) return {};
+    std::string copy = chars;
+    env->ReleaseStringUTFChars(text, chars);
+    return copy;
+}
+
+// Bitmap verrouillé le temps de la portée.
+class LockedBitmap {
+public:
+    LockedBitmap(JNIEnv* env, jobject bitmap) : env_(env), bitmap_(bitmap) {
+        if (bitmap == nullptr ||
+            AndroidBitmap_getInfo(env, bitmap, &info_) != ANDROID_BITMAP_RESULT_SUCCESS ||
+            AndroidBitmap_lockPixels(env, bitmap, &pixels_) != ANDROID_BITMAP_RESULT_SUCCESS) {
+            pixels_ = nullptr;
+        }
+    }
+    ~LockedBitmap() {
+        if (pixels_) AndroidBitmap_unlockPixels(env_, bitmap_);
+    }
+    LockedBitmap(const LockedBitmap&) = delete;
+    LockedBitmap& operator=(const LockedBitmap&) = delete;
+
+    void* pixels() const { return pixels_; }
+    const AndroidBitmapInfo& info() const { return info_; }
+    int width() const { return static_cast<int>(info_.width); }
+    int height() const { return static_cast<int>(info_.height); }
+    bool isRgba() const { return pixels_ && info_.format == ANDROID_BITMAP_FORMAT_RGBA_8888; }
+
+private:
+    JNIEnv* env_;
+    jobject bitmap_;
+    AndroidBitmapInfo info_{};
+    void* pixels_ = nullptr;
+};
+
+ScreenImage screenImage(const LockedBitmap& bitmap) {
+    return {bitmap.pixels(), bitmap.width(), bitmap.height(), bitmap.info().stride};
+}
+
+class AndroidPlatform final : public Platform {
+public:
+    bool dispatchGesture(const Gesture& gesture) override {
+        std::vector<jfloat> points;  // x, y par appui
+        std::vector<jint> times;     // début, durée par appui
+        for (const Stroke& stroke : gesture.strokes) {
+            points.insert(points.end(), {stroke.at.x, stroke.at.y});
+            times.insert(times.end(), {static_cast<jint>(stroke.start.count()),
+                                       static_cast<jint>(stroke.press.count())});
+        }
+        const auto size = static_cast<jsize>(points.size());
+        JNIEnv* env = currentEnv();
+        const LocalRef javaPoints(env, env->NewFloatArray(size));
+        const LocalRef javaTimes(env, env->NewIntArray(size));
+        if (clearException(env)) return false;
+        env->SetFloatArrayRegion(javaPoints.get(), 0, size, points.data());
+        env->SetIntArrayRegion(javaTimes.get(), 0, size, times.data());
+        const jboolean accepted = env->CallStaticBooleanMethod(
+            gBridge, gMethods.dispatchGesture, static_cast<jlong>(gesture.id), javaPoints.get(),
+            javaTimes.get());
+        return !clearException(env) && accepted;
+    }
+    std::size_t maxStrokes() const override {
+        return android_get_device_api_level() >= 30 ? kMaxStrokes : 10;
+    }
+    void syncWindows() override { call(gMethods.syncWindows); }
+    void requestFrame(SurfaceId surface) override {
+        call(gMethods.requestFrame, static_cast<jint>(surface));
+    }
+    bool canCaptureScreen() const override {
+        static const bool supported = android_get_device_api_level() >= 30;
+        return supported;
+    }
+    void watchScreen(bool on) override {
+        call(gMethods.watchScreen, static_cast<jboolean>(on));
+    }
+    void captureForPick() override { call(gMethods.captureForPick); }
+    void openServiceSettings() override { call(gMethods.openServiceSettings); }
+    void hapticTick() override { call(gMethods.hapticTick); }
+
+private:
+    template <class... Args>
+    void call(jmethodID method, Args... args) {
+        JNIEnv* env = currentEnv();
+        env->CallStaticVoidMethod(gBridge, method, args...);
+        clearException(env);
+    }
+};
+
+class AndroidTextRasterizer final : public TextRasterizer {
+public:
+    TextMask rasterize(const std::string& utf8, TextStyle style) override {
+        TextMask mask;
+        JNIEnv* env = currentEnv();
+        const LocalRef text(env, env->NewStringUTF(utf8.c_str()));
+        const LocalRef metrics(env, env->NewFloatArray(2));
+        const LocalRef bitmap(
+            env, env->CallStaticObjectMethod(gBridge, gMethods.renderText, text.get(), style.size,
+                                             static_cast<jint>(style.font), style.tracking,
+                                             metrics.get()));
+        if (clearException(env)) return mask;
+        jfloat values[2] = {};
+        env->GetFloatArrayRegion(metrics.get(), 0, 2, values);
+        mask.advance = values[0];
+        mask.baseline = static_cast<int>(values[1]);
+        const LockedBitmap locked(env, bitmap.get());
+        if (!locked.pixels()) return mask;
+        const auto& info = locked.info();
+        mask.width = locked.width();
+        mask.height = locked.height();
+        mask.coverage.reserve(std::size_t{info.width} * info.height);
+        const auto* src = static_cast<const std::uint8_t*>(locked.pixels());
+        for (std::uint32_t y = 0; y < info.height; ++y, src += info.stride) {
+            mask.coverage.insert(mask.coverage.end(), src, src + info.width);
+        }
+        return mask;
+    }
+};
+
+// --- Méthodes natives de NativeBridge.java ---------------------------------------------------
+
+void init(JNIEnv* env, jclass, jstring configPath, jstring language) {
+    if (gApp) return;
+    gApp = new App(std::make_unique<AndroidPlatform>(), std::make_unique<AndroidTextRasterizer>(),
+                   toString(env, configPath),
+                   toString(env, language) == "fr" ? Language::French : Language::English);
+}
+
+void setServiceConnected(JNIEnv*, jclass, jboolean connected) {
+    gApp->setServiceConnected(connected);
+}
+
+void setScreen(JNIEnv*, jclass, jint w, jint h, jint left, jint top, jint right, jint bottom,
+               jfloat density) {
+    gApp->setScreen({static_cast<float>(w), static_cast<float>(h)},
+                    {static_cast<float>(left), static_cast<float>(top), static_cast<float>(right),
+                     static_cast<float>(bottom)},
+                    density);
+}
+
+void setHomeInsets(JNIEnv*, jclass, jint left, jint top, jint right, jint bottom) {
+    gApp->setHomeInsets({static_cast<float>(left), static_cast<float>(top),
+                         static_cast<float>(right), static_cast<float>(bottom)});
+}
+
+void setAnimated(JNIEnv*, jclass, jboolean animate) { gApp->setAnimated(animate); }
+
+void stopClicking(JNIEnv*, jclass) { gApp->stopClicking(); }
+
+// Même ordre de champs que les constantes d'OverlayWindows.java.
+jintArray windows(JNIEnv* env, jclass) {
+    std::vector<jint> flat;
+    for (const WindowSpec& w : gApp->windows()) {
+        flat.insert(flat.end(), {w.surface, static_cast<jint>(w.bounds.x),
+                                 static_cast<jint>(w.bounds.y), static_cast<jint>(w.bounds.w),
+                                 static_cast<jint>(w.bounds.h), w.touchable, w.opacity});
+    }
+    const auto size = static_cast<jsize>(flat.size());
+    jintArray out = env->NewIntArray(size);
+    if (out) env->SetIntArrayRegion(out, 0, size, flat.data());
+    return out;
+}
+
+jboolean draw(JNIEnv* env, jclass, jint surface, jobject bitmap, jfloat density,
+              jfloat fontScale) {
+    const LockedBitmap locked(env, bitmap);
+    if (!locked.isRgba()) {
+        __android_log_print(ANDROID_LOG_ERROR, "Helix", "Bitmap inutilisable, surface %d", surface);
+        return JNI_FALSE;
+    }
+    Canvas canvas(locked.pixels(), locked.width(), locked.height(), locked.info().stride);
+    return gApp->draw(surface, canvas, density, fontScale);
+}
+
+void touch(JNIEnv*, jclass, jint surface, jint action, jfloat x, jfloat y, jfloat screenX,
+           jfloat screenY) {
+    gApp->touch(surface, {static_cast<TouchAction>(action), {x, y}, {screenX, screenY}});
+}
+
+void gestureFinished(JNIEnv*, jclass, jlong id, jboolean completed) {
+    gApp->gestureFinished(static_cast<std::uint64_t>(id), completed);
+}
+
+void watchCaptured(JNIEnv* env, jclass, jobject bitmap, jlong requestedAtNanos) {
+    const LockedBitmap locked(env, bitmap);
+    if (!locked.isRgba()) return;
+    // System.nanoTime() et steady_clock lisent la même horloge : CLOCK_MONOTONIC.
+    const std::chrono::nanoseconds requestedAt{requestedAtNanos};
+    gApp->watchCaptured(screenImage(locked),
+                        App::Time{std::chrono::duration_cast<App::Time::duration>(requestedAt)});
+}
+
+void pickCaptured(JNIEnv* env, jclass, jobject bitmap) {
+    const LockedBitmap locked(env, bitmap);
+    const ScreenImage image = screenImage(locked);
+    gApp->pickCaptured(locked.isRgba() ? &image : nullptr);
+}
+
+template <class F>
+JNINativeMethod native(const char* name, const char* signature, F* function) {
+    return {name, signature, reinterpret_cast<void*>(function)};
+}
+
+}  // namespace
+
+extern "C" JNIEXPORT jint JNI_OnLoad(JavaVM* vm, void*) {
+    gVm = vm;
+    JNIEnv* env = nullptr;
+    if (vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK) return JNI_ERR;
+
+    jclass local = env->FindClass("com/helix/autoclick/NativeBridge");
+    if (!local) return JNI_ERR;
+    gBridge = static_cast<jclass>(env->NewGlobalRef(local));
+
+    const JNINativeMethod natives[] = {
+        native("init", "(Ljava/lang/String;Ljava/lang/String;)V", init),
+        native("setServiceConnected", "(Z)V", setServiceConnected),
+        native("setScreen", "(IIIIIIF)V", setScreen),
+        native("setHomeInsets", "(IIII)V", setHomeInsets),
+        native("setAnimated", "(Z)V", setAnimated),
+        native("stopClicking", "()V", stopClicking),
+        native("windows", "()[I", windows),
+        native("draw", "(ILandroid/graphics/Bitmap;FF)Z", draw),
+        native("touch", "(IIFFFF)V", touch),
+        native("gestureFinished", "(JZ)V", gestureFinished),
+        native("watchCaptured", "(Landroid/graphics/Bitmap;J)V", watchCaptured),
+        native("pickCaptured", "(Landroid/graphics/Bitmap;)V", pickCaptured),
+    };
+    if (env->RegisterNatives(gBridge, natives, std::size(natives)) != JNI_OK) return JNI_ERR;
+
+    gMethods.dispatchGesture = env->GetStaticMethodID(gBridge, "dispatchGesture", "(J[F[I)Z");
+    gMethods.syncWindows = env->GetStaticMethodID(gBridge, "syncWindows", "()V");
+    gMethods.requestFrame = env->GetStaticMethodID(gBridge, "requestFrame", "(I)V");
+    gMethods.watchScreen = env->GetStaticMethodID(gBridge, "watchScreen", "(Z)V");
+    gMethods.captureForPick = env->GetStaticMethodID(gBridge, "captureForPick", "()V");
+    gMethods.openServiceSettings = env->GetStaticMethodID(gBridge, "openServiceSettings", "()V");
+    gMethods.hapticTick = env->GetStaticMethodID(gBridge, "hapticTick", "()V");
+    gMethods.renderText = env->GetStaticMethodID(
+        gBridge, "renderText", "(Ljava/lang/String;FIF[F)Landroid/graphics/Bitmap;");
+    return env->ExceptionCheck() ? JNI_ERR : JNI_VERSION_1_6;
+}

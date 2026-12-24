@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Helix AutoClick</string>
+    <!-- Transmis au C++ (Strings) : Android choisit ce fichier d'après les langues du téléphone. -->
+    <string name="language">en</string>
+    <string name="service_summary">Taps for you at the spots you choose</string>
+    <string name="service_description">Lets Helix show its panel and cursors over your other apps, and tap the screen at the spots you choose.\n\nHelix looks at the screen only for cursors set to a colour: to pick that colour, then to check it while the clicks are running. Each image is erased as soon as the colour has been read. It is never saved or sent: Helix has no Internet access.</string>
+</resources>

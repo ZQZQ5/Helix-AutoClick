@@ -1,0 +1,76 @@
+#pragma once
+
+#include <cstdint>
+#include <optional>
+
+#include "core/config.h"
+#include "core/geometry.h"
+#include "gfx/text.h"
+#include "i18n/strings.h"
+
+namespace helix {
+
+enum class TouchAction { Down, Move, Up, Cancel };
+
+// Au-delà, un appui devient un glissement. En dp d'écran, quelle que soit l'échelle de la vue.
+inline constexpr float kDragSlop = 8;
+
+struct TouchEvent {
+    TouchAction action;
+    Point local;   // Dans la vue.
+    Point screen;  // Sur l'écran : stable même quand la fenêtre se déplace sous le doigt.
+};
+
+// Taille d'une vue et correspondance dp/sp vers pixels.
+struct Metrics {
+    Size size;
+    float density = 1;
+    float fontScale = 1;
+};
+
+// Ce que les vues affichent. Elles ne modifient rien : elles passent par Actions.
+struct UiState {
+    bool serviceReady = false;
+    bool running = false;
+    bool animate = true;
+    bool canReadColors = false;  // Android 11 ou plus récent.
+    const Config& config;
+    const Strings& strings;
+    // Le bord où se trouve vraiment le panneau : il s'écarte des curseurs qu'il couvrirait.
+    bool panelOnRight = true;
+};
+
+// Tout ce qu'une vue peut demander.
+class Actions {
+public:
+    // Panneau et écran principal
+    virtual void toggleOverlay() = 0;
+    virtual void toggleRunning() = 0;
+    virtual void toggleCompact() = 0;
+    virtual void openServiceSettings() = 0;
+    virtual void movePanel(Point topLeft) = 0;
+    virtual void dropPanel() = 0;
+
+    // Curseurs
+    virtual void addCursor() = 0;
+    virtual void removeCursor(int id) = 0;
+    virtual void moveCursor(int id, Point center) = 0;  // En pixels d'écran.
+    virtual void dropCursor(int id) = 0;
+    // Ouvre la pipette sur l'écran figé, à partir de la couleur sous le curseur, pour sa
+    // condition de couleur. Sans effet si UiState::canReadColors est faux.
+    virtual void openColorPicker(int id) = 0;
+    // Vide : annulé, la couleur ne change pas.
+    virtual void closeColorPicker(std::optional<std::uint32_t> rgb) = 0;
+
+    // Menu
+    virtual void openMenu() = 0;
+    virtual void openCursorMenu(int id) = 0;
+    virtual void closeMenu() = 0;
+    // `final` : false pendant un glissement, pour n'enregistrer qu'au lever du doigt.
+    virtual void applyConfig(const Config& config, bool final) = 0;
+
+protected:
+    ~Actions() = default;
+};
+
+}  // namespace helix
