@@ -1,5 +1,12 @@
 # Journal des modifications
 
+## 0.0.5 — 24 décembre 2026
+
+### Changé
+- L'intervalle est toujours visible dans les réglages d'un curseur, avec tout son rythme. Il suffit
+  de le changer pour qu'il ne vaille que pour ce curseur.
+- « Suivre le rythme commun » remplace « Rythme à part », et permet d'y revenir.
+
 ## 0.0.4 — 24 décembre 2026
 
 ### Nouveau

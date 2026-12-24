@@ -35,6 +35,16 @@ void setTrigger(Config& next, int id, Trigger trigger) {
     cursor->trigger = trigger;
 }
 
+// Le rythme propre à ce curseur. S'il suivait le rythme commun, il en part, pour n'avoir à changer
+// que ce qui diffère. nullptr s'il a disparu entre-temps.
+Timing* ownTimingOf(Config& next, int id) {
+    Cursor* cursor = next.find(id);
+    if (!cursor) return nullptr;
+    if (!cursor->ownTiming) cursor->timing = next.timing;
+    cursor->ownTiming = true;
+    return &cursor->timing;
+}
+
 }  // namespace
 
 std::vector<Row> CursorPage::rows(const UiState& state) {
@@ -93,21 +103,21 @@ void CursorPage::addTrigger(std::vector<Row>& rows, const Cursor& cursor, const 
 }
 
 void CursorPage::addTiming(std::vector<Row>& rows, const Cursor& cursor, const UiState& state) {
-    rows.push_back(toggle(state.strings(Text::OwnTiming), cursor.ownTiming,
-                          [id = id_](Config& next, int on) {
-                              Cursor* c = next.find(id);
-                              if (!c) return;
-                              c->ownTiming = on != 0;
-                              // Part du rythme commun, pour n'avoir à changer que ce qui diffère.
-                              if (c->ownTiming) c->timing = next.timing;
+    const Strings& t = state.strings;
+    rows.push_back(section(t(Text::TimingSection)));
+    rows.push_back(toggle(t(Text::FollowShared), !cursor.ownTiming,
+                          [id = id_](Config& next, int follow) {
+                              if (follow) {
+                                  if (Cursor* c = next.find(id)) c->ownTiming = false;
+                              } else {
+                                  ownTimingOf(next, id);
+                              }
                           }));
-    if (!cursor.ownTiming) return;
-    // Un suiveur clique quand l'autre a cliqué : un intervalle n'aurait pas de sens.
-    addTimingRows(rows, state, navigator_, cursor.timing, cursor.trigger == Trigger::Interval,
-                  !cursor.swipes(), [id = id_](Config& next) {
-                      Cursor* c = next.find(id);
-                      return c ? &c->timing : nullptr;
-                  });
+    // Celui qu'il suit vraiment, commun ou non : changer une valeur suffit à le rendre propre au
+    // curseur. Un suiveur clique quand l'autre a cliqué : un intervalle n'aurait pas de sens.
+    addTimingRows(rows, state, navigator_, state.config.timingOf(cursor),
+                  cursor.trigger == Trigger::Interval, !cursor.swipes(),
+                  [id = id_](Config& next) { return ownTimingOf(next, id); });
 }
 
 void CursorPage::addMotion(std::vector<Row>& rows, const Cursor& cursor, const UiState& state) {

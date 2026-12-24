@@ -107,7 +107,8 @@ namespace helix {
       "“After another”: there is no cursor to follow yet.")                                       \
     X(FollowedIsOff, "Le curseur {} est désactivé : celui-ci ne cliquera pas.",                   \
       "Cursor {} is off, so this one will not click.")                                            \
-    X(OwnTiming, "Rythme à part", "Own timing")                                                   \
+    X(TimingSection, "Rythme", "Timing")                                                          \
+    X(FollowShared, "Suivre le rythme commun", "Follow the shared timing")                        \
     X(ColorCondition, "Condition de couleur", "Colour condition")                                 \
     X(ColorRuleLabel, "Cliquer", "Click")                                                         \
     X(ColorOff, "Toujours", "Always")                                                             \

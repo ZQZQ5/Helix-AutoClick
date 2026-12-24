@@ -464,19 +464,24 @@ TEST(cursor_page_opens_from_the_list) {
     }
 }
 
-TEST(own_timing_starts_from_the_shared_one) {
+TEST(a_cursor_shows_and_owns_its_timing) {
+    const Timing shared{{250, Unit::Milliseconds}, {40, Unit::Milliseconds}, 12};
     Fixture f(2);
-    f.config().timing = {{250, Unit::Milliseconds}, {40, Unit::Milliseconds}, 12};
+    f.config().timing = shared;
     f.openCursor(2);
-    CHECK(!f.has(Text::Interval));
-    f.tap(Text::OwnTiming);
-    CHECK(f.cursor(2).ownTiming);
-    CHECK(f.cursor(2).timing == f.config().timing);
+    // Toujours visible, même quand c'est le rythme commun.
+    CHECK_EQ(f.row(Text::FollowShared).current, 1);
     CHECK_EQ(f.row(Text::Interval).value, std::string("250 ms"));
 
+    // Changer une valeur suffit : le reste part du rythme commun, qui ne bouge pas.
     f.tap(Text::Interval);
     f.type("900");
     f.confirm();
+    CHECK(f.cursor(2).ownTiming);
+    CHECK_EQ(f.row(Text::FollowShared).current, 0);
+    CHECK(f.cursor(2).timing == (Timing{{900, Unit::Milliseconds}, {40, Unit::Milliseconds}, 12}));
+    CHECK(f.config().timing == shared);
+    CHECK(!f.cursor(1).ownTiming);
     f.tap(Text::PressDuration);
     f.type("30");
     f.confirm();
@@ -484,8 +489,24 @@ TEST(own_timing_starts_from_the_shared_one) {
     f.type("8");
     f.confirm();
     CHECK(f.cursor(2).timing == (Timing{{900, Unit::Milliseconds}, {30, Unit::Milliseconds}, 8}));
-    CHECK(f.config().timing == (Timing{{250, Unit::Milliseconds}, {40, Unit::Milliseconds}, 12}));
+
+    // Retour au rythme commun, tel qu'il est maintenant.
+    f.config().timing.interval = {70, Unit::Milliseconds};
+    f.tap(Text::FollowShared);
+    CHECK(!f.cursor(2).ownTiming);
+    CHECK_EQ(f.row(Text::Interval).value, std::string("70 ms"));
+    f.tap(Text::FollowShared);
+    CHECK(f.cursor(2).ownTiming);
+    CHECK_EQ(f.cursor(2).timing.interval.ms, 70);
+
+    // Regarder sans rien changer ne détache pas le curseur.
+    f.openCursor(1);
+    f.tap(Text::Interval);
+    f.tapAt(f.layout().back.center());
     CHECK(!f.cursor(1).ownTiming);
+    f.tap(Text::Random);
+    CHECK(f.cursor(1).ownTiming && f.cursor(1).timing.intervalSpread.on);
+    CHECK(!f.config().timing.intervalSpread.on);
 }
 
 TEST(random_waits) {
@@ -524,7 +545,6 @@ TEST(swiping) {
         f.openCursor(2);
         CHECK(f.has(Text::Method));
         CHECK(!f.has(Text::SwipeTime));
-        f.tap(Text::OwnTiming);
         CHECK(f.has(Text::PressDuration));
 
         f.tap(Text::MotionLabel, 1);
@@ -569,7 +589,8 @@ TEST(click_method) {
         Fixture f(2, language);
         f.openCursor(2);
         const auto y = [&](Text label) { return f.layout().find(f.t(label))->rect.y; };
-        CHECK(y(Text::OwnTiming) < y(Text::Method));
+        CHECK(y(Text::FollowShared) < y(Text::Interval));
+        CHECK(y(Text::Interval) < y(Text::Method));
         CHECK(y(Text::MethodLabel) < y(Text::ColorCondition));
         CHECK_EQ(f.row(Text::MethodLabel).current, 0);
         CHECK(!f.has(Text::MethodNote));
@@ -611,7 +632,6 @@ TEST(following_another_cursor) {
     CHECK(f.cursor(3).afterDelay == (Duration{1500, Unit::Seconds}));
 
     // Un intervalle n'a pas de sens pour un suiveur.
-    f.tap(Text::OwnTiming);
     CHECK(!f.has(Text::Interval));
     CHECK(f.has(Text::PressDuration));
     CHECK(f.has(Text::ClickCount));
@@ -901,7 +921,7 @@ TEST(only_animations_ask_for_another_frame) {
 
     f.openCursor(1);
     CHECK(!f.draw());  // Les interrupteurs s'ouvrent dans leur position.
-    f.tap(Text::OwnTiming);
+    f.tap(Text::FollowShared);
     CHECK(f.draw());
     int frames = 0;
     while (f.draw() && frames < 200) ++frames;
@@ -909,7 +929,7 @@ TEST(only_animations_ask_for_another_frame) {
     CHECK(!f.draw());
 
     f.animate = false;
-    f.tap(Text::OwnTiming);
+    f.tap(Text::FollowShared);
     CHECK(!f.draw());
 }
 
@@ -953,7 +973,7 @@ TEST(growing_page_keeps_the_card_in_place) {
     f.metrics = {{1600, 3200}, 2, 1};  // Assez haut pour la page agrandie.
     f.openCursor(2);
     const Rect before = f.layout().card;
-    f.tap(Text::OwnTiming);
+    f.tap(Text::Random);  // Ajoute une ligne.
     const Rect after = f.layout().card;
     CHECK_EQ(after.y, before.y);
     CHECK(after.h > before.h);
