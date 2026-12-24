@@ -112,6 +112,7 @@ namespace helix {
     X(ColorIs, "Si présente", "If there")                                                         \
     X(ColorIsNot, "Si absente", "If gone")                                                        \
     X(WatchedColor, "Couleur surveillée", "Watched colour")                                       \
+    X(TakeColor, "Prendre la couleur sous le curseur", "Take the colour under the cursor")        \
     X(PickColor, "Choisir la couleur à l'écran", "Pick the colour on screen")                     \
     X(PickerHint, "Glissez le doigt jusqu'à la couleur", "Drag to the colour")                    \
     X(Cancel, "Annuler", "Cancel")                                                                \

@@ -32,6 +32,7 @@ struct FakeActions final : testing::NoActions {
     int picked = 0;
     int closed = 0;
     int shown = 0;
+    int taken = 0;
 
     void applyConfig(const Config& next, bool final) override {
         config = next;
@@ -40,6 +41,7 @@ struct FakeActions final : testing::NoActions {
     }
     void addCursor() override { config.addCursor({0.5f, 0.5f}); }
     void removeCursor(int id) override { config.removeCursor(id); }
+    void takeColorUnder(int id) override { taken = id; }
     void openColorPicker(int id) override { picked = id; }
     void closeMenu() override { ++closed; }
     void showUpdate() override { ++shown; }
@@ -627,6 +629,9 @@ TEST(color_condition) {
     CHECK(f.cursor(2).color.rule == ColorRule::IsNot);
     CHECK_EQ(f.row(Text::WatchedColor).value, std::string("#123456"));
     CHECK(f.has(Text::RecheckNote));
+    f.tap(Text::TakeColor);
+    CHECK_EQ(f.actions.taken, 2);
+    CHECK_EQ(f.actions.picked, 0);
     f.tap(Text::PickColor);
     CHECK_EQ(f.actions.picked, 2);
     f.tap(Text::Recheck);
@@ -647,8 +652,8 @@ TEST(color_condition_needs_a_recent_android) {
     f.cursor(2).color.rule = ColorRule::Is;
     f.openCursor(2);
     CHECK(f.has(Text::ColorNeedsNewerAndroid));
-    for (const Text label : {Text::ColorRuleLabel, Text::WatchedColor, Text::PickColor,
-                             Text::Tolerance, Text::Recheck}) {
+    for (const Text label : {Text::ColorRuleLabel, Text::WatchedColor, Text::TakeColor,
+                             Text::PickColor, Text::Tolerance, Text::Recheck}) {
         CHECK(!f.has(label));
     }
 }

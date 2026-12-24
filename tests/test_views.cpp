@@ -47,6 +47,7 @@ struct Recorder final : Actions {
         calls.push_back("moveEnd " + std::to_string(id)), moved = p;
     }
     void dropCursor(int id) override { calls.push_back("drop " + std::to_string(id)); }
+    void takeColorUnder(int id) override { calls.push_back("take " + std::to_string(id)); }
     void openColorPicker(int id) override { calls.push_back("pick " + std::to_string(id)); }
     void closeColorPicker(std::optional<std::uint32_t> rgb) override {
         calls.push_back(rgb ? "couleur " + std::to_string(*rgb) : "annuler");

@@ -1,5 +1,11 @@
 # Journal des modifications
 
+## 0.0.3 — 24 décembre 2026
+
+### Corrigé
+- « Prendre la couleur sous le curseur » est de retour dans la condition de couleur, en plus de la
+  pipette. La couleur n'était plus prise que la première fois.
+
 ## 0.0.2 — 24 décembre 2026
 
 ### Nouveau

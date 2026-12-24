@@ -70,6 +70,7 @@ public:
     virtual void dropCursor(int id) = 0;
     // Ouvre la pipette sur l'écran figé, à partir de la couleur sous le curseur, pour sa
     // condition de couleur. Sans effet si UiState::canReadColors est faux.
+    virtual void takeColorUnder(int id) = 0;  // Celle que le curseur recouvre en ce moment.
     virtual void openColorPicker(int id) = 0;
     // Vide : annulé, la couleur ne change pas.
     virtual void closeColorPicker(std::optional<std::uint32_t> rgb) = 0;

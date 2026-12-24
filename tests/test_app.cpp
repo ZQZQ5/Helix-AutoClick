@@ -533,10 +533,20 @@ TEST(colorUnderTheCursorIsTakenByDefault) {
     f.app->pickCaptured(nullptr);
     CHECK_EQ(f.saved().cursors.front().color.rgb, 0x12AB34u);
 
-    // Une couleur choisie n'est jamais remplacée d'office.
+    // Une couleur choisie n'est jamais remplacée d'office…
     f.press(kMenuSurface, {5, 5});
     f.holdCursor();
     CHECK_EQ(f.platform->picks, 2);
+
+    // … mais se reprend sous le curseur quand on le demande, sans quitter le menu.
+    f.press(kMenuSurface, f.menuRow(Text::TakeColor, 1));
+    CHECK_EQ(f.platform->picks, 3);
+    for (const WindowSpec& w : f.app->windows()) CHECK_EQ(w.opacity, 0);
+    const ScreenImage again = solid(pixels, f.screen, 0x778899);
+    f.app->pickCaptured(&again);
+    CHECK_EQ(f.saved().cursors.front().color.rgb, 0x778899u);
+    CHECK(f.window(kMenuSurface) != nullptr);
+    CHECK(f.window(kPickerSurface) == nullptr);
 }
 
 TEST(colorPickerFromTheMenu) {

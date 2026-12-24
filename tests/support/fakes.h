@@ -32,6 +32,7 @@ struct NoActions : Actions {
     void moveCursor(int, Point) override {}
     void moveSwipeEnd(int, Point) override {}
     void dropCursor(int) override {}
+    void takeColorUnder(int) override {}
     void openColorPicker(int) override {}
     void closeColorPicker(std::optional<std::uint32_t>) override {}
     void openMenu() override {}

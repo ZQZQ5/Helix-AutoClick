@@ -90,6 +90,7 @@ private:
     void moveCursor(int id, Point center) override;
     void moveSwipeEnd(int id, Point end) override;
     void dropCursor(int id) override;
+    void takeColorUnder(int id) override;
     void openColorPicker(int id) override;
     void closeColorPicker(std::optional<std::uint32_t> rgb) override;
     void openMenu() override;

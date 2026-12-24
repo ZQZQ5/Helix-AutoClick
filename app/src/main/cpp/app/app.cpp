@@ -423,6 +423,11 @@ void App::dropCursor(int) {
 
 // --- Couleur à l'écran -------------------------------------------------------------------------
 
+void App::takeColorUnder(int id) {
+    platform_->hapticTick();
+    startPicking(Picking::Automatic, id);
+}
+
 void App::openColorPicker(int id) { startPicking(Picking::OpeningPicker, id); }
 
 void App::closeColorPicker(std::optional<std::uint32_t> rgb) {

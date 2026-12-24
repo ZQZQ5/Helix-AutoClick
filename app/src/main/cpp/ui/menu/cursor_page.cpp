@@ -161,6 +161,8 @@ void CursorPage::addColor(std::vector<Row>& rows, const Cursor& cursor, const Ui
     });
     watched.swatch = color.rgb;
     rows.push_back(std::move(watched));
+    // Les deux façons de la changer : sans rien viser, ou à la pipette.
+    rows.push_back(button(t(Text::TakeColor), [this] { actions_.takeColorUnder(id_); }));
     rows.push_back(button(t(Text::PickColor), [this] { actions_.openColorPicker(id_); }));
     rows.push_back(slider(
         t(Text::Tolerance), t.percent(color.tolerance), {0, 100, 1}, color.tolerance,
