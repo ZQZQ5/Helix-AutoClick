@@ -621,6 +621,19 @@ TEST(aSlowFollowerDoesNotPileUp) {
     for (std::size_t i = 1; i < next.size(); ++i) CHECK(next[i].start - next[i - 1].end >= 450);
 }
 
+TEST(aRaisedLimitWaitsForTheNextTurn) {
+    CursorPlan second = follower(2, 1);
+    second.limit = 1;
+    Planner p;
+    p.start({cursor(1, 1000ms, 10ms), second}, at(0));
+    CHECK(ids(p.plan(at(0))) == (std::vector<int>{1, 2}));
+    CHECK(ids(p.plan(at(1000))) == (std::vector<int>{1}));
+    second.limit = 2;
+    p.update({cursor(1, 1000ms, 10ms), second}, at(1500));
+    CHECK_EQ(msOf(*p.nextDue()), 2000);  // Pas un clic en retard, né quand il avait fini.
+    CHECK(ids(p.plan(at(2000))) == (std::vector<int>{1, 2}));
+}
+
 TEST(aFollowerWithoutLeaderNeverClicks) {
     Planner p;
     p.start({follower(2, 9), follower(3, 3), follower(4, 5), follower(5, 4)}, at(0));
@@ -1611,6 +1624,14 @@ TEST(withoutAButtonTheFingerTakesOver) {
     CHECK_EQ(phone.asked.size(), 2u);  // Trois secondes plus tard, il retente.
     CHECK(!phone.taps.back().finger);
 
+    // Doigts suspendus par un toucher : il retente en direct au bout des trois secondes.
+    MixedPhone paused({direct(1, 500ms)});
+    paused.answer = [](int) { return MixedPhone::Answer{5ms, DirectResult::NothingThere}; };
+    paused.pauseFingers(20s);
+    paused.runUntil(3100);
+    CHECK_EQ(paused.gestures, 0);
+    CHECK_EQ(paused.asked.size(), 2u);
+
     MixedPhone once({direct(1, 500ms, 1), follower(2, 1)});
     once.answer = [](int) { return MixedPhone::Answer{5ms, DirectResult::NothingThere}; };
     once.runUntil(5000);
@@ -1645,6 +1666,37 @@ TEST(aLostAnswerIsNotWaitedForever) {
     phone.runUntil(7500);
     CHECK_EQ(phone.asked.size(), 2u);
     CHECK_EQ(msOf(phone.asked.back().second), 7001);
+
+    MixedPhone alone({direct(1, 100ms, 1)});  // Rien d'autre pour réveiller le moteur.
+    alone.answer = [](int) { return MixedPhone::Answer{20s, DirectResult::Clicked}; };
+    alone.runUntil(5900);
+    CHECK(!alone.finished());
+    alone.runUntil(6100);
+    CHECK(alone.finished());
+}
+
+TEST(anEarlyAnswerDoesNotMoveTheClick) {
+    Planner p;
+    p.start({direct(1, 1h, 1), directFollower(2, 1, 100ms)}, at(40));
+    const auto clicks = p.planDirect(at(0));
+    CHECK_EQ(clicks.size(), 1u);
+    CHECK_EQ(clicks.front().delay.count(), 40);
+    p.answerDirect(1, DirectResult::Clicked, at(5));
+    CHECK_EQ(msOf(*p.nextDirectDue()), 140);
+}
+
+TEST(anAnswerDuringAGestureIsNotUndone) {
+    CursorPlan second = directFollower(2, 1);
+    Planner p;
+    p.start({cursor(1, 100ms, 10ms), second}, at(0));
+    p.plan(at(0));
+    CHECK_EQ(p.planDirect(at(23)).size(), 1u);
+    second.method = ClickMethod::Finger;
+    p.update({cursor(1, 100ms, 10ms), second}, at(30));
+    p.plan(at(100));  // Réveillera 2, dont la demande attend encore.
+    p.answerDirect(2, DirectResult::Clicked, at(105));
+    p.rollback(at(108), at(500));
+    CHECK(ids(p.plan(at(500))) == (std::vector<int>{1, 2}));
 }
 
 TEST(aLongPressNeedsAFinger) {
@@ -1698,7 +1750,9 @@ TEST(whatHappensDuringAGestureSurvivesItsCancellation) {
     // Le suiveur était déjà passé dans ce geste, puis a été réveillé de nouveau : deux clics.
     MixedPhone again({direct(2, 400ms, 2), follower(3, 2), cursor(1, 1h, 10s, 1)});
     again.pauseFingers(20ms);
-    again.cancel = phone.cancel;
+    again.cancel = [&](Millis) {
+        return again.gestures == 1 ? std::optional<Millis>{800ms} : std::nullopt;
+    };
     again.runUntil(60'000);
     CHECK(again.finished());
     CHECK_EQ(again.count(3), 2);
@@ -1730,6 +1784,15 @@ TEST(answersFromBeforeARestartDoNotCount) {
     CHECK_EQ(phone.asked.size(), 3u);
     phone.runUntil(2000);
     CHECK(phone.finished());
+
+    // Si l'ancienne réponse ne vient jamais, il n'attend pas plus de six secondes.
+    MixedPhone lost({direct(1, 1h, 1)});
+    lost.answer = [](int) { return MixedPhone::Answer{9s, DirectResult::Clicked}; };
+    lost.runUntil(300);
+    lost.restart({direct(1, 1h, 1)});
+    lost.runUntil(6100);
+    CHECK_EQ(lost.asked.size(), 2u);
+    CHECK_EQ(msOf(lost.asked.back().second), 6000);
 
     // Pareil pour un curseur retiré puis remis.
     phone.restart({direct(1, 1h, 1)});
@@ -2232,7 +2295,13 @@ TEST(engineClicksDirectlyDuringAGesture) {
     std::this_thread::sleep_for(30ms);
     const auto held = b.directsOf(2);
     std::this_thread::sleep_for(100ms);
+    b.engine().setColors({}, ClickEngine::Clock::now());  // Réveille le moteur, sans plus.
+    std::this_thread::sleep_for(20ms);
     CHECK_EQ(b.directsOf(2), held);
+    const auto released = ClickEngine::Clock::now();
+    b.engine().setHeld(false);
+    CHECK(b.eventually([&] { return b.directsOf(2) > held; }));
+    CHECK(msBetween(released, ClickEngine::Clock::now()) >= 149);
 }
 
 TEST(engineFallsBackToTheFinger) {
@@ -2242,6 +2311,13 @@ TEST(engineFallsBackToTheFinger) {
     CHECK(b.eventually([&] { return b.stops == 1; }));
     CHECK_EQ(b.directsOf(1), 1u);
     CHECK_EQ(b.gestures(), 1u);
+}
+
+TEST(engineWaitsForADirectFollower) {
+    Bench b;
+    b.engine().start({cursor(1, 1h, 5ms, 1), directFollower(2, 1)});
+    CHECK(b.eventually([&] { return b.stops == 1; }));
+    CHECK_EQ(b.directsOf(2), 1u);
 }
 
 TEST(engineIgnoresAnswersFromBeforeAStop) {
@@ -2262,7 +2338,6 @@ TEST(engineIgnoresAnswersFromBeforeAStop) {
 TEST(engineLeavesTheScreenAfterATouch) {
     Bench b;
     b.engine().setTouchPause(300ms);
-    b.engine().onUserTouch();  // Avant le départ : sans effet.
     b.engine().start({cursor(1, 20ms), direct(2, 20ms)});
     CHECK(b.eventually([&] { return b.gestures() >= 2; }, 500ms));
     b.engine().onUserTouch();
@@ -2282,16 +2357,24 @@ TEST(loweringThePauseLiftsIt) {
     for (const Millis lower : {0ms, 50'000ms}) {
         Bench b;
         b.engine().setTouchPause(60s);
-        b.engine().start({cursor(1, 20ms)});
+        b.engine().onUserTouch();  // Toucher « Démarrer » ne suspend rien.
+        ClickPlan plan;
+        for (int id = 1; id <= 6; ++id) plan.push_back(cursor(id, 100ms, 40ms));
+        b.engine().start(plan);
         CHECK(b.eventually([&] { return b.gestures() >= 1; }));
+        CHECK(b.sent().front().gesture.length() <= 150ms);
         b.mode = Bench::Mode::Cancel;  // Un geste annulé vaut un toucher.
-        std::this_thread::sleep_for(100ms);
+        const auto before = b.gestures();
+        CHECK(b.eventually([&] { return b.gestures() > before; }));
+        std::this_thread::sleep_for(50ms);
         const auto paused = b.gestures();
         b.mode = Bench::Mode::Complete;
         std::this_thread::sleep_for(500ms);  // Bien plus que la pause habituelle.
         CHECK_EQ(b.gestures(), paused);
         b.engine().setTouchPause(lower);
         CHECK(b.eventually([&] { return b.gestures() > paused; }, 200ms));
+        // Sans pause, plus besoin de gestes courts.
+        CHECK_EQ(b.sent()[paused].gesture.length() <= 150ms, lower > 0ms);
     }
 }
 

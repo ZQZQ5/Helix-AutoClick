@@ -66,11 +66,10 @@ private:
         std::uint32_t rgb = 0;
         Time at{};
     };
-    // Un clic direct demandé ; `beat` et `delay` permettent de le refaire au doigt.
+    // Un clic direct demandé ; `beat` permet de le refaire au doigt.
     struct Request {
         Time at;
         Time beat;
-        Millis delay;
         Time deadline;
     };
     struct Progress {

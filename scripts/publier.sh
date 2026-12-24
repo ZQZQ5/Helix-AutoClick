@@ -36,7 +36,7 @@ if [ $dry = no ]; then
     [ "$(git branch --show-current)" = main ] || fail "il faut être sur la branche main"
 fi
 
-./gradlew --quiet assembleRelease
+"${GRADLE:-./gradlew}" --quiet assembleRelease  # GRADLE : un Gradle déjà installé
 apk=app/build/outputs/apk/release/app-release.apk
 [ -f "$apk" ] || fail "l'APK signé n'a pas été produit"
 

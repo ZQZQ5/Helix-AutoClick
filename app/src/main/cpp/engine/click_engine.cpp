@@ -182,7 +182,7 @@ bool ClickEngine::sendGesture(Lock& lock) {
     lock.unlock();
     const bool accepted = dispatch_(gesture);
     lock.lock();
-    if (!flight_ || flight_->id != gesture.id) return true;  // Arrêté ou relancé entre-temps.
+    if (!flight_) return true;  // Arrêté ou relancé entre-temps.
 
     if (accepted) {
         refusals_ = 0;

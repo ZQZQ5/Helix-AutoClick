@@ -51,7 +51,7 @@ std::vector<DirectClick> Planner::planDirect(Time now) {
 DirectClick Planner::ask(Progress& cursor, Time now) {
     const Millis wait = std::max(Millis{0}, std::chrono::ceil<Millis>(*cursor.due - now));
     const Time at = now + wait;
-    cursor.request = Request{at, cursor.beat, cursor.delay, at + kAnswerTimeout};
+    cursor.request = Request{at, cursor.beat, at + kAnswerTimeout};
     cursor.lastClickStart = at;
     cursor.due.reset();
     // Ses appuis dans le geste en cours sont tous finis : une annulation n'y changera rien.
@@ -80,7 +80,6 @@ void Planner::settle(Progress& cursor, DirectResult result, Time clickEnd) {
     const Request request = *std::exchange(cursor.request, std::nullopt);
     if (result == DirectResult::NothingThere) {
         cursor.fingerUntil = clickEnd + kFingerFallback;
-        cursor.delay = request.delay;
         schedule(cursor, request.beat);
         return;
     }
