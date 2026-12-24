@@ -134,6 +134,10 @@ final class OverlayWindows {
                         | WindowManager.LayoutParams.FLAG_SPLIT_TOUCH
                         | WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
                 PixelFormat.TRANSLUCENT);
+        if (surface == NativeBridge.PANEL) {
+            // Prévient quand un doigt se pose ailleurs, sans rien lui prendre (voir NativeView).
+            params.flags |= WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH;
+        }
         params.gravity = Gravity.TOP | Gravity.LEFT;
         params.setTitle("Helix " + surface);
         if (Build.VERSION.SDK_INT >= 30) {

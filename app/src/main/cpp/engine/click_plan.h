@@ -19,6 +19,7 @@ struct CursorPlan {
     Millis afterDelay{0};
     Millis afterDelayUpTo{0};
     ColorCondition color{};
+    ClickMethod method = ClickMethod::Finger;
 };
 
 using ClickPlan = std::vector<CursorPlan>;

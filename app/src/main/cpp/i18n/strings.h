@@ -45,11 +45,34 @@ namespace helix {
     X(Cursors, "Curseurs", "Cursors")                                                             \
     X(CursorNumber, "Curseur {}", "Cursor {}")                                                    \
     X(AddCursor, "Ajouter un curseur", "Add a cursor")                                            \
+    X(YourFinger, "Votre doigt", "Your finger")                                                   \
+    X(PauseOnTouch, "Pause quand je touche l'écran", "Pause when I touch")                        \
+    X(ResumeAfter, "Reprendre après", "Resume after")                                             \
+    X(PauseNote,                                                                                  \
+      "Android ne dit pas quand le doigt se lève : au-delà de ce délai, les clics reprennent "    \
+      "même s'il est encore posé.",                                                               \
+      "Android does not tell when the finger lifts: past this delay, clicks resume even if it "   \
+      "is still down.")                                                                           \
+    X(HintResume, "Relancé à chaque nouveau toucher", "Restarts with every new touch")            \
     X(Display, "Affichage", "Display")                                                            \
     X(PanelSize, "Taille du panneau", "Panel size")                                               \
     X(CursorSize, "Taille des curseurs", "Cursor size")                                           \
     X(PanelOpacity, "Opacité du panneau", "Panel opacity")                                        \
     X(LanguageLabel, "Langue", "Language")                                                        \
+    /* Mise à jour */                                                                             \
+    X(Updates, "Mises à jour", "Updates")                                                         \
+    X(CheckUpdates, "Vérifier automatiquement", "Check automatically")                            \
+    X(CheckUpdatesNote, "Helix {}. Internet ne sert qu'à consulter GitHub.",                      \
+      "Helix {}. The Internet is only used to check GitHub.")                                     \
+    X(NewVersion, "Nouvelle version", "New version")                                              \
+    X(UpdateTitle, "Nouvelle version disponible", "New version available")                        \
+    X(UpdateVersion, "Helix {}", "Helix {}")                                                      \
+    X(UpdateNow, "Mettre à jour", "Update")                                                       \
+    X(UpdateDownloading, "Téléchargement…", "Downloading…")                                       \
+    X(UpdateInstalling, "Installation…", "Installing…")                                           \
+    X(UpdateFailed, "Échec : réessayer", "Failed: try again")                                     \
+    X(UpdateClosesHelix, "Les clics s'arrêtent et Helix se ferme le temps de l'installation.",    \
+      "Clicks stop and Helix closes while it installs.")                                          \
     /* Résumé d'un curseur dans la liste */                                                       \
     X(SummaryOff, "Désactivé", "Off")                                                             \
     X(SummaryAfter, "Après le {}", "After {}")                                                    \
@@ -83,6 +106,15 @@ namespace helix {
       "Safer, but 3 clicks per second at most.")                                            \
     X(ColorNeedsNewerAndroid, "Cette condition demande Android 11 ou plus récent.",               \
       "This condition needs Android 11 or later.")                                                \
+    X(Method, "Façon de cliquer", "How to click")                                                 \
+    X(MethodLabel, "Méthode", "Method")                                                           \
+    X(MethodFinger, "Doigt simulé", "Fake finger")                                                \
+    X(MethodDirect, "Clic direct", "Direct click")                                                \
+    X(MethodNote,                                                                                 \
+      "Active le bouton sans toucher l'écran : votre doigt n'est pas gêné. Dans un jeu, Helix "   \
+      "repasse tout seul au doigt simulé.",                                                       \
+      "Triggers the button without touching the screen, so your finger is free. In a game, "      \
+      "Helix goes back to the fake finger by itself.")                                            \
     X(Appearance, "Apparence", "Appearance")                                                      \
     X(CursorTint, "Couleur du curseur", "Cursor colour")                                          \
     X(CustomColor, "Autre couleur", "Another colour")                                             \

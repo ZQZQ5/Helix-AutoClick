@@ -47,9 +47,8 @@ void sortBounds(const WaitRef& wait) {
 void addWaitRows(std::vector<Row>& rows, const UiState& state, Navigator& navigator, Text title,
                  Text hint, const Duration& from, const Spread& spread, const FindWait& find) {
     const Strings& t = state.strings;
-    const std::vector<Unit> units{Unit::Milliseconds, Unit::Seconds, Unit::Minutes, Unit::Hours};
     rows.push_back(numberRow(state, navigator, t.duration(from),
-                             {title, hint, units, from, kMaxDurationMs,
+                             {title, hint, kAllUnits, from, kMaxDurationMs,
                               [find](Config& next, Duration value) {
                                   const WaitRef wait = find(next);
                                   if (!wait.from) return;
@@ -67,7 +66,7 @@ void addWaitRows(std::vector<Row>& rows, const UiState& state, Navigator& naviga
     }));
     if (!spread.on) return;
     rows.push_back(numberRow(state, navigator, t.duration(spread.upTo),
-                             {Text::UpTo, Text::HintUpTo, units, spread.upTo, kMaxDurationMs,
+                             {Text::UpTo, Text::HintUpTo, kAllUnits, spread.upTo, kMaxDurationMs,
                               [find](Config& next, Duration value) {
                                   const WaitRef wait = find(next);
                                   if (!wait.from) return;
@@ -187,10 +186,7 @@ void NumberPage::draw(const Painter& painter, Rect area, int pressed, const UiSt
     for (const Body::Zone& zone : zones(area, u)) {
         if (zone.id < kConfirm) drawKey(painter, zone, zone.id == pressed, state);
     }
-    painter.canvas.roundRect(a.confirm, theme::kRadiusLg * u,
-                             pressed == kConfirm ? theme::kBlueLow : theme::kBlue);
-    painter.label(state.strings(Text::Confirm), theme::strong(15.7f * painter.su), a.confirm,
-                  theme::kWhite, Align::Center);
+    painter.primary(a.confirm, state.strings(Text::Confirm), 15.7f, pressed == kConfirm);
 }
 
 // Le nombre en grand, son unité à côté, centrés ensemble.

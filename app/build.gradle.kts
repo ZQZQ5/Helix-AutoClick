@@ -12,6 +12,13 @@ val localNdk: String? = Properties().run {
     getProperty("helix.ndk.path")
 }
 
+// Clé de signature, propre à la machine qui publie et jamais envoyée sur GitHub : sans elle,
+// « release » se compile sans être signé.
+val signingFile = rootProject.file("keystore.properties")
+val signing = Properties().apply {
+    if (signingFile.exists()) signingFile.inputStream().use { load(it) }
+}
+
 android {
     namespace = "com.helix.autoclick"
     compileSdk = 36
@@ -23,8 +30,8 @@ android {
         applicationId = "com.helix.autoclick"
         minSdk = 24  // Android 7 : première version qui permet d'envoyer des gestes.
         targetSdk = 36
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = 1
+        versionName = "0.0.1"
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
         }
@@ -32,6 +39,25 @@ android {
             cmake {
                 arguments += "-DANDROID_STL=c++_static"
             }
+        }
+    }
+
+    signingConfigs {
+        if (signingFile.exists()) {
+            create("release") {
+                storeFile = rootProject.file(signing.getProperty("storeFile"))
+                storePassword = signing.getProperty("storePassword")
+                keyAlias = signing.getProperty("keyAlias")
+                keyPassword = signing.getProperty("keyPassword")
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            // Le Java tient en quelques classes appelées depuis le C++ : rien à gagner à le réduire.
+            isMinifyEnabled = false
+            signingConfig = signingConfigs.findByName("release")
         }
     }
 

@@ -4,15 +4,18 @@
 #include <vector>
 
 #include "ui/animation.h"
+#include "ui/update_dialog.h"
 #include "ui/view.h"
 
 namespace helix {
 
 // L'écran principal, composé comme la page d'accueil de helix.kim : le grand logo, un titre,
 // puis la carte « Réglages rapides » ou le bouton d'autorisation. La langue se choisit en haut.
+// Une nouvelle version s'annonce par-dessus ; une fois l'annonce fermée, une ligne la propose.
 class HomeView {
 public:
-    HomeView(TextEngine& text, Actions& actions) : text_(text), actions_(actions) {}
+    HomeView(TextEngine& text, Actions& actions)
+        : text_(text), actions_(actions), announce_(text, actions) {}
 
     void setInsets(Insets insets) { insets_ = insets; }
 
@@ -20,7 +23,7 @@ public:
     void touch(const TouchEvent& event, const Metrics& metrics, const UiState& state);
 
 private:
-    enum class Button { None, Toggle, Interval, Authorize, French, English };
+    enum class Button { None, Update, Toggle, Interval, Authorize, French, English };
 
     // Tout est calculé ici, une fois par image : dessin et toucher partagent les mêmes zones.
     struct Layout {
@@ -39,6 +42,7 @@ private:
         float headlineTop = 0;
         float leadTop = 0;
         Rect card;
+        Rect updateRow;  // Vide sans mise à jour à proposer.
         Rect cardHeader;
         Rect toggleRow;
         Rect switchTrack;
@@ -60,6 +64,7 @@ private:
     void drawHero(Canvas& canvas, const Layout& l);
     void drawAuthorize(Canvas& canvas, const Layout& l, const Strings& strings);
     void drawCard(Canvas& canvas, const Layout& l, const UiState& state);
+    void drawUpdate(const Painter& p, const Layout& l, const UiState& state);
     // Réduit un titre trop large, juste ce qu'il faut et sans plancher : il ne se coupe jamais.
     // Les libellés du menu, eux, restent lisibles quitte à être coupés (Painter::label).
     TextStyle scaledTo(float maxWidth, const std::string& utf8, TextStyle style);
@@ -80,6 +85,9 @@ private:
     // Halo, grille et grand logo : redessinés seulement quand leur place change.
     Layer heroLayer_;
     Rect heroArea_{};
+
+    UpdateDialog announce_;
+    UpdateProgress progress_;
 
     Button pressed_ = Button::None;
 };

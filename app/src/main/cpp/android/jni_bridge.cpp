@@ -8,6 +8,7 @@
 #include <chrono>
 #include <iterator>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -23,12 +24,18 @@ App* gApp = nullptr;  // Vit autant que le processus.
 
 struct Methods {
     jmethodID dispatchGesture;
+    jmethodID directClick;
+    jmethodID setNodeAccess;
     jmethodID syncWindows;
     jmethodID requestFrame;
     jmethodID watchScreen;
     jmethodID captureForPick;
     jmethodID openServiceSettings;
+    jmethodID openHome;
     jmethodID hapticTick;
+    jmethodID appVersion;
+    jmethodID checkForUpdate;
+    jmethodID installUpdate;
     jmethodID renderText;
 } gMethods;
 
@@ -135,6 +142,13 @@ public:
     std::size_t maxStrokes() const override {
         return android_get_device_api_level() >= 30 ? kMaxStrokes : 10;
     }
+    void directClick(const DirectClick& click) override {
+        call(gMethods.directClick, static_cast<jint>(click.cursorId), click.at.x, click.at.y,
+             static_cast<jint>(click.delay.count()));
+    }
+    void setNodeAccess(bool on) override {
+        call(gMethods.setNodeAccess, static_cast<jboolean>(on));
+    }
     void syncWindows() override { call(gMethods.syncWindows); }
     void requestFrame(SurfaceId surface) override {
         call(gMethods.requestFrame, static_cast<jint>(surface));
@@ -148,7 +162,21 @@ public:
     }
     void captureForPick() override { call(gMethods.captureForPick); }
     void openServiceSettings() override { call(gMethods.openServiceSettings); }
+    void openHome() override { call(gMethods.openHome); }
     void hapticTick() override { call(gMethods.hapticTick); }
+    Version appVersion() const override {
+        JNIEnv* env = currentEnv();
+        const LocalRef name(env, static_cast<jstring>(env->CallStaticObjectMethod(
+                                     gBridge, gMethods.appVersion)));
+        if (clearException(env) || name.get() == nullptr) return {};
+        return parseVersion(toString(env, name.get())).value_or(Version{});
+    }
+    void checkForUpdate() override { call(gMethods.checkForUpdate); }
+    void installUpdate(const Release& release) override {
+        JNIEnv* env = currentEnv();
+        const LocalRef url(env, env->NewStringUTF(release.url.c_str()));
+        call(gMethods.installUpdate, url.get(), static_cast<jlong>(release.size));
+    }
 
 private:
     template <class... Args>
@@ -253,6 +281,12 @@ void gestureFinished(JNIEnv*, jclass, jlong id, jboolean completed) {
     gApp->gestureFinished(static_cast<std::uint64_t>(id), completed);
 }
 
+void directFinished(JNIEnv*, jclass, jint cursor, jint result) {
+    gApp->directFinished(cursor, static_cast<DirectResult>(result));
+}
+
+void userTouched(JNIEnv*, jclass) { gApp->userTouched(); }
+
 void watchCaptured(JNIEnv* env, jclass, jobject bitmap, jlong requestedAtNanos) {
     const LockedBitmap locked(env, bitmap);
     if (!locked.isRgba()) return;
@@ -267,6 +301,20 @@ void pickCaptured(JNIEnv* env, jclass, jobject bitmap) {
     const ScreenImage image = screenImage(locked);
     gApp->pickCaptured(locked.isRgba() ? &image : nullptr);
 }
+
+void homeOpened(JNIEnv*, jclass) { gApp->homeOpened(); }
+
+void releaseFound(JNIEnv* env, jclass, jstring tag, jstring notes, jstring url, jlong size) {
+    const std::optional<Version> version = parseVersion(toString(env, tag));
+    if (!version) return;  // Version d'essai, ou étiquette qui n'en est pas une.
+    gApp->releaseFound({*version, toString(env, notes), toString(env, url), size});
+}
+
+void updateDownloaded(JNIEnv*, jclass, jlong bytes) { gApp->updateDownloaded(bytes); }
+
+void updateInstalling(JNIEnv*, jclass) { gApp->updateInstalling(); }
+
+void updateStopped(JNIEnv*, jclass, jboolean failed) { gApp->updateStopped(failed); }
 
 template <class F>
 JNINativeMethod native(const char* name, const char* signature, F* function) {
@@ -295,18 +343,33 @@ extern "C" JNIEXPORT jint JNI_OnLoad(JavaVM* vm, void*) {
         native("draw", "(ILandroid/graphics/Bitmap;FF)Z", draw),
         native("touch", "(IIFFFF)V", touch),
         native("gestureFinished", "(JZ)V", gestureFinished),
+        native("directFinished", "(II)V", directFinished),
+        native("userTouched", "()V", userTouched),
         native("watchCaptured", "(Landroid/graphics/Bitmap;J)V", watchCaptured),
         native("pickCaptured", "(Landroid/graphics/Bitmap;)V", pickCaptured),
+        native("homeOpened", "()V", homeOpened),
+        native("releaseFound", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;J)V",
+               releaseFound),
+        native("updateDownloaded", "(J)V", updateDownloaded),
+        native("updateInstalling", "()V", updateInstalling),
+        native("updateStopped", "(Z)V", updateStopped),
     };
     if (env->RegisterNatives(gBridge, natives, std::size(natives)) != JNI_OK) return JNI_ERR;
 
     gMethods.dispatchGesture = env->GetStaticMethodID(gBridge, "dispatchGesture", "(J[F[I)Z");
+    gMethods.directClick = env->GetStaticMethodID(gBridge, "directClick", "(IFFI)V");
+    gMethods.setNodeAccess = env->GetStaticMethodID(gBridge, "setNodeAccess", "(Z)V");
     gMethods.syncWindows = env->GetStaticMethodID(gBridge, "syncWindows", "()V");
     gMethods.requestFrame = env->GetStaticMethodID(gBridge, "requestFrame", "(I)V");
     gMethods.watchScreen = env->GetStaticMethodID(gBridge, "watchScreen", "(Z)V");
     gMethods.captureForPick = env->GetStaticMethodID(gBridge, "captureForPick", "()V");
     gMethods.openServiceSettings = env->GetStaticMethodID(gBridge, "openServiceSettings", "()V");
+    gMethods.openHome = env->GetStaticMethodID(gBridge, "openHome", "()V");
     gMethods.hapticTick = env->GetStaticMethodID(gBridge, "hapticTick", "()V");
+    gMethods.appVersion = env->GetStaticMethodID(gBridge, "appVersion", "()Ljava/lang/String;");
+    gMethods.checkForUpdate = env->GetStaticMethodID(gBridge, "checkForUpdate", "()V");
+    gMethods.installUpdate =
+        env->GetStaticMethodID(gBridge, "installUpdate", "(Ljava/lang/String;J)V");
     gMethods.renderText = env->GetStaticMethodID(
         gBridge, "renderText", "(Ljava/lang/String;FIF[F)Landroid/graphics/Bitmap;");
     return env->ExceptionCheck() ? JNI_ERR : JNI_VERSION_1_6;

@@ -42,6 +42,8 @@ struct Painter {
     void framed(Rect r, float radius, Color fill, Color line = theme::kLineStrong) const;
     // `on` : 0 = éteint, 1 = allumé.
     void toggle(Rect track, float on) const;
+    // Le bouton bleu du site. `size` : du texte, en sp.
+    void primary(Rect r, const std::string& value, float size, bool pressed) const;
     // Centré en hauteur dans `box`. Trop long, il est d'abord réduit, puis coupé.
     void label(const std::string& value, TextStyle style, Rect box, Color color,
                Align align = Align::Left) const;

@@ -7,6 +7,7 @@ namespace helix::icons {
 
 void gear(Canvas& canvas, Point center, float s, Color c);
 void cross(Canvas& canvas, Point center, float s, Color c);
+void arrowDown(Canvas& canvas, Point center, float s, Color c);
 void backspace(Canvas& canvas, Point center, float s, Color c);
 // `direction` : -1 vers la gauche, +1 vers la droite.
 void chevron(Canvas& canvas, Point center, float s, int direction, Color c);

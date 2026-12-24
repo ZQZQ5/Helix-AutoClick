@@ -13,6 +13,7 @@ public final class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        NativeBridge.updater().useTestSource(getIntent());
         NativeView view = new NativeView(this, NativeBridge.HOME);
         view.setOnApplyWindowInsetsListener((v, insets) -> {
             applyInsets(insets);
@@ -26,6 +27,13 @@ public final class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         NativeBridge.readAnimationSetting();
+        NativeBridge.homeOpened();
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean focused) {
+        super.onWindowFocusChanged(focused);
+        NativeBridge.updater().onHomeFocus(focused);
     }
 
     @SuppressWarnings("deprecation")  // Seule API disponible avant Android 11.

@@ -41,7 +41,29 @@ public:
         return true;
     }
     void watchScreen(bool on) override { watching = on; }
+    void setNodeAccess(bool on) override { nodeAccess = on; }
+    void directClick(const DirectClick& click) override {
+        ++directClicks;
+        // Comme le vrai : la réponse vient d'un autre thread, jamais pendant l'appel.
+        std::lock_guard lock(mutex_);
+        answers_.emplace_back([this, id = click.cursorId, wait = click.delay] {
+            std::this_thread::sleep_for(wait + 3ms);
+            if (App* target = app) target->directFinished(id, directResult);
+        });
+    }
+    // À appeler avant de détruire l'appli.
+    void waitForAnswers() {
+        std::vector<std::thread> pending;
+        {
+            std::lock_guard lock(mutex_);
+            pending.swap(answers_);
+        }
+        for (std::thread& answer : pending) answer.join();
+    }
     void captureForPick() override { ++picks; }
+    void checkForUpdate() override { ++updateChecks; }
+    void openHome() override { ++homeOpenings; }
+    void installUpdate(const Release& release) override { installed.push_back(release.version); }
 
     std::vector<Stroke> strokes() const {
         std::lock_guard lock(mutex_);
@@ -50,11 +72,18 @@ public:
 
     std::atomic<App*> app{nullptr};
     std::atomic<bool> watching{false};
+    std::atomic<bool> nodeAccess{false};
+    std::atomic<int> directClicks{0};
+    std::atomic<DirectResult> directResult{DirectResult::Clicked};
     int picks = 0;
+    int updateChecks = 0;
+    int homeOpenings = 0;
+    std::vector<Version> installed;
 
 private:
     mutable std::mutex mutex_;
     std::vector<Stroke> strokes_;
+    std::vector<std::thread> answers_;
 };
 
 constexpr float kDensity = 3;
@@ -98,6 +127,7 @@ struct Fixture {
         if (!app) return;
         app->stopClicking();
         std::this_thread::sleep_for(80ms);  // Laisse finir un geste en cours.
+        platform->waitForAnswers();
         app.reset();
     }
 
@@ -153,7 +183,7 @@ struct Fixture {
     }
     // Où toucher une ligne du menu ouvert, sur la page générale ou celle d'un curseur : un second
     // hôte dans le même état le dit.
-    Point menuRow(Text label, int cursor = 0) {
+    Point menuRow(Text label, int cursor = 0, const Release* release = nullptr) {
         paint(kMenuSurface, screen, kMenuDensity);
         testing::NoActions silent;
         TextEngine text(std::make_unique<testing::BlockText>());
@@ -162,8 +192,10 @@ struct Fixture {
         if (cursor > 0) twin.push(std::make_unique<menu::CursorPage>(twin, silent, cursor));
         const Config config = saved();
         const Strings strings(config.language);
-        const auto layout =
-            twin.layout({screen, kMenuDensity, 1}, {true, false, false, true, config, strings});
+        UpdateFlow update(platform->appVersion());
+        if (release) update.found(*release);
+        const auto layout = twin.layout({screen, kMenuDensity, 1},
+                                        {true, false, false, true, config, strings, &update});
         const auto* row = layout.find(strings(label));
         CHECK(row != nullptr);
         return row ? row->zones.front().center() : Point{};
@@ -664,6 +696,149 @@ TEST(neighboursDoNotHideAWatchedColor) {
     CHECK_EQ(cursors[0].opacity, 100);
     CHECK_EQ(cursors[1].opacity, 0);
     CHECK_EQ(cursors[2].opacity, 100);
+}
+
+TEST(directClicksNeverUseTheScreen) {
+    Config config = Fixture::visible();
+    config.cursors.front().method = ClickMethod::Direct;
+    Fixture f(config);
+    CHECK(!f.platform->nodeAccess);  // Rien n'est lu tant que les clics sont arrêtés.
+    f.tapPanel(kRun);
+    CHECK(f.platform->nodeAccess);
+    std::this_thread::sleep_for(700ms);
+    CHECK(f.platform->directClicks >= 3);
+    CHECK(f.platform->strokes().empty());
+    // Un doigt posé dans l'appli ne les arrête pas, même avec la pause activée.
+    f.app->userTouched();
+    const int before = f.platform->directClicks;
+    std::this_thread::sleep_for(400ms);
+    CHECK(f.platform->directClicks > before);
+}
+
+TEST(directClicksFallBackToTheFinger) {
+    Config config = Fixture::visible();
+    config.cursors.front().method = ClickMethod::Direct;
+    Fixture f(config);
+    f.platform->directResult = DirectResult::NothingThere;  // Un jeu : aucun bouton à lire.
+    f.tapPanel(kRun);
+    std::this_thread::sleep_for(900ms);
+    CHECK(f.platform->directClicks >= 1 && f.platform->directClicks <= 2);
+    CHECK(f.platform->strokes().size() >= 4);
+}
+
+TEST(nodesAreReadOnlyWhenNeeded) {
+    Config config = Fixture::visible();
+    config.addCursor({0.2f, 0.7f})->method = ClickMethod::Direct;
+    Fixture f(config);
+    f.tapPanel(kRun);
+    CHECK(f.platform->nodeAccess);
+    f.tapPanel(kRun);
+    CHECK(!f.platform->nodeAccess);
+
+    config.cursors[1].enabled = false;
+    Fixture off(config);
+    off.tapPanel(kRun);
+    CHECK(!off.platform->nodeAccess);
+}
+
+TEST(touchingTheScreenPausesTheFinger) {
+    Config config = Fixture::visible();
+    config.pauseOnTouch = true;
+    config.resumeAfter = {500, Unit::Milliseconds};
+    Fixture f(config);
+    f.tapPanel(kRun);
+    std::this_thread::sleep_for(500ms);
+    CHECK(!f.platform->strokes().empty());
+    f.app->userTouched();
+    std::this_thread::sleep_for(80ms);  // Un geste déjà parti peut finir.
+    const auto paused = f.platform->strokes().size();
+    std::this_thread::sleep_for(250ms);
+    f.app->userTouched();  // Nouveau toucher : le délai repart.
+    std::this_thread::sleep_for(350ms);
+    CHECK_EQ(f.platform->strokes().size(), paused);
+    CHECK(f.running());  // En pause, pas arrêté.
+    std::this_thread::sleep_for(500ms);
+    CHECK(f.platform->strokes().size() > paused);
+}
+
+TEST(updatesAreCheckedInUse) {
+    Fixture f;
+    CHECK_EQ(f.platform->updateChecks, 0);  // Le service seul ne se connecte à rien.
+    f.app->homeOpened();
+    f.app->homeOpened();
+    CHECK_EQ(f.platform->updateChecks, 1);  // Rouvrir l'appli aussitôt ne redemande rien.
+    f.tapPanel(kLogo);
+    CHECK_EQ(f.platform->updateChecks, 1);
+    Fixture panelOnly;
+    panelOnly.tapPanel(kLogo);  // Sans jamais ouvrir l'écran principal.
+    CHECK_EQ(panelOnly.platform->updateChecks, 1);
+
+    Config config = Fixture::visible();
+    config.checkUpdates = false;
+    Fixture off(config);
+    off.app->homeOpened();
+    off.tapPanel(kLogo);
+    CHECK_EQ(off.platform->updateChecks, 0);
+}
+
+TEST(updateInstallsOnceAndCanBeRetried) {
+    const Release release{{0, 2, 0}, "- Nouveau", "https://exemple/helix.apk", 1000};
+    Fixture f;
+    f.app->releaseFound(release);
+    f.redraw();
+    CHECK(f.platform->installed.empty());  // Jamais sans que l'utilisateur le demande.
+
+    const Metrics metrics{f.screen, kDensity, 1};
+    const Point install = testing::update::announcement(metrics, f.saved(), release).action;
+    f.tap(kHomeSurface, install);
+    CHECK_EQ(f.platform->installed.size(), 1u);
+    f.app->updateDownloaded(500);
+    f.tap(kHomeSurface, install);
+    f.app->updateInstalling();
+    f.tap(kHomeSurface, install);
+    CHECK_EQ(f.platform->installed.size(), 1u);  // Déjà en cours.
+
+    f.app->updateStopped(true);
+    f.tap(kHomeSurface, install);
+    CHECK_EQ(f.platform->installed.size(), 2u);
+}
+
+TEST(newVersionOpensFromTheMenu) {
+    const Release release{{0, 2, 0}, "- Nouveau", "https://exemple/helix.apk", 1000};
+    Config config = Fixture::visible();
+    config.dismissedUpdate = release.version;
+    Fixture f(config);
+    f.app->releaseFound(release);
+    f.redraw();
+    f.tapPanel(kRun);
+    CHECK(f.running());
+    f.press(kPanelSurface, kSettings * kDensity);
+    f.press(kMenuSurface, f.menuRow(Text::NewVersion, 0, &release));
+    CHECK_EQ(f.platform->homeOpenings, 1);
+    CHECK(f.window(kMenuSurface) == nullptr);
+    CHECK(!f.running());
+    CHECK(f.saved().dismissedUpdate == Version{});  // L'annonce s'ouvre, même déjà refusée.
+    CHECK(f.platform->installed.empty());
+}
+
+TEST(closedAnnouncementLeavesTheButton) {
+    const Release release{{0, 2, 0}, "- Nouveau", "https://exemple/helix.apk", 1000};
+    const Metrics metrics{kPhone, kDensity, 1};
+    Fixture f;
+    f.app->releaseFound(release);
+    f.redraw();
+    f.tap(kHomeSurface, testing::update::announcement(metrics, f.saved(), release).close);
+    CHECK(f.saved().dismissedUpdate == release.version);
+    CHECK(f.saved().overlayVisible);  // Le reste de la configuration ne bouge pas.
+    CHECK(f.platform->installed.empty());
+
+    // Refusée une fois, elle ne s'annonce plus, même après un redémarrage, mais s'installe encore.
+    f.close();
+    f.launch();
+    f.app->releaseFound(release);
+    f.redraw();
+    f.tap(kHomeSurface, testing::update::line(metrics, f.saved(), release));
+    CHECK_EQ(f.platform->installed.size(), 1u);
 }
 
 TEST(losingTheServiceStops) {

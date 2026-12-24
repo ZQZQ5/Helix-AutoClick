@@ -11,6 +11,9 @@ Le moteur, l'interface et le rendu sont écrits en C++ ; le Java se limite à ce
   - Cliquer seulement après un autre curseur, avec un délai fixe ou au hasard.
   - Cliquer seulement si une couleur est présente, ou absente, avec une pipette à loupe.
   - Durée d'appui, nombre de clics, couleur du curseur.
+- **Clic direct**, au choix : active le bouton de l'appli sans toucher l'écran, quand elle le permet.
+- **Pause au toucher** : les clics s'arrêtent quand vous touchez l'écran, puis reprennent.
+- **Mises à jour depuis l'appli**, avec les nouveautés de chaque version.
 - **Panneau flottant** par-dessus les autres applis, repliable en une petite pastille.
 - **Français et anglais.** Tous les réglages sont conservés après un redémarrage.
 
@@ -18,13 +21,16 @@ Le moteur, l'interface et le rendu sont écrits en C++ ; le Java se limite à ce
 
 Android 7 ou plus récent ; Android 11 pour les conditions de couleur.
 
-1. Installez l'APK, ouvrez Helix, puis touchez « Ouvrir les réglages ».
+1. Installez l'APK de la [dernière version](https://github.com/ZQZQ5/Helix-AutoClick/releases/latest),
+   ouvrez Helix, puis touchez « Ouvrir les réglages ».
 2. Activez **Helix AutoClick** dans l'accessibilité : Android l'exige pour toucher l'écran à votre
    place. Sous Android 13 et plus, il peut falloir d'abord autoriser les « paramètres restreints »
    dans la fiche de l'appli.
 3. Activez « Afficher le panneau », placez les curseurs, et démarrez.
 
-Helix ne regarde l'écran que pour les curseurs réglés sur une couleur, et n'enregistre aucune image.
+Helix ne lit l'écran que pour les curseurs réglés sur une couleur, et les boutons des autres applis
+que pour les curseurs en clic direct. Il n'enregistre aucune image et n'envoie rien : Internet ne
+sert qu'à consulter les versions publiées ici.
 
 ## Compiler
 
@@ -44,6 +50,16 @@ ctest --test-dir build/tests -j 6
 L'organisation du code et la façon d'ajouter un réglage sont décrites dans
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Les nouveautés de chaque version sont dans le
 [journal des modifications](CHANGELOG.md).
+
+## Publier une version
+
+1. Augmenter `versionCode` et `versionName` dans `app/build.gradle.kts`, et compléter
+   `CHANGELOG.md`.
+2. `scripts/publier.sh --essai` vérifie tout sans rien envoyer, puis `scripts/publier.sh` publie.
+
+La clé de signature est décrite par `keystore.properties` (`storeFile`, `storePassword`, `keyAlias`,
+`keyPassword`), qui reste sur la machine qui publie. Sans elle, aucune version installée ne peut plus
+être mise à jour : gardez-en une copie.
 
 ## Licences
 

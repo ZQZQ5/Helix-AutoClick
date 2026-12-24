@@ -21,149 +21,179 @@ constexpr auto kMaxWait = 1h;
 
 }  // namespace
 
-ClickEngine::ClickEngine(DispatchFn dispatch, StoppedFn onStopped, std::size_t maxStrokes)
+ClickEngine::ClickEngine(DispatchFn dispatch, DirectFn direct, StoppedFn onStopped,
+                         std::size_t maxStrokes)
     : dispatch_(std::move(dispatch)),
+      direct_(std::move(direct)),
       onStopped_(std::move(onStopped)),
       planner_(maxStrokes),
       thread_([this] { loop(); }) {}
 
 ClickEngine::~ClickEngine() {
-    {
-        std::lock_guard lock(mutex_);
+    signal([this] {
         quit_ = true;
         running_ = false;
-    }
-    wake_.notify_all();
+        flight_.reset();
+    });
     thread_.join();
 }
 
-void ClickEngine::start(ClickPlan plan) {
+template <class Change>
+void ClickEngine::signal(Change change) {
     {
         std::lock_guard lock(mutex_);
-        pauseFor(kStartDelay);
-        planner_.start(std::move(plan), pausedUntil_);
-        refusals_ = 0;
-        ++run_;
+        change();
         changed_ = true;
-        running_ = true;
     }
     wake_.notify_all();
+}
+
+// ---- Demandes et réponses, depuis n'importe quel thread ----
+
+void ClickEngine::start(ClickPlan plan) {
+    signal([&] {
+        pausedUntil_ = std::max(pausedUntil_, Clock::now() + kStartDelay);
+        touchedUntil_ = {};  // Toucher « Démarrer » n'est pas toucher l'appli visée.
+        planner_.start(std::move(plan), pausedUntil_);
+        flight_.reset();
+        refusals_ = 0;
+        running_ = true;
+    });
 }
 
 void ClickEngine::stop() {
-    {
-        std::lock_guard lock(mutex_);
+    signal([this] {
         running_ = false;
-    }
-    wake_.notify_all();
+        flight_.reset();
+    });
 }
 
 void ClickEngine::update(ClickPlan plan) {
-    {
-        std::lock_guard lock(mutex_);
-        planner_.update(std::move(plan), Clock::now());
-        changed_ = true;
-    }
-    wake_.notify_all();
+    signal([&] { planner_.update(std::move(plan), Clock::now()); });
 }
 
 void ClickEngine::setHeld(bool held) {
-    {
-        std::lock_guard lock(mutex_);
-        if (held_ && !held) pauseFor(kResumeDelay);
+    signal([&] {
+        if (held_ && !held) {
+            pausedUntil_ = std::max(pausedUntil_, Clock::now() + kResumeDelay);
+        }
         held_ = held;
-        changed_ = true;
-    }
-    wake_.notify_all();
+    });
+}
+
+void ClickEngine::setTouchPause(Millis resumeAfter) {
+    signal([&] {
+        if (resumeAfter < touchPause_) touchedUntil_ = {};
+        touchPause_ = resumeAfter;
+        planner_.setBriefGestures(resumeAfter > 0ms);
+    });
+}
+
+void ClickEngine::onUserTouch() {
+    signal([this] {
+        if (touchPause_ > 0ms) touchedUntil_ = Clock::now() + touchPause_;
+    });
 }
 
 void ClickEngine::onGestureFinished(std::uint64_t id, bool completed) {
-    {
-        std::lock_guard lock(mutex_);
-        if (id != gestureId_) return;  // Réponse tardive d'un geste abandonné.
+    signal([&] {
+        if (!flight_ || id != flight_->id) return;  // Réponse tardive d'un geste abandonné.
         reply_ = completed ? Reply::Completed : Reply::Cancelled;
         repliedAt_ = Clock::now();
-    }
-    wake_.notify_all();
+    });
+}
+
+void ClickEngine::onDirectFinished(int cursorId, DirectResult result) {
+    signal([&] { planner_.answerDirect(cursorId, result, Clock::now()); });
 }
 
 void ClickEngine::setColors(const std::vector<ColorSample>& samples,
                             Clock::time_point capturedAt) {
-    {
-        std::lock_guard lock(mutex_);
-        planner_.setColors(samples, capturedAt);
-        changed_ = true;
-    }
-    wake_.notify_all();
+    signal([&] { planner_.setColors(samples, capturedAt); });
 }
+
+// ---- Thread du moteur ----
 
 void ClickEngine::loop() {
     Lock lock(mutex_);
-    for (;;) {
-        wake_.wait(lock, [this] { return quit_ || (running_ && !held_); });
-        if (quit_) return;
-        if (planner_.finished()) {
-            stopByItself(lock);
-            continue;
-        }
-        if (!waitUntilDue(lock)) continue;
-
-        const auto now = Clock::now();
-        Gesture gesture;
-        gesture.strokes = planner_.plan(now);
-        if (gesture.strokes.empty()) continue;  // nextDue() est alors vide ou plus tard.
-        gesture.id = ++gestureId_;
-        send(lock, gesture, now);
+    while (!quit_) {
+        changed_ = false;
+        if (running_ && act(lock)) continue;
+        wake_.wait_until(lock, nextEvent(), [this] { return quit_ || changed_; });
     }
 }
 
-// Renvoie false si l'attente a été écourtée : tout est alors à réexaminer.
-bool ClickEngine::waitUntilDue(Lock& lock) {
-    changed_ = false;
-    const auto horizon = Clock::now() + kMaxWait;
-    const auto due = planner_.nextDue();
-    const auto target = due ? std::max(*due, pausedUntil_) : horizon;
-    const bool interrupted = wake_.wait_until(lock, std::min(target, horizon), [this] {
-        return quit_ || !running_ || held_ || changed_;
-    });
-    return !interrupted && due && target <= horizon;
+// Renvoie true si le verrou a été relâché en route : tout est alors à réexaminer.
+bool ClickEngine::act(Lock& lock) {
+    settleGesture();
+    if (held_) return false;
+    if (!flight_ && planner_.finished()) {
+        stopByItself(lock);
+        return true;
+    }
+    const bool direct = sendDirect(lock);
+    const bool gesture = sendGesture(lock);
+    return direct || gesture;
 }
 
-void ClickEngine::send(Lock& lock, const Gesture& gesture, Clock::time_point plannedAt) {
-    const auto run = run_;
-    // Après un arrêt ou un redémarrage, ce geste n'est plus celui du plan en cours.
-    const auto abandoned = [&] { return !running_ || run != run_; };
+void ClickEngine::settleGesture() {
+    if (!flight_) return;
+    const auto now = Clock::now();
+    if (reply_ == Reply::Pending && now < flight_->deadline) return;
+
+    const auto plannedAt = flight_->plannedAt;
+    flight_.reset();
+    if (reply_ == Reply::Completed) return;
+    if (reply_ == Reply::Pending) {
+        // Sans réponse, rien ne dit que le geste ait commencé.
+        planner_.rollback(plannedAt, std::max(fingersFrom(), now));
+    } else if (touchPause_ > 0ms) {
+        touchedUntil_ = std::max(touchedUntil_, repliedAt_ + touchPause_);
+        // Les échéances restent en place : la pause peut être levée avant son terme.
+        planner_.rollback(repliedAt_, repliedAt_);
+    } else {
+        fingersPausedUntil_ = std::max(fingersPausedUntil_, now + kUserTouchPause);
+        planner_.rollback(repliedAt_, fingersFrom());
+    }
+}
+
+bool ClickEngine::sendDirect(Lock& lock) {
+    const auto now = Clock::now();
+    if (now < pausedUntil_) return false;
+    const std::vector<DirectClick> clicks = planner_.planDirect(now);
+    if (clicks.empty()) return false;
+    lock.unlock();
+    for (const DirectClick& click : clicks) direct_(click);
+    lock.lock();
+    return true;
+}
+
+bool ClickEngine::sendGesture(Lock& lock) {
+    const auto now = Clock::now();
+    // Un arrêt a pu arriver pendant sendDirect(). Et un second geste annulerait celui en cours.
+    if (!running_ || held_ || flight_ || now < fingersFrom()) return false;
+    Gesture gesture;
+    gesture.strokes = planner_.plan(now);
+    if (gesture.strokes.empty()) return false;  // nextDue() est alors vide ou plus tard.
+    gesture.id = ++gestureId_;
+    flight_ = Flight{gesture.id, now, Clock::time_point::max()};
     reply_ = Reply::Pending;
 
     lock.unlock();
     const bool accepted = dispatch_(gesture);
     lock.lock();
-    if (abandoned()) return;
+    if (!flight_ || flight_->id != gesture.id) return true;  // Arrêté ou relancé entre-temps.
 
-    if (!accepted) {
-        pauseFor(kRefusalRetry);
-        planner_.rollback(plannedAt, pausedUntil_);
-        if (++refusals_ >= kMaxRefusals) stopByItself(lock);
-        return;
+    if (accepted) {
+        refusals_ = 0;
+        flight_->deadline = Clock::now() + gesture.length() + kReplyTimeout;
+        return true;
     }
-    refusals_ = 0;
-
-    // Envoyer un autre geste avant la réponse annulerait celui-ci.
-    wake_.wait_for(lock, gesture.length() + kReplyTimeout,
-                   [&] { return abandoned() || reply_ != Reply::Pending; });
-    if (abandoned() || reply_ == Reply::Completed) return;
-    if (reply_ == Reply::Cancelled) {
-        pauseFor(kUserTouchPause);
-        planner_.rollback(repliedAt_, pausedUntil_);
-    } else {
-        // Sans réponse, rien ne dit que le geste ait commencé.
-        planner_.rollback(plannedAt, std::max(pausedUntil_, Clock::now()));
-    }
-}
-
-// Vaut pour tous les clics, même ceux qu'un changement de réglage avancerait entre-temps.
-void ClickEngine::pauseFor(Millis duration) {
-    pausedUntil_ = std::max(pausedUntil_, Clock::now() + duration);
+    flight_.reset();
+    fingersPausedUntil_ = std::max(fingersPausedUntil_, Clock::now() + kRefusalRetry);
+    planner_.rollback(now, fingersFrom());
+    if (++refusals_ >= kMaxRefusals) stopByItself(lock);
+    return true;
 }
 
 void ClickEngine::stopByItself(Lock& lock) {
@@ -171,6 +201,21 @@ void ClickEngine::stopByItself(Lock& lock) {
     lock.unlock();
     onStopped_();
     lock.lock();
+}
+
+ClickEngine::Clock::time_point ClickEngine::nextEvent() const {
+    auto next = Clock::now() + kMaxWait;
+    if (!running_) return next;
+    if (flight_) next = std::min(next, flight_->deadline);
+    if (held_) return next;
+    if (const auto due = planner_.nextDirectDue()) next = std::min(next, std::max(*due, pausedUntil_));
+    if (flight_) return next;
+    if (const auto due = planner_.nextDue()) next = std::min(next, std::max(*due, fingersFrom()));
+    return next;
+}
+
+ClickEngine::Clock::time_point ClickEngine::fingersFrom() const {
+    return std::max({pausedUntil_, fingersPausedUntil_, touchedUntil_});
 }
 
 }  // namespace helix

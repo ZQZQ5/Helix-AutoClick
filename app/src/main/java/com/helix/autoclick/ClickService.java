@@ -1,6 +1,7 @@
 package com.helix.autoclick;
 
 import android.accessibilityservice.AccessibilityService;
+import android.accessibilityservice.AccessibilityServiceInfo;
 import android.accessibilityservice.GestureDescription;
 import android.content.BroadcastReceiver;
 import android.content.Context;
@@ -24,10 +25,14 @@ import android.view.accessibility.AccessibilityEvent;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * Pose les fenêtres flottantes, envoie les gestes et capture l'écran quand le C++ le demande.
+ * Pose les fenêtres flottantes, clique et capture l'écran quand le C++ le demande.
  * Android le relance seul après un redémarrage, sans que l'écran principal ait été ouvert.
  */
 public final class ClickService extends AccessibilityService {
+    // Android 7 ne signale pas les changements de fenêtre à un service qui ne demande aucun
+    // événement : Helix y cliquerait sur des boutons disparus. Le doigt simulé prend le relais.
+    private static final boolean CAN_CLICK_NODES = Build.VERSION.SDK_INT >= 26;
+
     private static volatile ClickService instance;
 
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -36,6 +41,7 @@ public final class ClickService extends AccessibilityService {
     private DisplayManager displays;
     private OverlayWindows overlays;
     private ScreenCapture captures;  // null avant Android 11.
+    private volatile NodeClicker clicker;  // null si aucun curseur n'utilise le clic direct.
     // Les fins de geste ont leur propre thread : la cadence ne dépend pas de l'affichage.
     private HandlerThread gestureThread;
     private Handler gestures;
@@ -93,6 +99,8 @@ public final class ClickService extends AccessibilityService {
             unregisterReceiver(screenOff);
             overlays.clear();
             if (captures != null) captures.stop();
+            if (clicker != null) clicker.stop();
+            clicker = null;
             gestureThread.quitSafely();
         }
         return false;
@@ -165,6 +173,9 @@ public final class ClickService extends AccessibilityService {
 
                 @Override
                 public void onCancelled(GestureDescription description) {
+                    // Android 11 ne distingue pas nos gestes du vrai doigt (voir NativeView) : là,
+                    // seul un geste annulé montre que l'utilisateur touche l'écran.
+                    if (Build.VERSION.SDK_INT == 30) NativeBridge.userTouched();
                     NativeBridge.gestureFinished(id, false);
                 }
             }, gestures);
@@ -173,6 +184,37 @@ public final class ClickService extends AccessibilityService {
             Log.w("Helix", "Geste refusé", refused);
             return false;
         }
+    }
+
+    void directClick(int cursor, float x, float y, int delayMs) {
+        NodeClicker current = clicker;
+        if (current != null) {
+            current.click(cursor, (int) x, (int) y, delayMs);
+        } else {
+            NativeBridge.directFinishedLater(cursor,
+                    CAN_CLICK_NODES ? NodeClicker.NO_ANSWER : NodeClicker.NOTHING_THERE);
+        }
+    }
+
+    /** Helix ne voit les fenêtres des autres applis qu'entre setNodeAccess(true) et (false). */
+    synchronized void setNodeAccess(boolean on) {
+        if (!CAN_CLICK_NODES || on == (clicker != null)) return;
+        if (on) {
+            showOtherWindows(true);
+            clicker = new NodeClicker(this);
+        } else {
+            clicker.stop();
+            clicker = null;
+            showOtherWindows(false);
+        }
+    }
+
+    private void showOtherWindows(boolean on) {
+        AccessibilityServiceInfo info = getServiceInfo();
+        if (info == null) return;  // Service en train de se couper.
+        int flag = AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS;
+        info.flags = on ? info.flags | flag : info.flags & ~flag;
+        setServiceInfo(info);  // Vide aussi ce qu'Android gardait en mémoire de ces fenêtres.
     }
 
     void watchScreen(boolean on) {

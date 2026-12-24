@@ -21,6 +21,7 @@ constexpr float kHideTop = kSettingsTop + kSettingsHeight;
 constexpr float kHideHeight = 44;
 constexpr float kWindowHeight = kHideTop + kHideHeight + kMargin;
 
+constexpr float kBadge = 7.5f;  // Rayon de la pastille « nouvelle version ».
 constexpr float kPill = 36;  // Côté de la pastille du mode mini.
 
 float lerp(float a, float b, float t) { return a + (b - a) * t; }
@@ -69,13 +70,16 @@ bool PanelView::draw(Canvas& canvas, const Metrics& metrics, const UiState& stat
                      float u) {
     active_.to(state.running ? 1.f : 0.f);
     folded_.to(state.config.compact ? 1.f : 0.f);
+    badge_.to(state.update && state.update->pending() ? 1.f : 0.f);
     if (first_ || !state.animate) {
         active_.snap(active_.target());
         folded_.snap(folded_.target());
+        badge_.snap(badge_.target());
         first_ = false;
     } else {
         active_.step(dt);
         folded_.step(dt, 0.01f);
+        badge_.step(dt);
     }
     const float active = active_.value();
     // La fenêtre déjà réduite à la pastille ne contient plus la place du panneau ouvert.
@@ -134,7 +138,13 @@ bool PanelView::draw(Canvas& canvas, const Metrics& metrics, const UiState& stat
 
         divider(kSettingsTop);
         const Color gear = icon(Button::Settings);
-        icons::gear(canvas, area(Button::Settings, u).center(), 1.08f * u, gear);
+        const Point wheel = area(Button::Settings, u).center();
+        icons::gear(canvas, wheel, 1.08f * u, gear);
+        if (badge_.value() > 0) {
+            const Point dot = wheel + Point{9.5f, -9.5f} * u;
+            canvas.circle(dot, 5 * u * badge_.value(), theme::kSurface.fade(shown));
+            canvas.circle(dot, 3.2f * u * badge_.value(), theme::kBlueHigh.fade(shown));
+        }
         divider(kHideTop);
         const Color cross = icon(Button::Hide);
         icons::cross(canvas, area(Button::Hide, u).center(), u, cross);
@@ -146,7 +156,16 @@ bool PanelView::draw(Canvas& canvas, const Metrics& metrics, const UiState& stat
     drawLogo(canvas, Rect::around(logo, lerp(26, 21, folded) * u * push,
                                   lerp(28, 23, folded) * u * push));
 
-    return active_.moving() || folded_.moving();
+    if (badge_.value() > 0) {
+        // À cheval sur le coin, mais toujours dans la fenêtre.
+        const Point corner{body.right() - 5 * u, body.y + 5 * u};
+        const float s = u * badge_.value();
+        canvas.circle(corner, (kBadge + 2) * s, theme::kSurface);
+        canvas.circle(corner, kBadge * s, theme::kBlue);
+        icons::arrowDown(canvas, corner, 0.95f * s, theme::kWhite);
+    }
+
+    return active_.moving() || folded_.moving() || badge_.moving();
 }
 
 void PanelView::touch(const TouchEvent& event, const Metrics& metrics, const UiState& state,

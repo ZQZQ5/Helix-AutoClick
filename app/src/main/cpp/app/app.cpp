@@ -13,6 +13,8 @@ constexpr float kCursorSpacing = 64;  // dp
 constexpr auto kWindowsSettle = std::chrono::milliseconds{600};
 // Un clic injecté n'annule un toucher qu'à son tout début : ensuite, le moteur est suspendu.
 constexpr auto kOurCancelDelay = std::chrono::milliseconds{200};
+// GitHub limite les demandes anonymes ; dix appuis de suite n'en valent qu'une.
+constexpr auto kUpdateCheckEvery = std::chrono::minutes{30};
 constexpr float kStillFinger = 8;     // dp
 constexpr float kMarkReach = 26;      // dp : anneau, onde et numéro d'un curseur de taille moyenne.
 
@@ -32,6 +34,7 @@ App::App(std::unique_ptr<Platform> platform, std::unique_ptr<TextRasterizer> ras
       configPath_(std::move(configPath)),
       config_(loadConfig(configPath_, defaultsFor(systemLanguage))),
       strings_(config_.language),
+      update_(platform_->appVersion()),
       text_(std::move(rasterizer)),
       home_(text_, *this),
       panel_(*this),
@@ -47,7 +50,10 @@ App::App(std::unique_ptr<Platform> platform, std::unique_ptr<TextRasterizer> ras
               feedback_.sent(gesture);
               return platform_->dispatchGesture(gesture);
           },
-          [this] { engineStopped(); }, platform_->maxStrokes()) {}
+          [this](const DirectClick& click) { platform_->directClick(click); },
+          [this] { engineStopped(); }, platform_->maxStrokes()) {
+    updateTouchPause();
+}
 
 // --- Événements venant d'Android ---------------------------------------------------------
 
@@ -105,6 +111,13 @@ void App::gestureFinished(std::uint64_t id, bool completed) {
     for (const int cursor : clicked) platform_->requestFrame(surfaceOf(cursor));
 }
 
+void App::directFinished(int cursorId, DirectResult result) {
+    if (result == DirectResult::Clicked && feedback_.clicked(cursorId) && animate_) {
+        platform_->requestFrame(surfaceOf(cursorId));
+    }
+    engine_.onDirectFinished(cursorId, result);
+}
+
 void App::watchCaptured(const ScreenImage& image, Time requestedAt) {
     if (requestedAt < colorsValidFrom_.load()) return;
     engine_.setColors(colors_.sample(image), requestedAt);
@@ -133,6 +146,68 @@ void App::pickCaptured(const ScreenImage* image) {
     cursor->color.choose(colorAt(*image, at));
     stopPicking();
     configChanged(true);
+}
+
+// --- Mise à jour ------------------------------------------------------------------------------
+
+void App::homeOpened() { lookForUpdate(); }
+
+void App::lookForUpdate() {
+    const Time now = std::chrono::steady_clock::now();
+    const bool recent = lastUpdateCheck_ != Time::min() && now - lastUpdateCheck_ < kUpdateCheckEvery;
+    if (!config_.checkUpdates || recent) return;
+    lastUpdateCheck_ = now;
+    platform_->checkForUpdate();
+}
+
+void App::updateChanged() {
+    platform_->requestFrame(kHomeSurface);
+    platform_->requestFrame(kPanelSurface);
+    platform_->requestFrame(kMenuSurface);
+}
+
+void App::releaseFound(const Release& release) {
+    update_.found(release);
+    updateChanged();
+}
+
+void App::installUpdate() {
+    if (!update_.start()) return;
+    platform_->hapticTick();
+    platform_->installUpdate(*update_.release());
+    updateChanged();
+}
+
+void App::dismissUpdate() {
+    if (!update_.release()) return;
+    config_.dismissedUpdate = update_.release()->version;
+    saveConfig(config_, configPath_);
+    updateChanged();
+}
+
+void App::showUpdate() {
+    // Helix passe devant : les clics tomberaient sur son propre écran.
+    stopClicking();
+    closeMenu();
+    config_.dismissedUpdate = {};
+    saveConfig(config_, configPath_);
+    platform_->openHome();
+    updateChanged();
+}
+
+void App::updateDownloaded(std::int64_t bytes) {
+    update_.downloaded(bytes);
+    updateChanged();
+}
+
+void App::updateInstalling() {
+    update_.installing();
+    updateChanged();
+}
+
+void App::updateStopped(bool failed) {
+    update_.stopped(failed);
+    updateChanged();
 }
 
 // --- Fenêtres ---------------------------------------------------------------------------------
@@ -222,6 +297,8 @@ void App::touch(SurfaceId surface, TouchEvent event) {
         case kMenuSurface: menu_.touch(event, metrics, state()); break;
         case kPickerSurface: picker_.touch(event, metrics); break;
         case kPanelSurface: {
+            // Le panneau sert des jours sans que l'écran principal soit rouvert.
+            if (event.action == TouchAction::Down) lookForUpdate();
             const Rect bounds = dock_.bounds();
             panel_.touch(event, metrics, state(), {bounds.x, bounds.y}, panelUnit());
             break;
@@ -391,7 +468,8 @@ void App::applyConfig(const Config& config, bool final) {
 
 UiState App::state() const {
     return {serviceConnected_, engine_.running(), animate_,        platform_->canCaptureScreen(),
-            config_,           strings_,          dock_.onRight()};
+            config_,           strings_,          &update_,
+            dock_.onRight()};
 }
 
 std::vector<Point> App::cursorPoints() const {
@@ -467,23 +545,31 @@ void App::updatePlan() {
     wantsColors_ = std::any_of(next.begin(), next.end(), [](const CursorPlan& cursor) {
         return cursor.color.rule != ColorRule::Off;
     });
+    wantsNodes_ = std::any_of(next.begin(), next.end(), [](const CursorPlan& cursor) {
+        return cursor.method == ClickMethod::Direct;
+    });
     colors_.setPlan(next, screen_);
     engine_.update(std::move(next));
     updateWatch();
 }
 
 void App::updateWatch() {
-    // Le moteur peut s'arrêter ou repartir pendant l'appel : on revérifie jusqu'à ce que la
-    // demande corresponde à l'état.
-    const auto wanted = [this] { return engine_.running() && wantsColors_; };
-    bool on = false;
+    // Rien n'est lu, ni l'écran ni les boutons, tant que les clics sont arrêtés. Le moteur peut
+    // s'arrêter ou repartir pendant l'appel : on revérifie jusqu'à ce que la demande corresponde.
+    bool running = false;
     do {
-        on = wanted();
-        platform_->watchScreen(on);
-    } while (on != wanted());
+        running = engine_.running();
+        platform_->watchScreen(running && wantsColors_);
+        platform_->setNodeAccess(running && wantsNodes_);
+    } while (running != engine_.running());
+}
+
+void App::updateTouchPause() {
+    engine_.setTouchPause(Millis{config_.pauseOnTouch ? config_.resumeAfter.ms : 0});
 }
 
 void App::configChanged(bool save) {
+    updateTouchPause();
     placePanel(false);
     if (save) saveConfig(config_, configPath_);
     refresh();

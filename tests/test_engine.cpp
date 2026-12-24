@@ -5,12 +5,16 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <functional>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <random>
+#include <set>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "engine/click_engine.h"
@@ -1251,6 +1255,673 @@ TEST(limitsStayExactThroughCancellations) {
     }
 }
 
+// ==== Planner : clics directs ====
+
+namespace {
+
+CursorPlan direct(int id, Millis interval, std::int64_t limit = 0) {
+    CursorPlan c = cursor(id, interval, 0ms, limit);
+    c.method = ClickMethod::Direct;
+    return c;
+}
+
+CursorPlan directFollower(int id, int leader, Millis delay = 0ms) {
+    CursorPlan c = follower(id, leader, delay);
+    c.method = ClickMethod::Direct;
+    return c;
+}
+
+// Un téléphone où gestes et clics directs se mêlent. Il tient ses propres comptes de ce que les
+// applis ont vraiment reçu, et vérifie chaque clic sans rien demander au Planner.
+class MixedPhone {
+public:
+    struct Answer {
+        Millis after;
+        DirectResult result;
+    };
+    struct Tap {
+        int id;
+        bool finger;
+        Time start;
+        Time end;
+    };
+
+    std::function<Answer(int id)> answer = [](int) { return Answer{4ms, DirectResult::Clicked}; };
+    // Durée jouée d'un geste avant que l'utilisateur ne l'annule ; vide = jusqu'au bout.
+    std::function<std::optional<Millis>(Millis length)> cancel = [](Millis) { return std::nullopt; };
+    Millis cancelPause{400};
+    std::vector<Tap> taps;
+    std::vector<std::pair<int, Time>> asked;
+    int gestures = 0;
+    Time now = at(0);
+
+    explicit MixedPhone(ClickPlan plan, std::size_t maxStrokes = kMaxStrokes,
+                        std::uint32_t seed = 1)
+        : planner_(maxStrokes, seed), plan_(std::move(plan)), maxStrokes_(maxStrokes) {
+        planner_.start(plan_, now);
+    }
+
+    void restart(ClickPlan plan) {
+        for (Asked& a : pending_) a.counts = false;
+        flight_.reset();
+        taps.clear();
+        fallbackUntil_.clear();
+        owed_.clear();
+        quietUntil_.clear();
+        readings_.clear();
+        plan_ = std::move(plan);
+        updated_ = false;
+        planner_.start(plan_, now);
+    }
+    void update(ClickPlan plan) {
+        for (Asked& a : pending_) {
+            if (!find(plan, a.id)) a.counts = false;
+        }
+        std::erase_if(taps, [&](const Tap& t) { return !find(plan, t.id); });
+        std::erase_if(quietUntil_, [&](const auto& q) { return !find(plan, q.first); });
+        std::erase_if(fallbackUntil_, [&](const auto& f) { return !find(plan, f.first); });
+        plan_ = std::move(plan);
+        updated_ = true;
+        planner_.update(plan_, now);
+    }
+    void forgetFallback(int id) { fallbackUntil_.erase(id); }
+    void brief(bool on) {
+        brief_ = on;
+        planner_.setBriefGestures(on);
+    }
+    void capture(int id, std::uint32_t rgb, Time when) {
+        const auto known = readings_.find(id);
+        if (known == readings_.end() || known->second.second <= when) readings_[id] = {rgb, when};
+        planner_.setColors({{id, rgb}}, when);
+    }
+    void pauseFingers(Millis duration) { fingersFrom_ = now + duration; }
+
+    const ClickPlan& plan() const { return plan_; }
+    bool finished() const { return !flight_ && planner_.finished(); }
+    std::int64_t count(int id) const {
+        return std::count_if(taps.begin(), taps.end(), [id](const Tap& t) { return t.id == id; });
+    }
+    std::vector<Tap> of(int id) const {
+        std::vector<Tap> own;
+        std::copy_if(taps.begin(), taps.end(), std::back_inserter(own),
+                     [id](const Tap& t) { return t.id == id; });
+        return own;
+    }
+
+    void runUntil(std::int64_t end) {
+        while (step(at(end))) {
+        }
+        now = std::max(now, at(end));
+    }
+    // Va au prochain événement ; faux s'il n'y en a plus avant `end`.
+    bool step(Time end) {
+        std::optional<Time> next;
+        const auto consider = [&](std::optional<Time> t) {
+            if (t && (!next || *t < *next)) next = t;
+        };
+        for (const Asked& a : pending_) consider(a.answeredAt);
+        if (flight_) consider(flight_->end);
+        consider(planner_.nextDirectDue());
+        if (!flight_ && planner_.nextDue()) consider(std::max(*planner_.nextDue(), fingersFrom_));
+        if (!next || *next >= end) return false;
+        now = std::max(now, *next);
+
+        deliverAnswers();
+        landGesture();
+        sendDirect();
+        if (!flight_ && now >= fingersFrom_) sendGesture();
+        return true;
+    }
+
+private:
+    struct Asked {
+        int id;
+        Time at;
+        Time answeredAt;
+        DirectResult result;
+        bool counts;  // Faux après un redémarrage, un retrait, ou six secondes de silence.
+    };
+    struct Flight {
+        Time sent;
+        Time end;
+        bool cancelled;
+    };
+
+    static const CursorPlan* find(const ClickPlan& plan, int id) {
+        const auto it = std::find_if(plan.begin(), plan.end(),
+                                     [id](const CursorPlan& c) { return c.id == id; });
+        return it == plan.end() ? nullptr : &*it;
+    }
+
+    void deliverAnswers() {
+        for (Asked& a : pending_) {
+            if (a.counts && a.at + 6s <= now && a.answeredAt > now) {
+                a.counts = false;  // Le Planner s'en rend compte à son prochain planDirect().
+                record(a, now, DirectResult::NoAnswer);
+            }
+        }
+        // Dans un ordre quelconque : celui des demandes n'est pas celui des réponses.
+        for (const Asked& a : std::vector<Asked>(pending_)) {
+            if (a.answeredAt > now) continue;
+            if (a.counts) record(a, now, a.result);
+            planner_.answerDirect(a.id, a.result, now);
+        }
+        std::erase_if(pending_, [this](const Asked& a) { return a.answeredAt <= now; });
+    }
+    void record(const Asked& a, Time when, DirectResult result) {
+        if (result == DirectResult::NothingThere) {
+            fallbackUntil_[a.id] = when + 3s;
+            owed_.insert(a.id);
+            return;
+        }
+        taps.push_back({a.id, false, a.at, std::max(when, a.at)});
+        if (result == DirectResult::NoAnswer) quietUntil_[a.id] = std::max(when, a.at) + 1s;
+    }
+
+    void landGesture() {
+        if (!flight_ || flight_->end > now) return;
+        if (flight_->cancelled) {
+            std::erase_if(taps, [this](const Tap& t) {
+                const bool undone = t.finger && t.start >= flight_->sent && t.end >= now;
+                if (undone) owed_.insert(t.id);
+                return undone;
+            });
+            planner_.rollback(now, now + cancelPause);
+            fingersFrom_ = std::max(fingersFrom_, now + cancelPause);
+        }
+        flight_.reset();
+    }
+
+    void sendDirect() {
+        const auto clicks = planner_.planDirect(now);
+        const auto next = planner_.nextDirectDue();
+        CHECK(!next || *next > now);
+        for (const DirectClick& click : clicks) {
+            const CursorPlan& c = *find(plan_, click.cursorId);
+            CHECK(c.method == ClickMethod::Direct && c.press <= 100ms);
+            CHECK(click.delay >= 0ms && click.delay <= 60ms);
+            CHECK_EQ(click.at.x, c.at.x);
+            CHECK(now >= fallbackUntil_[c.id]);
+            const Time start = now + click.delay;
+            checkClick(c, start, false);
+            asked.emplace_back(c.id, start);
+            if (isPending(c.id, false)) {
+                // Une demande de trop : Platform la refuse aussitôt. Admis seulement si la
+                // précédente est restée six secondes sans réponse.
+                CHECK(oldestPending(c.id) + 6s <= now);
+                record({c.id, start, now, DirectResult::NoAnswer, true}, now,
+                       DirectResult::NoAnswer);
+                planner_.answerDirect(c.id, DirectResult::NoAnswer, now);
+                continue;
+            }
+            const Answer a = answer(c.id);
+            pending_.push_back({c.id, start, start + a.after, a.result, true});
+        }
+    }
+
+    void sendGesture() {
+        const auto strokes = planner_.plan(now);
+        const auto next = planner_.nextDue();
+        CHECK(!strokes.empty() || !next || *next > now);
+        checkGesture(strokes, maxStrokes_);
+        if (strokes.empty()) return;
+        const Millis length = Gesture{0, strokes}.length();
+        if (brief_) CHECK(length <= 150ms || strokes.size() == 1);
+        for (const Stroke& s : strokes) {
+            const CursorPlan& c = *find(plan_, s.cursorId);
+            CHECK(c.method == ClickMethod::Finger || c.press > 100ms ||
+                  now + s.start < fallbackUntil_[c.id]);
+            checkClick(c, now + s.start, true);
+            taps.push_back({c.id, true, now + s.start, now + s.end()});
+        }
+        ++gestures;
+        const auto played = cancel(length + kOverhead);
+        flight_ = Flight{now, now + played.value_or(length + kOverhead), played.has_value()};
+    }
+
+    Time oldestPending(int id) const {
+        Time oldest = Time::max();
+        for (const Asked& a : pending_) {
+            if (a.id == id) oldest = std::min(oldest, a.at);
+        }
+        return oldest;
+    }
+    bool isPending(int id, bool counting) const {
+        return std::any_of(pending_.begin(), pending_.end(), [&](const Asked& a) {
+            return a.id == id && (a.counts || !counting);
+        });
+    }
+
+    void checkClick(const CursorPlan& c, Time start, bool finger) {
+        CHECK(!isPending(c.id, true));
+        CHECK(c.limit == 0 || count(c.id) < c.limit);
+        CHECK(start >= quietUntil_[c.id]);
+        const auto own = of(c.id);
+        if (!own.empty()) CHECK(start > own.back().end);
+        if (c.color.rule != ColorRule::Off) checkColor(c, start, own);
+        // Un clic lancé avant un changement de curseur suivi, puis refait : il n'attend plus rien.
+        const bool redone = owed_.erase(c.id) > 0;
+        if (c.after != 0 && !(redone && updated_)) checkFollower(c, start, finger, own);
+        if (c.after == 0 && !own.empty() && !updated_) {
+            const auto passed = static_cast<std::int64_t>(own.size()) - 1;
+            CHECK(start >= own.front().start + c.interval * passed);
+        }
+    }
+    void checkColor(const CursorPlan& c, Time start, const std::vector<Tap>& own) {
+        const auto reading = readings_.find(c.id);
+        CHECK(reading != readings_.end());
+        if (reading == readings_.end()) return;
+        CHECK(start - reading->second.second < 1500ms);
+        CHECK((reading->second.first == kRed) == (c.color.rule == ColorRule::Is));
+        if (c.color.recheck && !own.empty()) CHECK(reading->second.second > own.back().end);
+    }
+    void checkFollower(const CursorPlan& c, Time start, bool finger, const std::vector<Tap>& own) {
+        if (!updated_) CHECK(count(c.id) < count(c.after));
+        const auto leader = of(c.after);
+        CHECK(std::any_of(leader.begin(), leader.end(), [&](const Tap& t) {
+            // Le doigt se lève un peu après l'heure prévue : un suiveur direct doit l'attendre.
+            const bool late = t.finger && !finger && t.end >= fallbackUntil_[c.id];
+            const bool elapsed = t.end + (late ? kOverhead : 0ms) + c.afterDelay <= start;
+            return elapsed && (own.empty() || t.end + kOverhead > own.back().start);
+        }));
+    }
+
+    Planner planner_;
+    ClickPlan plan_;
+    std::size_t maxStrokes_;
+    bool brief_ = false;
+    bool updated_ = false;  // Les comptes d'avant un changement ne se comparent plus.
+    Time fingersFrom_ = at(0);
+    std::optional<Flight> flight_;
+    std::vector<Asked> pending_;
+    std::map<int, Time> fallbackUntil_;
+    std::map<int, Time> quietUntil_;
+    std::set<int> owed_;  // Refusés en direct ou interrompus, à refaire.
+    std::map<int, std::pair<std::uint32_t, Time>> readings_;
+};
+
+}  // namespace
+
+TEST(directClicksKeepTheCadence) {
+    std::mt19937 random(3);
+    MixedPhone phone({direct(1, 100ms)});
+    phone.answer = [&](int) {
+        return MixedPhone::Answer{Millis{std::uniform_int_distribution(1, 90)(random)},
+                                  DirectResult::Clicked};
+    };
+    phone.runUntil(100'000);
+    CHECK_EQ(phone.taps.size(), 1000u);
+    CHECK_EQ(msOf(phone.taps.back().start), 99'900);
+    CHECK_EQ(phone.gestures, 0);  // Aucun doigt simulé.
+}
+
+TEST(aSlowAppGetsNoBurst) {
+    MixedPhone phone({direct(1, 100ms)});
+    phone.answer = [](int) { return MixedPhone::Answer{250ms, DirectResult::Clicked}; };
+    phone.runUntil(10'000);
+    const auto taps = phone.of(1);
+    CHECK(taps.size() >= 39 && taps.size() <= 40);
+    for (std::size_t i = 1; i < taps.size(); ++i) CHECK(taps[i].start - taps[i - 1].start >= 250ms);
+    phone.answer = [](int) { return MixedPhone::Answer{1ms, DirectResult::Clicked}; };
+    phone.runUntil(12'000);
+    CHECK(phone.count(1) <= 61);  // L'appli va de nouveau vite : rien n'est rattrapé.
+}
+
+TEST(directClicksShareNothing) {
+    ClickPlan plan;
+    for (int id = 1; id <= 30; ++id) plan.push_back(direct(id, 1000ms));
+    plan.push_back(cursor(31, 1h, 30s));
+    MixedPhone phone(plan);
+    phone.runUntil(30'000);
+    CHECK_EQ(phone.gestures, 1);
+    for (int id = 1; id <= 30; ++id) {
+        const auto taps = phone.of(id);
+        CHECK_EQ(taps.size(), 30u);
+        for (std::size_t i = 0; i < taps.size(); ++i) {
+            CHECK_EQ(msOf(taps[i].start), static_cast<std::int64_t>(i) * 1000);  // Tous à l'heure.
+        }
+    }
+}
+
+TEST(aCancelledGestureDoesNotTouchDirectClicks) {
+    MixedPhone phone({cursor(1, 1h, 10s, 1), direct(2, 300ms, 20)});
+    phone.cancel = [&](Millis) {
+        return phone.gestures < 5 ? std::optional<Millis>{700ms} : std::nullopt;
+    };
+    phone.runUntil(60'000);
+    CHECK(phone.finished());
+    CHECK_EQ(phone.count(1), 1);
+    const auto taps = phone.of(2);
+    CHECK_EQ(taps.size(), 20u);
+    for (std::size_t i = 0; i < taps.size(); ++i) {
+        CHECK_EQ(msOf(taps[i].start), static_cast<std::int64_t>(i) * 300);
+    }
+}
+
+TEST(withoutAButtonTheFingerTakesOver) {
+    MixedPhone phone({direct(1, 500ms)});
+    phone.answer = [](int) { return MixedPhone::Answer{5ms, DirectResult::NothingThere}; };
+    phone.runUntil(3400);
+    CHECK_EQ(phone.asked.size(), 1u);
+    CHECK_EQ(msOf(phone.taps.front().start), 5);  // Refait aussitôt.
+    CHECK_EQ(phone.count(1), 7);                  // Puis à son rythme : 500, 1000…
+    CHECK_EQ(msOf(phone.taps[1].start), 500);
+    phone.answer = [](int) { return MixedPhone::Answer{5ms, DirectResult::Clicked}; };
+    phone.runUntil(3900);
+    CHECK_EQ(phone.asked.size(), 2u);  // Trois secondes plus tard, il retente.
+    CHECK(!phone.taps.back().finger);
+
+    MixedPhone once({direct(1, 500ms, 1), follower(2, 1)});
+    once.answer = [](int) { return MixedPhone::Answer{5ms, DirectResult::NothingThere}; };
+    once.runUntil(5000);
+    CHECK(once.finished());
+    CHECK_EQ(once.count(1), 1);
+    CHECK(once.taps.front().finger);
+    CHECK_EQ(once.count(2), 1);
+}
+
+TEST(aSilentAppIsLeftAlone) {
+    MixedPhone phone({direct(1, 100ms), directFollower(2, 1)});
+    phone.answer = [](int id) {
+        return MixedPhone::Answer{10ms, id == 1 ? DirectResult::NoAnswer : DirectResult::Clicked};
+    };
+    phone.runUntil(10'000);
+    CHECK(phone.count(1) >= 9 && phone.count(1) <= 10);
+    CHECK_EQ(phone.count(2), phone.count(1));  // Compté : le suiveur suit.
+    CHECK_EQ(phone.gestures, 0);               // Jamais refait au doigt.
+}
+
+TEST(aLostAnswerIsNotWaitedForever) {
+    MixedPhone phone({direct(1, 100ms, 2), cursor(2, 1000ms)});
+    bool first = true;
+    phone.answer = [&](int) {
+        const Millis after = std::exchange(first, false) ? 6500ms : 3ms;
+        return MixedPhone::Answer{after, DirectResult::NothingThere};
+    };
+    phone.runUntil(6900);
+    CHECK_EQ(phone.asked.size(), 1u);
+    CHECK_EQ(phone.count(1), 1);  // Peut-être fait : compté. La réponse à 6,5 s ne change rien.
+    CHECK_EQ(phone.count(2), 7);  // Les autres n'ont pas attendu.
+    phone.runUntil(7500);
+    CHECK_EQ(phone.asked.size(), 2u);
+    CHECK_EQ(msOf(phone.asked.back().second), 7001);
+}
+
+TEST(aLongPressNeedsAFinger) {
+    CursorPlan hold = direct(1, 1000ms);
+    hold.press = 101ms;
+    CursorPlan tap = direct(2, 1000ms);
+    tap.press = 100ms;
+    MixedPhone phone({hold, tap});
+    phone.runUntil(5000);
+    for (const auto& t : phone.of(1)) CHECK(t.finger && t.end - t.start == 101ms);
+    for (const auto& t : phone.of(2)) CHECK(!t.finger);
+    CHECK_EQ(phone.count(1), 5);
+    CHECK_EQ(phone.count(2), 5);
+}
+
+TEST(aDirectCursorFollowsAFinger) {
+    // Tous les clics du geste comptent, pas seulement le premier : un appui long en prévoit dix.
+    MixedPhone phone({cursor(1, 1h, 5s), cursor(2, 500ms, 10ms), directFollower(3, 2, 20ms)});
+    phone.runUntil(4900);
+    CHECK_EQ(phone.gestures, 1);
+    CHECK_EQ(phone.count(3), 10);
+    CHECK_EQ(msOf(phone.of(3)[1].start), 500 + 10 + kOverhead.count() + 20);
+
+    // Interrompu avant l'appui de 1000 : celui-là ne réveille personne.
+    MixedPhone touched({cursor(1, 1h, 5s), cursor(2, 500ms, 10ms), directFollower(3, 2)});
+    touched.cancel = [&](Millis) { return std::optional<Millis>{900ms}; };
+    touched.runUntil(1290);
+    CHECK_EQ(touched.count(3), 2);
+}
+
+TEST(aFingerFollowsADirectCursor) {
+    MixedPhone phone({direct(1, 200ms), follower(2, 1, 30ms), directFollower(3, 2)});
+    phone.runUntil(10'000);
+    CHECK_EQ(phone.count(1), 50);
+    CHECK_EQ(phone.count(2), 50);
+    CHECK_EQ(phone.count(3), 50);
+    for (const auto& t : phone.of(2)) CHECK(t.finger);
+}
+
+TEST(whatHappensDuringAGestureSurvivesItsCancellation) {
+    // 2 clique pendant l'appui long ; son suiveur au doigt n'a pas pu partir avant l'annulation.
+    MixedPhone phone({cursor(1, 1h, 10s, 1), direct(2, 1h, 1), follower(3, 2)});
+    phone.cancel = [&](Millis) {
+        return phone.gestures == 1 ? std::optional<Millis>{800ms} : std::nullopt;
+    };
+    phone.runUntil(60'000);
+    CHECK(phone.finished());
+    CHECK_EQ(phone.count(2), 1);
+    CHECK_EQ(phone.count(3), 1);
+
+    // Le suiveur était déjà passé dans ce geste, puis a été réveillé de nouveau : deux clics.
+    MixedPhone again({direct(2, 400ms, 2), follower(3, 2), cursor(1, 1h, 10s, 1)});
+    again.pauseFingers(20ms);
+    again.cancel = phone.cancel;
+    again.runUntil(60'000);
+    CHECK(again.finished());
+    CHECK_EQ(again.count(3), 2);
+}
+
+TEST(aCaptureDuringADirectClickProvesNothing) {
+    MixedPhone phone({onColor(direct(1, 50ms), ColorRule::Is, true)});
+    phone.answer = [](int) { return MixedPhone::Answer{40ms, DirectResult::Clicked}; };
+    phone.capture(1, kRed, at(0));
+    phone.runUntil(100);
+    CHECK_EQ(phone.count(1), 1);
+    phone.capture(1, kRed, at(30));  // Demandée avant la réponse, à 40.
+    phone.runUntil(200);
+    CHECK_EQ(phone.count(1), 1);
+    phone.capture(1, kRed, at(150));
+    phone.runUntil(300);
+    CHECK_EQ(phone.count(1), 2);
+}
+
+TEST(answersFromBeforeARestartDoNotCount) {
+    MixedPhone phone({direct(1, 1h, 1)});
+    phone.answer = [](int) { return MixedPhone::Answer{800ms, DirectResult::Clicked}; };
+    phone.runUntil(300);
+    phone.restart({direct(1, 1h, 1), direct(2, 1h, 1)});
+    phone.runUntil(700);
+    CHECK_EQ(phone.asked.size(), 2u);  // 2 part tout de suite ; 1 attend l'ancienne réponse.
+    phone.runUntil(850);
+    CHECK(!phone.finished());
+    CHECK_EQ(phone.asked.size(), 3u);
+    phone.runUntil(2000);
+    CHECK(phone.finished());
+
+    // Pareil pour un curseur retiré puis remis.
+    phone.restart({direct(1, 1h, 1)});
+    phone.runUntil(2100);
+    phone.update({cursor(3, 1h)});
+    phone.runUntil(2200);
+    phone.update({direct(1, 1h, 1), cursor(3, 1h)});
+    phone.runUntil(2810);
+    CHECK_EQ(phone.count(1), 0);
+    phone.runUntil(4000);
+    CHECK_EQ(phone.count(1), 1);
+}
+
+TEST(changingTheMethodWhileRunning) {
+    MixedPhone phone({direct(1, 100ms, 30)});
+    phone.answer = [](int) { return MixedPhone::Answer{30ms, DirectResult::Clicked}; };
+    phone.runUntil(910);  // Une demande est en attente de réponse.
+    phone.update({cursor(1, 100ms, 0ms, 30)});
+    phone.runUntil(2010);
+    CHECK(phone.taps.back().finger);
+    phone.update({direct(1, 100ms, 30)});
+    phone.runUntil(10'000);
+    CHECK(!phone.taps.back().finger);
+    CHECK_EQ(phone.count(1), 30);
+    CHECK(phone.finished());
+
+    // Déplacé, il retente le bouton sans attendre les trois secondes.
+    MixedPhone moved({direct(1, 100ms)});
+    moved.answer = [](int) { return MixedPhone::Answer{1ms, DirectResult::NothingThere}; };
+    moved.runUntil(500);
+    CHECK_EQ(moved.asked.size(), 1u);
+    CursorPlan elsewhere = direct(1, 100ms);
+    elsewhere.at.x += 100;
+    moved.update({elsewhere});
+    moved.forgetFallback(1);
+    moved.runUntil(700);
+    CHECK_EQ(moved.asked.size(), 2u);
+}
+
+TEST(switchingToDirectDuringItsLastPress) {
+    // 1 a 19 appuis dans le geste, le dernier de 900 à 949 ; il passe en direct à 910, et
+    // l'utilisateur touche l'écran à 920. L'appui interrompu ne doit pas être compté.
+    const CursorPlan hold = cursor(2, 1h, 5s, 1);
+    const CursorPlan ticker = direct(3, 305ms, 4);  // Fait réexaminer les clics directs à 915.
+    CursorPlan switched = cursor(1, 50ms, 49ms, 20);
+    MixedPhone phone({hold, switched, ticker});
+    phone.cancel = [&](Millis) {
+        return phone.gestures == 1 ? std::optional<Millis>{920ms} : std::nullopt;
+    };
+    phone.runUntil(910);
+    switched.method = ClickMethod::Direct;
+    phone.update({hold, switched, ticker});
+    phone.runUntil(60'000);
+    CHECK(phone.finished());
+    CHECK_EQ(phone.count(1), 20);
+}
+
+TEST(briefGesturesGiveTheScreenBack) {
+    ClickPlan plan{cursor(1, 2000ms, 700ms), cursor(2, 50ms, 100ms)};
+    for (int id = 3; id <= 8; ++id) plan.push_back(cursor(id, 400ms, 40ms));
+    MixedPhone phone(plan);
+    phone.brief(true);  // La durée de chaque geste est vérifiée par MixedPhone.
+    phone.runUntil(60'000);
+    for (const CursorPlan& c : plan) CHECK(phone.count(c.id) >= 20);  // Personne n'est oublié.
+    const int brief = phone.gestures;
+    phone.brief(false);
+    phone.runUntil(120'000);
+    CHECK(phone.gestures - brief < brief);
+}
+
+// ---- Doigts et clics directs mélangés au hasard ----
+
+namespace {
+
+class MixedChaos {
+public:
+    explicit MixedChaos(std::uint32_t seed, bool limited)
+        : random_(seed), limited_(limited),
+          phone_(randomPlan(), chance(50) ? kOldMaxStrokes : kMaxStrokes, seed) {
+        phone_.answer = [this](int) { return randomAnswer(); };
+        phone_.cancel = [this](Millis length) {
+            return chance(20) ? std::optional<Millis>{pick(0, static_cast<int>(length.count()))}
+                              : std::nullopt;
+        };
+        phone_.brief(chance(30));
+    }
+
+    MixedPhone& phone() { return phone_; }
+
+    // Réglages, touchers, captures et redémarrages, au milieu de tout.
+    void disturb() {
+        if (chance(3)) phone_.pauseFingers(Millis{pick(1, 3000)});
+        if (limited_) return;
+        for (const CursorPlan& c : phone_.plan()) {
+            if (c.color.rule == ColorRule::Off || !chance(20)) continue;
+            phone_.capture(c.id, chance(70) ? kRed : kBlue, phone_.now - Millis{pick(0, 60)});
+        }
+        if (chance(2)) phone_.update(changed(phone_.plan()));
+        if (chance(1)) phone_.restart(randomPlan());
+        if (chance(1)) phone_.brief(chance(50));
+    }
+
+private:
+    int pick(int lo, int hi) { return std::uniform_int_distribution(lo, hi)(random_); }
+    bool chance(int percent) { return pick(1, 100) <= percent; }
+
+    MixedPhone::Answer randomAnswer() {
+        const int dice = pick(1, 100);
+        const auto result = dice <= 75   ? DirectResult::Clicked
+                            : dice <= 90 ? DirectResult::NothingThere
+                                         : DirectResult::NoAnswer;
+        return {Millis{chance(97) ? pick(0, 80) : pick(4000, 9000)}, result};
+    }
+
+    CursorPlan randomCursor(int id) {
+        CursorPlan c = cursor(id, Millis{chance(20) ? 0 : pick(1, 900)},
+                              Millis{chance(70) ? pick(0, 100) : pick(101, 4000)});
+        if (chance(60)) c.method = ClickMethod::Direct;
+        if (chance(30)) c.intervalUpTo = c.interval + Millis{pick(1, 500)};
+        if (limited_ || chance(30)) c.limit = pick(1, 25);
+        if (chance(35)) {
+            // Sans boucle quand le plan doit se terminer.
+            c.after = limited_ ? pick(0, id - 1) : pick(1, 9);
+            c.afterDelay = Millis{chance(40) ? 0 : pick(1, 700)};
+            if (chance(30)) c.afterDelayUpTo = c.afterDelay + Millis{pick(1, 500)};
+        }
+        if (!limited_ && chance(25)) {
+            c = onColor(c, chance(50) ? ColorRule::Is : ColorRule::IsNot, chance(50));
+        }
+        return c;
+    }
+    ClickPlan randomPlan() {
+        ClickPlan plan;
+        const int count = pick(1, 8);
+        for (int id = 1; id <= count; ++id) plan.push_back(randomCursor(id));
+        std::shuffle(plan.begin(), plan.end(), random_);
+        return plan;
+    }
+    ClickPlan changed(ClickPlan plan) {
+        for (CursorPlan& c : plan) {
+            if (chance(30)) c = randomCursor(c.id);
+        }
+        if (plan.size() > 1 && chance(40)) plan.pop_back();
+        const int added = pick(1, 9);
+        const bool known = std::any_of(plan.begin(), plan.end(),
+                                       [&](const CursorPlan& c) { return c.id == added; });
+        if (!known) plan.push_back(randomCursor(added));
+        return plan;
+    }
+
+    std::mt19937 random_;
+    bool limited_;
+    MixedPhone phone_;
+};
+
+}  // namespace
+
+TEST(mixedPlansKeepTheRules) {
+    std::size_t fingers = 0;
+    std::size_t directs = 0;
+    for (std::uint32_t seed = 1; seed <= 1500; ++seed) {
+        const int before = testing::failures();
+        MixedChaos chaos(seed, false);
+        for (int i = 0; i < 300 && chaos.phone().step(Time::max()); ++i) chaos.disturb();
+        for (const auto& t : chaos.phone().taps) ++(t.finger ? fingers : directs);
+        if (testing::failures() != before) {
+            std::printf("  graine %u\n", seed);
+            break;
+        }
+    }
+    std::printf("melange au hasard : %zu doigts, %zu clics directs verifies\n", fingers, directs);
+    CHECK(fingers > 10'000 && directs > 10'000);
+}
+
+TEST(mixedLimitsStayExact) {
+    for (std::uint32_t seed = 1; seed <= 600; ++seed) {
+        MixedChaos chaos(seed, true);
+        MixedPhone& phone = chaos.phone();
+        for (int i = 0; i < 20'000 && phone.step(Time::max()); ++i) chaos.disturb();
+        bool exact = phone.finished();
+        for (const CursorPlan& c : phone.plan()) {
+            const auto done = phone.count(c.id);
+            exact = exact && (c.after == 0 ? done == c.limit : done >= 1 && done <= c.limit);
+        }
+        CHECK(exact);
+        if (!exact) {
+            std::printf("  graine %u\n", seed);
+            break;
+        }
+    }
+}
+
 // ==== ClickEngine : avec le vrai thread ====
 
 namespace {
@@ -1262,11 +1933,13 @@ public:
 
     std::atomic<Mode> mode{Mode::Complete};
     std::atomic<int> stops{0};
+    // Réponse aux clics directs ; négatif = silence.
+    std::atomic<int> directReply{static_cast<int>(DirectResult::Clicked)};
     std::atomic<bool> realistic{false};  // Le geste dure ce qu'il durerait sur un téléphone.
 
     explicit Bench(std::size_t maxStrokes = kMaxStrokes)
-        : engine_([this](const Gesture& g) { return dispatch(g); }, [this] { ++stops; },
-                  maxStrokes) {
+        : engine_([this](const Gesture& g) { return dispatch(g); },
+                  [this](const DirectClick& c) { direct(c); }, [this] { ++stops; }, maxStrokes) {
         self_ = &engine_;
     }
 
@@ -1281,6 +1954,15 @@ public:
         return sent_;
     }
     std::size_t gestures() { return sent().size(); }
+    std::vector<DirectClick> directs() {
+        std::lock_guard lock(mutex_);
+        return directs_;
+    }
+    std::size_t directsOf(int id) {
+        const auto all = directs();
+        return static_cast<std::size_t>(std::count_if(
+            all.begin(), all.end(), [id](const DirectClick& c) { return c.cursorId == id; }));
+    }
     std::size_t clicks() {
         std::size_t sum = 0;
         for (const Sent& s : sent()) sum += s.gesture.strokes.size();
@@ -1298,6 +1980,16 @@ public:
     }
 
 private:
+    void direct(const DirectClick& click) {
+        {
+            std::lock_guard lock(mutex_);
+            directs_.push_back(click);
+        }
+        const int reply = directReply;
+        if (reply >= 0) {
+            self_.load()->onDirectFinished(click.cursorId, static_cast<DirectResult>(reply));
+        }
+    }
     bool dispatch(const Gesture& gesture) {
         {
             std::lock_guard lock(mutex_);
@@ -1312,6 +2004,7 @@ private:
 
     std::mutex mutex_;
     std::vector<Sent> sent_;
+    std::vector<DirectClick> directs_;
     std::atomic<ClickEngine*> self_{nullptr};
     ClickEngine engine_;  // Dernier membre : son thread utilise les autres.
 };
@@ -1516,6 +2209,92 @@ TEST(aRestartForgetsTheGestureInFlight) {
     CHECK(b.eventually([&] { return b.stops == 1; }, 500ms));
 }
 
+TEST(engineNeedsNoGestureForDirectClicks) {
+    Bench b;
+    b.mode = Bench::Mode::Refuse;  // Personne ne devrait s'en apercevoir.
+    b.engine().start({direct(1, 20ms, 10), direct(2, 0ms, 50)});
+    CHECK(b.eventually([&] { return b.stops == 1; }));
+    CHECK_EQ(b.gestures(), 0u);
+    CHECK_EQ(b.directsOf(1), 10u);
+    CHECK_EQ(b.directsOf(2), 50u);
+}
+
+TEST(engineClicksDirectlyDuringAGesture) {
+    Bench b;
+    b.mode = Bench::Mode::Silent;
+    b.engine().start({cursor(1, 1h, 30s, 1), direct(2, 20ms)});
+    CHECK(b.eventually([&] { return b.gestures() == 1 && b.directsOf(2) >= 10; }));
+    b.engine().onGestureFinished(b.sent().front().gesture.id, false);
+    const auto before = b.directsOf(2);
+    // Même pendant la pause qui suit l'annulation.
+    CHECK(b.eventually([&] { return b.directsOf(2) >= before + 5; }, 350ms));
+    b.engine().setHeld(true);  // Mais plus rien pendant que l'utilisateur touche Helix.
+    std::this_thread::sleep_for(30ms);
+    const auto held = b.directsOf(2);
+    std::this_thread::sleep_for(100ms);
+    CHECK_EQ(b.directsOf(2), held);
+}
+
+TEST(engineFallsBackToTheFinger) {
+    Bench b;
+    b.directReply = static_cast<int>(DirectResult::NothingThere);
+    b.engine().start({direct(1, 1h, 1)});
+    CHECK(b.eventually([&] { return b.stops == 1; }));
+    CHECK_EQ(b.directsOf(1), 1u);
+    CHECK_EQ(b.gestures(), 1u);
+}
+
+TEST(engineIgnoresAnswersFromBeforeAStop) {
+    Bench b;
+    b.directReply = -1;
+    b.engine().start({direct(1, 1h, 1)});
+    CHECK(b.eventually([&] { return b.directsOf(1) == 1; }));
+    b.engine().stop();
+    b.engine().start({direct(1, 1h, 1)});
+    std::this_thread::sleep_for(50ms);
+    b.engine().onDirectFinished(1, DirectResult::Clicked);
+    CHECK(b.eventually([&] { return b.directsOf(1) == 2; }));
+    CHECK_EQ(b.stops.load(), 0);
+    b.engine().onDirectFinished(1, DirectResult::Clicked);
+    CHECK(b.eventually([&] { return b.stops == 1; }));
+}
+
+TEST(engineLeavesTheScreenAfterATouch) {
+    Bench b;
+    b.engine().setTouchPause(300ms);
+    b.engine().onUserTouch();  // Avant le départ : sans effet.
+    b.engine().start({cursor(1, 20ms), direct(2, 20ms)});
+    CHECK(b.eventually([&] { return b.gestures() >= 2; }, 500ms));
+    b.engine().onUserTouch();
+    std::this_thread::sleep_for(150ms);
+    b.engine().onUserTouch();  // Relance le délai.
+    const auto touched = ClickEngine::Clock::now();
+    const auto before = b.gestures();
+    const auto directs = b.directsOf(2);
+    CHECK(b.eventually([&] { return b.gestures() > before; }));
+    const auto next = b.sent()[before];
+    CHECK(msBetween(touched, next.when) >= 299);
+    CHECK(b.directsOf(2) >= directs + 8);  // Eux ne gênent personne.
+    CHECK(next.gesture.strokes.size() <= 4);  // Rien n'est rattrapé.
+}
+
+TEST(loweringThePauseLiftsIt) {
+    for (const Millis lower : {0ms, 50'000ms}) {
+        Bench b;
+        b.engine().setTouchPause(60s);
+        b.engine().start({cursor(1, 20ms)});
+        CHECK(b.eventually([&] { return b.gestures() >= 1; }));
+        b.mode = Bench::Mode::Cancel;  // Un geste annulé vaut un toucher.
+        std::this_thread::sleep_for(100ms);
+        const auto paused = b.gestures();
+        b.mode = Bench::Mode::Complete;
+        std::this_thread::sleep_for(500ms);  // Bien plus que la pause habituelle.
+        CHECK_EQ(b.gestures(), paused);
+        b.engine().setTouchPause(lower);
+        CHECK(b.eventually([&] { return b.gestures() > paused; }, 200ms));
+    }
+}
+
 TEST(theStoppedCallbackMayRestart) {
     std::atomic<ClickEngine*> self{nullptr};
     std::atomic<int> stops{0};
@@ -1524,6 +2303,7 @@ TEST(theStoppedCallbackMayRestart) {
             self.load()->onGestureFinished(g.id, true);
             return true;
         },
+        [](const DirectClick&) {},
         [&] {
             if (++stops == 1) self.load()->start({cursor(1, 10ms, 0ms, 1)});
         });
@@ -1541,13 +2321,20 @@ TEST(concurrentCallsAreSafe) {
         threads.emplace_back([&engine, t] {
             std::mt19937 random(static_cast<std::uint32_t>(t));
             for (int i = 0; i < 1500; ++i) {
-                switch (random() % 7) {
+                switch (random() % 10) {
                     case 0: engine.start({cursor(1, 0ms), cursor(2, 5ms, 0ms, 3)}); break;
+                    case 7: engine.start({direct(1, 0ms), direct(2, 3ms, 5), follower(3, 1)}); break;
+                    case 8: engine.onUserTouch(); break;
+                    case 9: engine.setTouchPause(Millis{random() % 3}); break;
                     case 1: engine.stop(); break;
                     case 2: engine.update({cursor(2, 0ms), follower(3, 2)}); break;
                     case 3: engine.setHeld(true); break;
                     case 4: engine.setHeld(false); break;
-                    case 5: engine.onGestureFinished(random() % 50, random() % 2 == 0); break;
+                    case 5:
+                        engine.onGestureFinished(random() % 50, random() % 2 == 0);
+                        engine.onDirectFinished(static_cast<int>(random() % 4),
+                                                static_cast<DirectResult>(random() % 3));
+                        break;
                     default: engine.setColors({{1, kRed}}, ClickEngine::Clock::now()); break;
                 }
                 if (i % 50 == 0) std::this_thread::sleep_for(1ms);
@@ -1557,6 +2344,7 @@ TEST(concurrentCallsAreSafe) {
     for (std::thread& t : threads) t.join();
     engine.stop();
     engine.setHeld(false);
+    engine.setTouchPause(0ms);
     std::this_thread::sleep_for(50ms);
     const auto quiet = b->gestures();
     const int stops = b->stops;

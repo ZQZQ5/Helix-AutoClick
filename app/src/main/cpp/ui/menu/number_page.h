@@ -8,9 +8,12 @@
 
 namespace helix::menu {
 
+inline const std::vector<Unit> kAllUnits{Unit::Milliseconds, Unit::Seconds, Unit::Minutes,
+                                         Unit::Hours};
+
 struct NumberSpec {
     Text title;
-    Text hint;                // Ce que veut dire 0.
+    Text hint;                // Sous la valeur : ce que veut dire 0, ou une précision.
     std::vector<Unit> units;  // Vide : un nombre de clics, rangé tel quel dans Duration::ms.
     Duration value;
     std::int64_t max = kMaxDurationMs;

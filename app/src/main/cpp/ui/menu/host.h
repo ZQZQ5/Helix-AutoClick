@@ -8,6 +8,7 @@
 #include "ui/animation.h"
 #include "ui/menu/page.h"
 #include "ui/menu/row_view.h"
+#include "ui/scroller.h"
 
 namespace helix::menu {
 
@@ -48,12 +49,10 @@ public:
     std::string title(const UiState& state);
 
 private:
-    static constexpr float kGlide = 6;  // Freinage du défilement après le lever du doigt.
-
     // Une page ouverte, et ce qu'il faut pour la retrouver telle quelle en y revenant.
     struct Entry {
         std::unique_ptr<Page> page;
-        Eased scroll{0, kGlide};
+        Scroller scroll;
         std::map<std::string, Eased> switches;
         Size screen{};
         float top = 0;  // Haut de la carte à l'ouverture, pour qu'elle grandisse vers le bas.
@@ -85,7 +84,6 @@ private:
     void drawHeader(const Painter& p, const Layout& l, const UiState& state);
     bool drawRows(Canvas& canvas, Layout& l, const UiState& state, float dt);
     const Eased& stepSwitch(const Row& row, const UiState& state, float dt);
-    bool coast(float dt, const UiState& state);
 
     TextEngine& text_;
     Actions& actions_;
@@ -97,9 +95,6 @@ private:
     Target pressed_;
     Gesture gesture_ = Gesture::None;
     Point grab_{};
-    float grabScroll_ = 0;
-    float lastScroll_ = 0;
-    float velocity_ = 0;  // En pixels par seconde, pour l'élan au lever du doigt.
     std::string armed_;   // Bouton à confirmer, déjà touché une fois.
 };
 

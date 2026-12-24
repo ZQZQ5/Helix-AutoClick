@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <functional>
 #include <mutex>
+#include <optional>
 #include <thread>
 #include <vector>
 
@@ -23,11 +24,15 @@ public:
     // Appelée sur le thread du moteur. Renvoie false si le système refuse le geste.
     // La fin du geste est signalée par onGestureFinished() avec le même identifiant.
     using DispatchFn = std::function<bool(const Gesture& gesture)>;
+    // Appelée sur le thread du moteur, une fois par clic direct ; ne doit pas bloquer. La réponse
+    // arrive par onDirectFinished().
+    using DirectFn = std::function<void(const DirectClick& click)>;
     // Appelée sur le thread du moteur quand il s'arrête de lui-même : tous les curseurs ont
     // fini, ou le système refuse les gestes.
     using StoppedFn = std::function<void()>;
 
-    ClickEngine(DispatchFn dispatch, StoppedFn onStopped, std::size_t maxStrokes = kMaxStrokes);
+    ClickEngine(DispatchFn dispatch, DirectFn direct, StoppedFn onStopped,
+                std::size_t maxStrokes = kMaxStrokes);
     ~ClickEngine();
     ClickEngine(const ClickEngine&) = delete;
     ClickEngine& operator=(const ClickEngine&) = delete;
@@ -40,7 +45,14 @@ public:
     // injecté annulerait son toucher et il ne pourrait plus arrêter.
     void setHeld(bool held);
 
+    // Suspendre les doigts simulés pendant ce temps après chaque toucher de l'utilisateur ; 0 =
+    // jamais. Les clics directs ne le gênent pas et continuent.
+    void setTouchPause(Millis resumeAfter);
+    // L'utilisateur vient de poser un doigt, n'importe où sur l'écran.
+    void onUserTouch();
+
     void onGestureFinished(std::uint64_t id, bool completed);
+    void onDirectFinished(int cursorId, DirectResult result);
     void setColors(const std::vector<ColorSample>& samples, Clock::time_point capturedAt);
 
     bool running() const { return running_.load(std::memory_order_acquire); }
@@ -49,13 +61,28 @@ private:
     enum class Reply { Pending, Completed, Cancelled };
     using Lock = std::unique_lock<std::mutex>;
 
+    // Le geste en cours. Oublié par start() et stop() : il n'est alors plus celui du plan.
+    struct Flight {
+        std::uint64_t id;
+        Clock::time_point plannedAt;
+        Clock::time_point deadline;  // Sans réponse après cette heure, le geste est à refaire.
+    };
+
     void loop();
-    bool waitUntilDue(Lock& lock);
-    void send(Lock& lock, const Gesture& gesture, Clock::time_point plannedAt);
-    void pauseFor(Millis duration);
+    bool act(Lock& lock);
+    void settleGesture();
+    bool sendDirect(Lock& lock);
+    bool sendGesture(Lock& lock);
     void stopByItself(Lock& lock);
+    Clock::time_point nextEvent() const;
+    Clock::time_point fingersFrom() const;
+
+    // Applique `change` sous le verrou, puis réveille la boucle.
+    template <class Change>
+    void signal(Change change);
 
     const DispatchFn dispatch_;
+    const DirectFn direct_;
     const StoppedFn onStopped_;
 
     std::mutex mutex_;
@@ -63,13 +90,18 @@ private:
     std::atomic<bool> running_{false};
     bool quit_ = false;
     bool held_ = false;
-    bool changed_ = false;  // Un événement a pu déplacer la prochaine échéance.
-    Reply reply_ = Reply::Completed;  // Réponse au dernier geste envoyé.
+    bool changed_ = false;  // Quelque chose est à réexaminer.
+
+    std::optional<Flight> flight_;
+    Reply reply_ = Reply::Pending;  // Réponse au geste en cours.
     Clock::time_point repliedAt_{};
-    int refusals_ = 0;                // À la suite.
     std::uint64_t gestureId_ = 0;
-    std::uint64_t run_ = 0;  // Change à chaque start() : un geste d'avant ne compte plus.
-    Clock::time_point pausedUntil_{};  // Aucun geste avant cet instant.
+    int refusals_ = 0;  // À la suite.
+
+    Millis touchPause_{0};
+    Clock::time_point pausedUntil_{};         // Aucun clic avant cet instant.
+    Clock::time_point fingersPausedUntil_{};  // Aucun doigt simulé avant cet instant.
+    Clock::time_point touchedUntil_{};        // Pareil, mais à cause d'un toucher : révocable.
     Planner planner_;
 
     std::thread thread_;  // Dernier membre : démarre une fois le reste initialisé.

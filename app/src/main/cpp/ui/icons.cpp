@@ -22,6 +22,13 @@ void cross(Canvas& canvas, Point center, float s, Color c) {
     canvas.line(center + Point{-d, d}, center + Point{d, -d}, kStroke * s, c);
 }
 
+void arrowDown(Canvas& canvas, Point center, float s, Color c) {
+    const Point tip = center + Point{0, 3.3f * s};
+    canvas.line(center - Point{0, 3.3f * s}, tip, kStroke * s, c);
+    canvas.line(tip + Point{-2.8f, -2.8f} * s, tip, kStroke * s, c);
+    canvas.line(tip + Point{2.8f, -2.8f} * s, tip, kStroke * s, c);
+}
+
 void backspace(Canvas& canvas, Point center, float s, Color c) {
     const auto at = [&](float x, float y) { return center + Point{x, y} * s; };
     const Point outline[] = {at(-9, 0), at(-4, -6), at(8, -6), at(8, 6), at(-4, 6), at(-9, 0)};

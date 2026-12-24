@@ -76,6 +76,12 @@ final class NativeView extends View {
     @SuppressLint("ClickableViewAccessibility")
     public boolean onTouchEvent(MotionEvent event) {
         int action = event.getActionMasked();
+        if (action == MotionEvent.ACTION_OUTSIDE) {
+            // Nos gestes portent l'identifiant 0 ou -1, et un clic direct 0 ; un écran tactile a
+            // toujours plus. Sauf sous Android 11, où tout vaut -1 : voir ClickService.dispatch().
+            if (event.getDeviceId() > 0) NativeBridge.userTouched();
+            return true;
+        }
         if (action == MotionEvent.ACTION_DOWN) {
             finger = event.getPointerId(0);
             touched.put(surface, this);

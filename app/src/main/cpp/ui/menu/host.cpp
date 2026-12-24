@@ -15,7 +15,6 @@ constexpr float kViewSide = 1.5f;
 constexpr float kViewBottom = 8;
 
 constexpr float kMaxFontScale = 1.2f;
-constexpr float kSlowest = 40;  // En pixels par seconde : en dessous, plus d'élan.
 
 using Kind = Row::Kind;
 
@@ -58,7 +57,6 @@ void Host::dropDeadPages(const UiState& state) {
 void Host::forgetTouch() {
     pressed_ = {};
     gesture_ = Gesture::None;
-    velocity_ = 0;
     armed_.clear();
 }
 
@@ -109,7 +107,7 @@ Host::Layout Host::layout(const Metrics& metrics, const UiState& state) {
     }
     placeCard(l, screen, content, marginY);
 
-    const Point scrolled{0, l.viewport.y - std::round(top().scroll.value())};
+    const Point scrolled{0, l.viewport.y - top().scroll.offset()};
     for (PlacedRow& placed : l.rows) placed.shift(scrolled);
     if (body) l.bodyZones = body->zones(l.body, l.u);
     return l;
@@ -135,8 +133,7 @@ void Host::placeCard(Layout& l, Size screen, float content, float marginY) {
     l.viewport = {l.body.x + side, l.body.y, l.body.w - 2 * side,
                   l.body.h - std::round(kViewBottom * l.u)};
     l.maxScroll = std::max(0.f, std::floor(header + content - l.card.h));
-    if (entry.scroll.value() > l.maxScroll) entry.scroll.snap(l.maxScroll);
-    if (entry.scroll.target() > l.maxScroll) entry.scroll.to(l.maxScroll);
+    entry.scroll.limit(l.maxScroll);
 }
 
 // --- Toucher ----------------------------------------------------------------------------------
@@ -162,25 +159,20 @@ Host::Target Host::hit(const Layout& l, Point p) {
 
 void Host::touch(const TouchEvent& event, const Metrics& metrics, const UiState& state) {
     const Layout l = layout(metrics, state);
-    Eased& scroll = top().scroll;
+    Scroller& scroll = top().scroll;
     switch (event.action) {
-        case TouchAction::Down: {
-            const bool coasting = scroll.moving();
-            scroll.snap(scroll.value());
-            velocity_ = 0;
-            // Un doigt posé pendant l'élan l'arrête, sans rien toucher d'autre.
-            pressed_ = coasting ? Target{} : hit(l, event.local);
+        case TouchAction::Down:
+            pressed_ = scroll.hold() ? Target{} : hit(l, event.local);
             gesture_ = Gesture::Press;
             grab_ = event.local;
             break;
-        }
         case TouchAction::Move:
             if (gesture_ == Gesture::Press &&
                 length(event.local - grab_) > kDragSlop * metrics.density) {
                 beginDrag(l, event.local);
             }
             if (gesture_ == Gesture::Scroll) {
-                scroll.snap(clampSafe(grabScroll_ + grab_.y - event.local.y, 0, l.maxScroll));
+                scroll.drag(event.local.y);
             } else if (gesture_ == Gesture::Slide) {
                 slide(l, pressed_, event.local.x, state, false);
             }
@@ -199,8 +191,8 @@ void Host::touch(const TouchEvent& event, const Metrics& metrics, const UiState&
                 } else {
                     edit(state, [](Config&) {}, true);  // La dernière valeur vue est la bonne.
                 }
-            } else if (gesture == Gesture::Scroll && lifted && state.animate) {
-                scroll.to(clampSafe(scroll.value() + velocity_ / kGlide, 0, l.maxScroll));
+            } else if (gesture == Gesture::Scroll) {
+                scroll.release(lifted && state.animate);
             } else if (gesture == Gesture::Press && lifted && hit(l, event.local) == target) {
                 tap(l, target, state);
             }
@@ -223,8 +215,7 @@ void Host::beginDrag(const Layout& l, Point p) {
     gesture_ = Gesture::Scroll;
     pressed_ = {};
     armed_.clear();
-    grab_ = p;  // Le contenu part d'où il est, sans sauter de la distance de déclenchement.
-    grabScroll_ = lastScroll_ = top().scroll.value();
+    top().scroll.grab(p.y);
 }
 
 void Host::slide(const Layout& l, const Target& target, float x, const UiState& state,
@@ -284,7 +275,7 @@ void Host::tapRow(const Layout& l, const Target& target, const UiState& state) {
 // --- Dessin -----------------------------------------------------------------------------------
 
 bool Host::draw(Canvas& canvas, const Metrics& metrics, const UiState& state, float dt) {
-    bool moving = coast(dt, state);
+    bool moving = top().scroll.step(dt, state.animate);
     Layout l = layout(metrics, state);
     const Painter p{canvas, text_, l.u, l.su};
 
@@ -299,26 +290,6 @@ bool Host::draw(Canvas& canvas, const Metrics& metrics, const UiState& state, fl
     drawHeader(p, l, state);
     canvas.roundRectOutline(l.card, theme::kRadiusXl * l.u, hairline(l.u), theme::kLineStrong);
     return moving;
-}
-
-// Avance l'élan du défilement, et mesure la vitesse du doigt pour le suivant.
-bool Host::coast(float dt, const UiState& state) {
-    Eased& scroll = top().scroll;
-    if (!state.animate) {
-        scroll.snap(scroll.target());
-        return false;
-    }
-    if (gesture_ != Gesture::Scroll) {
-        scroll.step(dt, 0.5f);
-        return scroll.moving();
-    }
-    if (dt <= 0) return false;
-    const float now = (scroll.value() - lastScroll_) / dt;
-    lastScroll_ = scroll.value();
-    velocity_ += (now - velocity_) * (1 - std::exp(-dt * 25));
-    // Un doigt immobile perd son élan : encore quelques images, puis plus rien à redessiner.
-    if (std::fabs(velocity_) < kSlowest) velocity_ = 0;
-    return velocity_ != 0;
 }
 
 void Host::drawHeader(const Painter& p, const Layout& l, const UiState& state) {
@@ -379,20 +350,7 @@ bool Host::drawRows(Canvas& canvas, Layout& l, const UiState& state, float dt) {
         drawRow(p, placed, look);
     }
 
-    // Un fondu en bas et une réglette à droite disent qu'il y a autre chose à voir.
-    const float scroll = std::round(top().scroll.value());
-    const float fade = std::min(22 * l.u, l.maxScroll - scroll);
-    for (float y = 0; y < fade; ++y) {
-        layer.roundRect({0, view.h - 1 - y, view.w, 1}, 0,
-                        theme::kSurface.fade(fade / (22 * l.u) * (1 - y / fade)));
-    }
-    if (l.maxScroll > 0) {
-        const float shown = view.h / (view.h + l.maxScroll);
-        const Rect rail{view.w - 3 * l.u, 4 * l.u, 2 * l.u, view.h - 8 * l.u};
-        layer.roundRect({rail.x, rail.y + rail.h * (1 - shown) * scroll / l.maxScroll, rail.w,
-                         rail.h * shown},
-                        l.u, theme::kLineStrong);
-    }
+    top().scroll.drawEdges(layer, l.u);
     canvas.copy(rows_, static_cast<int>(view.x), static_cast<int>(view.y));
     return moving;
 }

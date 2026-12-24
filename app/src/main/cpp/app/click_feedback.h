@@ -18,6 +18,8 @@ public:
     void sent(const Gesture& gesture);
     // Renvoie les curseurs visibles à redessiner.
     std::vector<int> finished(std::uint64_t gestureId, bool completed);
+    // Un clic direct a abouti. Vrai si le curseur est à redessiner.
+    bool clicked(int cursorId);
     // Vrai une seule fois après un clic de ce curseur.
     bool take(int cursorId);
 

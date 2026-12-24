@@ -5,6 +5,7 @@
 
 #include "core/config.h"
 #include "core/geometry.h"
+#include "core/update_flow.h"
 #include "gfx/text.h"
 #include "i18n/strings.h"
 
@@ -36,6 +37,8 @@ struct UiState {
     bool canReadColors = false;  // Android 11 ou plus récent.
     const Config& config;
     const Strings& strings;
+    // Jamais nul dans l'appli ; les vues qui n'en parlent pas l'ignorent.
+    const UpdateFlow* update = nullptr;
     // Le bord où se trouve vraiment le panneau : il s'écarte des curseurs qu'il couvrirait.
     bool panelOnRight = true;
 };
@@ -43,6 +46,11 @@ struct UiState {
 // Tout ce qu'une vue peut demander.
 class Actions {
 public:
+    // Mise à jour de l'appli
+    virtual void installUpdate() = 0;  // Télécharge, puis laisse Android demander confirmation.
+    virtual void dismissUpdate() = 0;  // Ne plus annoncer cette version ; elle reste proposée.
+    virtual void showUpdate() = 0;     // Ouvre l'annonce sur l'écran principal.
+
     // Panneau et écran principal
     virtual void toggleOverlay() = 0;
     virtual void toggleRunning() = 0;

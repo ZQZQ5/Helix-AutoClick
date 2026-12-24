@@ -29,20 +29,56 @@ std::string summary(const Cursor& cursor, const UiState& state) {
 }  // namespace
 
 std::vector<Row> GeneralPage::rows(const UiState& state) {
+    std::vector<Row> rows;
+    if (state.update && state.update->pending()) addNewVersion(rows, state);
+    rows.push_back(section(state.strings(Text::AllCursors)));
+    addTimingRows(rows, state, navigator_, state.config.timing, true,
+                  [](Config& next) { return &next.timing; });
+    addCursors(rows, state);
+    addYourFinger(rows, state);
+    addDisplay(rows, state);
+    if (state.update) addUpdates(rows, state);
+    return rows;
+}
+
+void GeneralPage::addNewVersion(std::vector<Row>& rows, const UiState& state) {
+    using Stage = UpdateFlow::Stage;
+    const Stage stage = state.update->stage();
+    const Text label = stage == Stage::Downloading  ? Text::UpdateDownloading
+                       : stage == Stage::Installing ? Text::UpdateInstalling
+                                                    : Text::NewVersion;
+    rows.push_back(section(state.strings(Text::Updates)));
+    rows.push_back(link(state.strings(label), toString(state.update->release()->version),
+                        [this] { actions_.showUpdate(); }));
+}
+
+void GeneralPage::addCursors(std::vector<Row>& rows, const UiState& state) {
     const Config& config = state.config;
     const Strings& t = state.strings;
-    std::vector<Row> rows;
-
-    rows.push_back(section(t(Text::AllCursors)));
-    addTimingRows(rows, state, navigator_, config.timing, true,
-                  [](Config& next) { return &next.timing; });
-
     rows.push_back(section(t(Text::Cursors)));
     for (const Cursor& cursor : config.cursors) rows.push_back(cursorRow(cursor, state));
     Row add = button(t(Text::AddCursor), [this] { actions_.addCursor(); });
     add.enabled = config.cursors.size() < kMaxCursors;
     rows.push_back(std::move(add));
+}
 
+void GeneralPage::addYourFinger(std::vector<Row>& rows, const UiState& state) {
+    const Config& config = state.config;
+    const Strings& t = state.strings;
+    rows.push_back(section(t(Text::YourFinger)));
+    rows.push_back(toggle(t(Text::PauseOnTouch), config.pauseOnTouch,
+                          [](Config& next, int on) { next.pauseOnTouch = on != 0; }));
+    if (!config.pauseOnTouch) return;
+    rows.push_back(numberRow(
+        state, navigator_, t.duration(config.resumeAfter),
+        {Text::ResumeAfter, Text::HintResume, kAllUnits, config.resumeAfter, kMaxDurationMs,
+         [](Config& next, Duration delay) { next.resumeAfter = delay; }}));
+    rows.push_back(note(t(Text::PauseNote)));
+}
+
+void GeneralPage::addDisplay(std::vector<Row>& rows, const UiState& state) {
+    const Config& config = state.config;
+    const Strings& t = state.strings;
     rows.push_back(section(t(Text::Display)));
     rows.push_back(choice(t(Text::PanelSize), kSizes, config.panelSize,
                           [](Config& next, int size) { next.panelSize = size; }));
@@ -54,7 +90,14 @@ std::vector<Row> GeneralPage::rows(const UiState& state) {
     rows.push_back(choice(
         t(Text::LanguageLabel), kLanguages, static_cast<int>(config.language),
         [](Config& next, int language) { next.language = static_cast<Language>(language); }));
-    return rows;
+}
+
+void GeneralPage::addUpdates(std::vector<Row>& rows, const UiState& state) {
+    const Strings& t = state.strings;
+    rows.push_back(section(t(Text::Updates)));
+    rows.push_back(toggle(t(Text::CheckUpdates), state.config.checkUpdates,
+                          [](Config& next, int on) { next.checkUpdates = on != 0; }));
+    rows.push_back(note(t(Text::CheckUpdatesNote, toString(state.update->current()))));
 }
 
 Row GeneralPage::cursorRow(const Cursor& cursor, const UiState& state) {

@@ -1,0 +1,26 @@
+# Crée la release GitHub à partir de la branche « publication », envoyée par scripts/publier.sh.
+# L'APK arrive déjà signé : la clé de signature n'est jamais sur GitHub.
+name: Publier
+
+on:
+  push:
+    branches: [publication]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Créer la release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          version=$(cat version)
+          gh release create "v$version" "Helix-AutoClick-$version.apk" \
+            --target "$(cat commit)" \
+            --title "Helix AutoClick $version" \
+            --notes-file notes.md

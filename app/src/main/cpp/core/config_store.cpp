@@ -42,6 +42,10 @@ void visitGlobals(auto& file, auto& config) {
     file.choice("language", config.language, kLastLanguage);
     visitTiming(file, config.timing);
     file.number("next_cursor_id", config.nextCursorId, 1, kMaxCursorId);
+    file.flag("pause_on_touch", config.pauseOnTouch);
+    file.duration("resume_after", config.resumeAfter, kMaxDurationMs);
+    file.flag("check_updates", config.checkUpdates);
+    file.version("dismissed_update", config.dismissedUpdate);
     file.number("panel_size", config.panelSize, 0, 2);
     file.number("cursor_size", config.cursorSize, 0, 2);
     file.number("panel_opacity", config.panelOpacity, kMinOpacity, 100);
@@ -67,6 +71,7 @@ void visitCursor(auto& file, auto& cursor) {
     file.number("color_tolerance", cursor.color.tolerance, 0, 100);
     file.flag("color_recheck", cursor.color.recheck);
     file.flag("color_chosen", cursor.color.chosen);
+    file.choice("method", cursor.method, kLastClickMethod);
     file.color("tint", cursor.tint);
 }
 
@@ -95,6 +100,8 @@ public:
         line(key + "_ms", std::to_string(value.ms));
         choice(key + "_unit", value.unit, kLastUnit);
     }
+
+    void version(const std::string& key, const Version& value) { line(key, toString(value)); }
 
     std::string text() const { return text_; }
 
@@ -142,6 +149,10 @@ public:
         if (parse(key, 10, read) && read >= 0 && read <= static_cast<int>(last)) {
             value = static_cast<Enum>(read);
         }
+    }
+    void version(const std::string& key, Version& value) const {
+        const auto found = section_.find(key);
+        if (found != section_.end()) value = parseVersion(found->second).value_or(value);
     }
     void duration(const std::string& key, Duration& value, std::int64_t maxMs) const {
         number(key + "_ms", value.ms, 0, maxMs);

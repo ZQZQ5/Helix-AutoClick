@@ -142,6 +142,10 @@ public:
     }
     ~Stage() { std::remove(path_.c_str()); }
 
+    void offer(const Release& release) {
+        app_->releaseFound(release);
+        settle();
+    }
     void tapPanel(Point button) { tap(kPanelSurface, button * screen_.density); }
     void tap(SurfaceId surface, Point local) {
         const Rect b = bounds(surface);
@@ -155,6 +159,18 @@ public:
         app_->touch(surface, {TouchAction::Down, {b.w / 2, b.h / 2}, b.center()});
         settle(40);
         app_->touch(surface, {TouchAction::Up, {b.w / 2, b.h / 2}, b.center()});
+        settle();
+    }
+    // Fait glisser le menu vers le haut, puis attend avant de lever le doigt : aucun élan.
+    void scrollMenu(float dp) {
+        const Point from = bounds(kMenuSurface).center();
+        const Point start = from - Point{0, 10} * screen_.density;
+        const Point to = start - Point{0, dp} * screen_.density;
+        app_->touch(kMenuSurface, {TouchAction::Down, from, from});
+        app_->touch(kMenuSurface, {TouchAction::Move, start, start});
+        app_->touch(kMenuSurface, {TouchAction::Move, to, to});
+        settle();
+        app_->touch(kMenuSurface, {TouchAction::Up, to, to});
         settle();
     }
     // Redessine tout assez longtemps pour finir les animations.
@@ -180,7 +196,6 @@ public:
         return all;
     }
     void save(const std::string& file) { render().save(file); }
-
 
 private:
     Rect bounds(SurfaceId surface) const {
@@ -243,6 +258,89 @@ int main(int argc, char** argv) {
             stage.save(file);
         };
     };
+    // Une section plus bas dans une page, avec de quoi la remplir.
+    const auto below = [](Language language, int cursor, float scroll) {
+        return [=](const std::string& file, const std::string& config) {
+            Config c = sample(language);
+            c.pauseOnTouch = true;
+            c.cursors.front().method = ClickMethod::Direct;
+            Stage stage(kPhone, c, config);
+            if (cursor == 0) stage.tapPanel(kSettings); else stage.hold(cursor);
+            stage.scrollMenu(scroll);
+            stage.save(file);
+        };
+    };
+    const auto picker = [](const Screen& screen, Language language, Point start) {
+        return [=](const std::string& file, const std::string& config) {
+            Config c = sample(language);
+            c.overlayVisible = false;  // Ce que voit la capture : Helix s'est effacé.
+            Image shot = Stage(screen, c, config).render();
+            Layer frozen;
+            frozen.assign(shot.px.data(), shot.w, shot.h, static_cast<std::size_t>(shot.w) * 4);
+            testing::NoActions silent;
+            TextEngine text(std::make_unique<GdiText>());
+            PickerView view(text, silent, [](const Layer& image, Point at) {
+                return colorAt({image.row(0), image.width(), image.height(),
+                                static_cast<std::size_t>(image.width()) * 4},
+                               at);
+            });
+            view.open(std::move(frozen), start);
+            const Strings strings(c.language);
+            const Size size{static_cast<float>(shot.w), static_cast<float>(shot.h)};
+            Canvas canvas = shot.canvas();
+            view.draw(canvas, {size, screen.density, 1}, {true, false, false, true, c, strings});
+            shot.save(file);
+        };
+    };
+    // L'écran principal avec une version à installer. `closed` : l'annonce a déjà été fermée.
+    enum class Step { Offered, Unknown, Half, Installing, Failed };
+    const auto update = [](const Screen& screen, Language language, Step step, bool closed,
+                           bool service = true, int items = 3) {
+        return [=](const std::string& file, const std::string&) {
+            Config c;
+            c.language = language;
+            c.overlayVisible = true;
+            if (closed) c.dismissedUpdate = {0, 3, 0};
+            std::string notes = "### Nouveau\n";
+            for (int i = 0; i < items; ++i) {
+                notes += "- **Pipette** : choisir une couleur directement à l'écran, avec une loupe.\n";
+            }
+            UpdateFlow flow(Version{0, 2, 0});
+            flow.found({Version{0, 3, 0}, notes, "https://exemple/helix.apk",
+                        step == Step::Unknown ? 0 : 100});
+            testing::NoActions silent;
+            TextEngine text(std::make_unique<GdiText>());
+            HomeView view(text, silent);
+            view.setInsets(screen.insets);
+            const Strings strings(language);
+            Image image(screen.w, screen.h);
+            Canvas canvas = image.canvas();
+            const Metrics metrics{{static_cast<float>(screen.w), static_cast<float>(screen.h)},
+                                  screen.density, 1};
+            const auto settle = [&] {
+                const UiState state{service, false, true, true, c, strings, &flow};
+                for (int i = 0; i < 10; ++i) view.draw(canvas, metrics, state, 0.35f);
+            };
+            settle();
+            if (step != Step::Offered) flow.start();
+            if (step == Step::Half) flow.downloaded(42);
+            if (step == Step::Installing) flow.installing();
+            if (step == Step::Failed) flow.stopped(true);
+            settle();
+            image.save(file);
+        };
+    };
+    // Pendant l'utilisation, l'annonce déjà fermée : la pastille du panneau et le menu.
+    const auto noticed = [](const Screen& screen, Language language, std::vector<Point> taps) {
+        return [=](const std::string& file, const std::string& config) {
+            Config c = sample(language);
+            c.dismissedUpdate = {0, 3, 0};
+            Stage stage(screen, c, config);
+            stage.offer({{0, 3, 0}, "- Nouveau", "https://exemple/helix.apk", 100});
+            for (const Point tap : taps) stage.tapPanel(tap);
+            stage.save(file);
+        };
+    };
     const Scene scenes[] = {
         {"autorisation", plain(kPhone, Language::French, false, false)},
         {"autorisation_en", plain(kPhone, Language::English, false, false)},
@@ -264,71 +362,40 @@ int main(int argc, char** argv) {
         {"menu_curseur", menu(kPhone, Language::French, 1)},
         {"menu_couleur", menu(kPhone, Language::French, 2)},
         {"menu_suiveur_en", menu(kPhone, Language::English, 3)},
+        {"menu_doigt", below(Language::French, 0, 330)},
+        {"menu_doigt_en", below(Language::English, 0, 330)},
+        {"menu_methode", below(Language::French, 1, 60)},
+        {"menu_methode_en", below(Language::English, 1, 60)},
+        {"menu_maj", below(Language::French, 0, 5000)},
+        {"menu_maj_en", below(Language::English, 0, 5000)},
+        {"maj", update(kPhone, Language::French, Step::Offered, false)},
+        {"maj_en", update(kPhone, Language::English, Step::Offered, false)},
+        {"maj_longue", update(kPhone, Language::French, Step::Offered, false, true, 20)},
+        {"maj_en_cours", update(kPhone, Language::French, Step::Half, false)},
+        {"maj_taille_inconnue_en", update(kPhone, Language::English, Step::Unknown, false)},
+        {"maj_installation", update(kPhone, Language::French, Step::Installing, false)},
+        {"maj_echec_en", update(kPhone, Language::English, Step::Failed, false)},
+        {"maj_paysage", update(kLandscape, Language::French, Step::Offered, false, true, 20)},
+        {"maj_petit", update(kSmall, Language::English, Step::Offered, false, true, 20)},
+        {"maj_ligne", update(kPhone, Language::French, Step::Offered, true)},
+        {"maj_ligne_en_cours_en", update(kPhone, Language::English, Step::Half, true)},
+        {"maj_ligne_echec", update(kPhone, Language::French, Step::Failed, true)},
+        {"maj_ligne_autorisation", update(kPhone, Language::French, Step::Offered, true, false)},
+        {"maj_ligne_paysage", update(kLandscape, Language::English, Step::Offered, true)},
+        {"maj_ligne_petit", update(kSmall, Language::French, Step::Failed, true)},
         {"menu_paysage", menu(kLandscape, Language::French, 0)},
         {"paysage", plain(kLandscape, Language::French, true)},
         {"tablette", plain(kTablet, Language::English, true)},
         {"petit", plain(kSmall, Language::French, true)},
         {"petit_menu", menu(kSmall, Language::French, 2)},
-        {"pipette", [](const std::string& file, const std::string& config) {
-             Config c = sample(Language::French);
-             c.overlayVisible = false;  // Ce que voit la capture : Helix s'est effacé.
-             Image shot = Stage(kPhone, c, config).render();
-             Layer frozen;
-             frozen.assign(shot.px.data(), shot.w, shot.h, static_cast<std::size_t>(shot.w) * 4);
-             testing::NoActions silent;
-             TextEngine text(std::make_unique<GdiText>());
-             PickerView picker(text, silent, [](const Layer& image, Point at) {
-                 return colorAt({image.row(0), image.width(), image.height(),
-                                 static_cast<std::size_t>(image.width()) * 4},
-                                at);
-             });
-             picker.open(std::move(frozen), {402, 1470});
-             const Strings strings(c.language);
-             Canvas canvas = shot.canvas();
-             picker.draw(canvas, {{static_cast<float>(shot.w), static_cast<float>(shot.h)}, kPhone.density, 1},
-                         {true, false, false, true, c, strings});
-             shot.save(file);
-         }},
-        {"pipette_bas", [](const std::string& file, const std::string& config) {
-             Config c = sample(Language::English);
-             c.overlayVisible = false;  // Ce que voit la capture : Helix s'est effacé.
-             Image shot = Stage(kPhone, c, config).render();
-             Layer frozen;
-             frozen.assign(shot.px.data(), shot.w, shot.h, static_cast<std::size_t>(shot.w) * 4);
-             testing::NoActions silent;
-             TextEngine text(std::make_unique<GdiText>());
-             PickerView picker(text, silent, [](const Layer& image, Point at) {
-                 return colorAt({image.row(0), image.width(), image.height(),
-                                 static_cast<std::size_t>(image.width()) * 4},
-                                at);
-             });
-             picker.open(std::move(frozen), {905, 2110});
-             const Strings strings(c.language);
-             Canvas canvas = shot.canvas();
-             picker.draw(canvas, {{static_cast<float>(shot.w), static_cast<float>(shot.h)}, kPhone.density, 1},
-                         {true, false, false, true, c, strings});
-             shot.save(file);
-         }},
-        {"pipette_paysage", [](const std::string& file, const std::string& config) {
-             Config c = sample(Language::French);
-             c.overlayVisible = false;  // Ce que voit la capture : Helix s'est effacé.
-             Image shot = Stage(kLandscape, c, config).render();
-             Layer frozen;
-             frozen.assign(shot.px.data(), shot.w, shot.h, static_cast<std::size_t>(shot.w) * 4);
-             testing::NoActions silent;
-             TextEngine text(std::make_unique<GdiText>());
-             PickerView picker(text, silent, [](const Layer& image, Point at) {
-                 return colorAt({image.row(0), image.width(), image.height(),
-                                 static_cast<std::size_t>(image.width()) * 4},
-                                at);
-             });
-             picker.open(std::move(frozen), {300, 190});
-             const Strings strings(c.language);
-             Canvas canvas = shot.canvas();
-             picker.draw(canvas, {{static_cast<float>(shot.w), static_cast<float>(shot.h)}, kLandscape.density, 1},
-                         {true, false, false, true, c, strings});
-             shot.save(file);
-         }},
+        {"pipette", picker(kPhone, Language::French, {402, 1470})},
+        {"pipette_bas", picker(kPhone, Language::English, {905, 2110})},
+        {"pipette_paysage", picker(kLandscape, Language::French, {300, 190})},
+        {"maj_panneau", noticed(kPhone, Language::French, {})},
+        {"maj_panneau_marche", noticed(kPhone, Language::French, {kRun})},
+        {"maj_pastille", noticed(kPhone, Language::French, {kLogo})},
+        {"maj_menu", noticed(kPhone, Language::French, {kSettings})},
+        {"maj_menu_petit_en", noticed(kSmall, Language::English, {kSettings})},
         {"ecran_scinde", plain(kSplit, Language::French, true)},
     };
     for (const Scene& s : scenes) {

@@ -67,6 +67,12 @@ void Painter::toggle(Rect track, float on) const {
                   track.h / 2 - 4 * u, mix(theme::kTextDim, theme::kWhite, on));
 }
 
+void Painter::primary(Rect r, const std::string& value, float size, bool pressed) const {
+    canvas.roundRect(r, theme::kRadiusLg * u, pressed ? theme::kBlueLow : theme::kBlue);
+    label(value, theme::strong(size * su), {r.x + 8 * u, r.y, r.w - 16 * u, r.h}, theme::kWhite,
+          Align::Center);
+}
+
 void Painter::label(const std::string& value, TextStyle style, Rect box, Color color,
                     Align align) const {
     style = fitted(text, value, style, box.w, kSmallest * style.size);

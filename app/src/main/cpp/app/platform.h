@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/update_flow.h"
 #include "engine/gesture.h"
 
 namespace helix {
@@ -22,6 +23,13 @@ public:
     // Appuis acceptés dans un même geste ; fixe pendant toute la vie de l'appli.
     virtual std::size_t maxStrokes() const = 0;
 
+    // Clique sur le bouton qui se trouve à cet endroit, sans toucher l'écran. Rend la main tout de
+    // suite ; répond toujours par App::directFinished(). Une demande pour un curseur dont la
+    // précédente n'a pas répondu est abandonnée, avec NoAnswer.
+    virtual void directClick(const DirectClick& click) = 0;
+    // Lire les boutons des autres applis, seulement tant qu'un curseur en a besoin.
+    virtual void setNodeAccess(bool on) = 0;
+
     // Demande au service de relire App::windows().
     virtual void syncWindows() = 0;
     virtual void requestFrame(SurfaceId surface) = 0;
@@ -35,6 +43,15 @@ public:
 
     virtual void openServiceSettings() = 0;
     virtual void hapticTick() = 0;
+
+    virtual void openHome() = 0;  // Amène l'écran principal au premier plan.
+
+    // Mise à jour depuis GitHub.
+    virtual Version appVersion() const = 0;
+    // Cherche la dernière version publiée : App::releaseFound(), ou rien (pas de réseau).
+    virtual void checkForUpdate() = 0;
+    // Télécharge et installe : App::updateDownloaded(), updateInstalling(), updateStopped().
+    virtual void installUpdate(const Release& release) = 0;
 };
 
 }  // namespace helix

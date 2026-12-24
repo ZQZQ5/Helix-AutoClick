@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -27,6 +28,9 @@ struct Recorder final : Actions {
     Point moved{};
     Config applied;
 
+    void installUpdate() override { calls.push_back("install"); }
+    void dismissUpdate() override { calls.push_back("dismiss"); }
+    void showUpdate() override { calls.push_back("showUpdate"); }
     void toggleOverlay() override { calls.push_back("overlay"); }
     void toggleRunning() override { calls.push_back("run"); }
     void toggleCompact() override { calls.push_back("compact"); }
@@ -136,12 +140,13 @@ struct PanelFixture {
     Recorder actions;
     PanelView view{actions};
     float u = 3;
+    UpdateFlow update{Version{0, 0, 1}};
 
     bool draw(Image& image, float dt = kFrame) {
         const Strings strings(config.language);
         Canvas canvas = image.canvas();
         return view.draw(canvas, {{static_cast<float>(image.w), static_cast<float>(image.h)}, 3, 1},
-                         {true, running, animate, true, config, strings}, dt, u);
+                         {true, running, animate, true, config, strings, &update}, dt, u);
     }
     Image drawn() {
         Image image(PanelView::windowSize(u, view.collapsed(config)));
@@ -183,6 +188,8 @@ struct HomeFixture {
     Screen screen;
     bool service = true;
     bool running = false;
+    bool animate = false;
+    std::optional<UpdateFlow> update;  // Vide : l'appli n'en parle pas.
     Recorder actions;
     TextEngine text{std::make_unique<testing::BlockText>()};
     HomeView view{text, actions};
@@ -192,20 +199,37 @@ struct HomeFixture {
         view.setInsets(s.insets);
     }
     Metrics metrics() const { return {screen.size, screen.density, screen.fontScale}; }
-    Image drawn() {
+    UiState state(const Strings& strings) const {
+        return {service, running, animate, true, config, strings, update ? &*update : nullptr};
+    }
+    bool draw(Image& image) {
         const Strings strings(config.language);
-        Image image(screen.size);
         Canvas canvas = image.canvas();
-        view.draw(canvas, metrics(), {service, running, false, true, config, strings}, kFrame);
+        return view.draw(canvas, metrics(), state(strings), kFrame);
+    }
+    Image drawn() {
+        Image image(screen.size);
+        draw(image);
         return image;
     }
-    std::string tap(Point p) {
+    void touch(TouchAction action, Point p) {
         const Strings strings(config.language);
-        const UiState state{service, running, false, true, config, strings};
-        view.touch({TouchAction::Down, p, p}, metrics(), state);
-        view.touch({TouchAction::Up, p, p}, metrics(), state);
+        view.touch({action, p, p}, metrics(), state(strings));
+    }
+    std::string tap(Point p) {
+        touch(TouchAction::Down, p);
+        touch(TouchAction::Up, p);
         return actions.take();
     }
+    // Une version 0.3.0 sur GitHub, pour une appli en 0.2.0.
+    UpdateFlow& offer(const std::string& notes = "### Nouveau\n- Une chose",
+                      std::int64_t size = 1000) {
+        update.emplace(Version{0, 2, 0});
+        update->found({Version{0, 3, 0}, notes, "https://exemple/helix.apk", size});
+        return *update;
+    }
+    // Ce que fait l'appli quand on ferme l'annonce.
+    void dismissed() { config.dismissedUpdate = Version{0, 3, 0}; }
     // Appuie partout, tous les `probe` dp, et rend la zone de chaque action : la mise en page
     // reste libre d'évoluer.
     std::map<std::string, Rect> zones(float probe = 8) {
@@ -498,6 +522,36 @@ TEST(panelFolds) {
     CHECK_EQ(f.tap({pill.w / 2 / f.u, pill.h / 2 / f.u}), "compact");
 }
 
+TEST(panelAnnouncesANewVersion) {
+    for (const bool compact : {false, true}) {
+        PanelFixture f;
+        f.config.compact = compact;
+        f.drawn();
+        const Image before = f.drawn();
+        CHECK(!f.update.found({{0, 0, 1}, "", "https://exemple/helix.apk", 0}));
+        CHECK(f.drawn().pixels == before.pixels);  // À jour : rien de plus.
+
+        CHECK(f.update.found({{0, 0, 2}, "", "https://exemple/helix.apk", 0}));
+        const Image after = f.drawn();
+        CHECK(after.w == before.w && after.h == before.h);
+        // En haut à droite, entière : elle ne touche pas le bord de la fenêtre.
+        const auto changed = [&](int x, int y) {
+            const auto i = static_cast<std::size_t>(y * after.w + x);
+            return after.pixels[i] != before.pixels[i];
+        };
+        int corner = 0;
+        for (int y = 0; y < after.h; ++y) {
+            for (int x = 0; x < after.w; ++x) {
+                if (!changed(x, y)) continue;
+                CHECK(x > 0 && y > 0 && x < after.w - 1 && y < after.h - 1);
+                if (x > after.w / 2 && y < 24 * 3) ++corner;
+            }
+        }
+        CHECK(corner > 12 * 3 * 12 * 3);
+        CHECK_EQ(f.tap(kLogo), std::string("compact"));  // Le logo garde son rôle.
+    }
+}
+
 TEST(panelFitsShortScreens) {
     for (const float density : {1.f, 2.f, 3.f}) {
         const Size screen{640 * density, 320 * density};
@@ -569,6 +623,215 @@ TEST(homeSlidingOffCancels) {
     CHECK_EQ(f.actions.take(), "");
 }
 
+// --- Mise à jour ------------------------------------------------------------------------------
+
+namespace {
+
+std::string longNotes() {
+    std::string notes = "### Nouveau\n";
+    for (int i = 0; i < 40; ++i) notes += "- Une ligne du journal assez longue pour être coupée.\n";
+    return notes;
+}
+
+std::vector<std::string> names(const std::map<std::string, Rect>& zones) {
+    std::vector<std::string> all;
+    for (const auto& [name, zone] : zones) all.push_back(name);
+    return all;
+}
+
+using Names = std::vector<std::string>;
+
+}  // namespace
+
+TEST(homeIsUnchangedWithoutUpdate) {
+    for (const Screen& screen : kScreens) {
+        for (const bool service : {true, false}) {
+            HomeFixture f(screen, Language::French);
+            f.service = service;
+            const Image before = f.drawn();
+            f.update.emplace(Version{0, 3, 0});
+            CHECK(f.drawn().pixels == before.pixels);
+            f.update->found({Version{0, 2, 9}, "- Vieux", "https://exemple/helix.apk", 1});
+            CHECK(f.drawn().pixels == before.pixels);
+        }
+    }
+}
+
+TEST(updateAnnouncementTakesEveryTouch) {
+    for (const Screen& screen : kScreens) {
+        for (const Language language : {Language::French, Language::English}) {
+            for (const std::string& notes : {std::string(), longNotes()}) {
+                HomeFixture f(screen, language);
+                f.offer(notes);
+                f.drawn();
+                const auto zones = f.zones();
+                CHECK(names(zones) == (Names{"dismiss", "install"}));
+                // La croix et le bouton se touchent sans viser ; autour, la carte ne fait rien.
+                UpdateDialog twin(f.text, f.actions);
+                const Strings strings(language);
+                twin.follow(f.state(strings));
+                const auto l = twin.layout(f.metrics(), screen.insets, f.state(strings));
+                const float finger = 40 * screen.density - 1;
+                for (const Rect& zone : {l.close, l.action}) {
+                    CHECK(zone.w >= finger && zone.h >= finger);
+                    CHECK(zone.x >= l.card.x && zone.right() <= l.card.right() + 0.5f);
+                    CHECK(zone.y >= l.card.y && zone.bottom() <= l.card.bottom());
+                }
+                CHECK(l.card.x >= 0 && l.card.right() <= screen.size.w);
+                CHECK(l.card.y >= screen.insets.top);
+                CHECK(l.card.bottom() <= screen.size.h - screen.insets.bottom);
+                CHECK(l.notice.line.y >= l.notes.bottom());
+                CHECK(l.notice.line.y + l.notice.height() <= l.action.y);
+                f.drawn();
+                CHECK_EQ(f.tap(l.version.center()), "");
+                CHECK_EQ(f.tap(l.notice.line.center()), "");
+                CHECK_EQ(f.tap(l.action.center()), "install");
+                CHECK_EQ(f.tap(l.close.center()), "dismiss");
+            }
+        }
+    }
+}
+
+TEST(updateLineReplacesTheClosedAnnouncement) {
+    for (const Screen& screen : kScreens) {
+        for (const Language language : {Language::French, Language::English}) {
+            HomeFixture f(screen, language);
+            f.offer();
+            CHECK_EQ(f.tap({2, 2}), "dismiss");
+            f.dismissed();
+            f.drawn();
+            Names ready{"install", "menu", other(language), "overlay"};
+            std::sort(ready.begin(), ready.end());
+            CHECK(names(f.zones()) == ready);
+            f.service = false;
+            f.drawn();
+            CHECK(names(f.zones()) == (Names{other(language), "authorize", "install"}));
+        }
+    }
+    // Une version encore plus récente s'annonce de nouveau.
+    HomeFixture f(kScreens[0], Language::French);
+    f.offer();
+    f.dismissed();
+    CHECK_EQ(f.tap({2, 2}), "");
+    f.update->found({Version{0, 4, 0}, "- Mieux", "https://exemple/helix.apk", 1});
+    CHECK_EQ(f.tap({2, 2}), "dismiss");
+}
+
+TEST(updateShowsItsProgress) {
+    for (const bool closed : {false, true}) {
+        HomeFixture f(kScreens[0], Language::French);
+        UpdateFlow& update = f.offer();
+        if (closed) f.dismissed();
+        f.drawn();
+        const Point button = f.zones().at("install").center();
+        const Image offered = f.drawn();
+
+        update.start();
+        const Image started = f.drawn();
+        CHECK(started.pixels != offered.pixels);
+        CHECK_EQ(f.tap(button), "");  // Déjà lancée.
+        update.downloaded(600);
+        const Image half = f.drawn();
+        CHECK(half.pixels != started.pixels);
+        update.installing();
+        CHECK(f.drawn().pixels != half.pixels);
+        CHECK_EQ(f.tap(button), "");
+
+        update.stopped(true);
+        f.drawn();
+        CHECK_EQ(f.tap(button), "install");  // « Échec : réessayer »
+    }
+}
+
+TEST(closingTheAnnouncementKeepsTheDownload) {
+    HomeFixture f(kScreens[0], Language::French);
+    f.offer().start();
+    CHECK_EQ(f.tap({2, 2}), "");  // Lancée ailleurs : rien ne s'ouvre tout seul.
+
+    f.offer();
+    f.drawn();
+    f.update->start();
+    f.drawn();
+    CHECK_EQ(f.tap({2, 2}), "dismiss");
+    f.dismissed();
+    CHECK(f.update->stage() == UpdateFlow::Stage::Downloading);
+    CHECK_EQ(f.tap({2, 2}), "");
+    f.update->stopped(false);  // Annulée dans la fenêtre d'Android : la ligne la propose encore.
+    f.drawn();
+    CHECK(f.zones().contains("install"));
+}
+
+TEST(onlyAnUnknownSizeKeepsRedrawing) {
+    for (const bool closed : {false, true}) {
+        for (const std::int64_t size : {0, 1000}) {
+            HomeFixture f(kScreens[3], Language::French);
+            f.animate = true;
+            f.offer("- Une chose", size).start();
+            f.update->stopped(false);
+            if (closed) f.dismissed();
+            Image image(f.screen.size);
+            int frames = 0;
+            while (f.draw(image) && frames < 200) ++frames;
+            CHECK(frames < 100);
+            f.update->start();
+            for (int i = 0; i < 5; ++i) CHECK_EQ(f.draw(image), size == 0);
+            f.animate = false;
+            CHECK(!f.draw(image));
+        }
+    }
+}
+
+TEST(updateNotesScroll) {
+    HomeFixture f(kScreens[0], Language::French);
+    f.offer(longNotes());
+    const Image top = f.drawn();
+    const Point middle{f.screen.size.w / 2, f.screen.size.h / 2};
+    const Point button = f.zones().at("install").center();
+    f.drawn();
+    const auto drag = [&](Point from, Point to) {
+        f.touch(TouchAction::Down, from);
+        f.touch(TouchAction::Move, from + (to - from) * 0.5f);
+        f.touch(TouchAction::Move, to);
+        f.touch(TouchAction::Up, to);
+        return f.actions.take();
+    };
+    CHECK_EQ(drag(middle, middle - Point{0, 400}), "");
+    const Image lower = f.drawn();
+    CHECK(lower.pixels != top.pixels);
+    CHECK_EQ(drag(middle, middle + Point{0, 5000}), "");  // Finit hors de la carte.
+    CHECK(f.drawn().pixels == top.pixels);
+    CHECK_EQ(drag(middle, button), "");
+    CHECK_EQ(drag({2, 2}, {2, 600}), "");  // Glisser sur le voile ne ferme pas.
+}
+
+TEST(fingerAlreadyDownDoesNotAnswerTheAnnouncement) {
+    HomeFixture f(kScreens[0], Language::French);
+    const Point toggle = f.zones().at("overlay").center();
+    f.touch(TouchAction::Down, toggle);
+    f.offer();
+    f.drawn();
+    f.touch(TouchAction::Up, toggle);
+    CHECK_EQ(f.actions.take(), "");
+}
+
+// Les aides de fakes.h, dont se servent les tests de l'appli entière.
+TEST(updateSpotsMatchTheScreen) {
+    const Screen phone{{1080, 2400}, 3, 1, {}};
+    HomeFixture f(phone, Language::French);
+    const UpdateFlow& flow = f.offer();
+    f.drawn();
+    const auto spots = testing::update::announcement(f.metrics(), f.config, *flow.release());
+    CHECK_EQ(f.tap(spots.action), "install");
+    CHECK_EQ(f.tap(spots.close), "dismiss");
+    f.dismissed();
+    for (const bool service : {true, false}) {
+        f.service = service;
+        const Point line =
+            testing::update::line(f.metrics(), f.config, *flow.release(), service);
+        CHECK_EQ(f.tap(line), "install");
+    }
+}
+
 // Avec des lettres plus larges que les vraies, aucun texte ne doit déborder dans les marges.
 TEST(homeTextStaysInsideMargins) {
     for (const Screen& screen : kScreens) {
@@ -579,6 +842,7 @@ TEST(homeTextStaysInsideMargins) {
                 f.config.overlayVisible = step > 1;
                 f.running = step > 2;
                 f.config.timing.interval = {123'456'789, Unit::Minutes};
+                if (step % 2 == 1) f.offer(longNotes()).start(), f.update->stopped(true);
                 const Image image = f.drawn();
                 const int margin = static_cast<int>(6 * screen.density);
                 int bright = 0;

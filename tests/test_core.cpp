@@ -61,6 +61,10 @@ Config richConfig() {
     config.language = Language::English;
     config.timing = {{5'400'000, Unit::Hours}, {250, Unit::Milliseconds}, 500,
                      {true, {7'200'000, Unit::Hours}}};
+    config.pauseOnTouch = true;
+    config.checkUpdates = false;
+    config.dismissedUpdate = {1, 12, 3};
+    config.resumeAfter = {4'000, Unit::Milliseconds};
     config.panelSize = 2;
     config.cursorSize = 0;
     config.panelOpacity = 60;
@@ -79,6 +83,7 @@ Config richConfig() {
     cursor.afterDelay = {90'000, Unit::Minutes};
     cursor.delaySpread = {true, {120'000, Unit::Minutes}};
     cursor.color = {ColorRule::IsNot, 0x0A0B0C, 35, false, true};
+    cursor.method = ClickMethod::Direct;
     cursor.tint = 0xFF8800;
     return config;
 }

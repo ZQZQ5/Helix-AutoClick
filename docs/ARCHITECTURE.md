@@ -24,6 +24,11 @@ Un module ne dépend que de ceux qui sont au-dessus de lui dans ce tableau.
 - **`Planner` ne connaît ni thread ni horloge** : le temps lui est passé en paramètre.
 - **Un seul geste à la fois.** Android annule le geste en cours si on en envoie un autre : tous
   les curseurs partagent donc le même `Gesture`, jusqu'à 20 appuis.
+- **Deux façons de cliquer.** Le doigt simulé passe par `Gesture` ; le clic direct (`DirectClick`)
+  demande au bouton de s'activer, sans toucher l'écran, et part en parallèle. Le `Planner` décide
+  des deux, et repasse au doigt quand l'appli n'expose aucun bouton.
+- **On sait quand l'utilisateur pose un doigt, jamais quand il le lève** : Android ne le dit pas.
+  La pause au toucher se termine donc par un délai.
 - **Les positions sont des fractions de l'écran**, valables après rotation ou changement d'écran.
 - **Le centre d'un curseur en marche est transparent** : c'est là que l'écran est lu. Une capture
   n'est crue que 600 ms après un changement de nos fenêtres (`App::updateHold()`).
@@ -76,3 +81,16 @@ en dessous, et le numéro ne change plus jamais, il est écrit dans les fichiers
 
 - `test_core`, `test_engine`, `test_menu`, `test_views`, `test_app` : un exécutable par module ;
 - `preview` : dessine les écrans dans des images, pour juger le rendu sans téléphone.
+
+## Mise à jour depuis GitHub
+
+- `core/update_flow` décide : version plus récente ou non, annonce, étapes. `core/version` compare.
+- `App` cherche une version à l'ouverture de l'écran principal et en touchant le panneau, au plus une
+  fois par demi-heure, et jamais si l'utilisateur l'a coupé.
+- `ui/update_dialog` montre l'annonce ; `PanelView` pose la pastille sur le logo ; la page générale
+  du menu y mène.
+- `GitHub.java` lit la dernière release et télécharge l'APK, seulement depuis les serveurs de GitHub.
+  `Updater.java` vérifie taille, paquet, version et signature, puis confie l'APK à Android.
+- Pour essayer sans rien publier, voir `Updater.useTestSource` : sans effet dans une version publiée.
+- `scripts/publier.sh` compile et envoie l'APK signé sur la branche `publication` ; GitHub en fait une
+  release (`.github/workflows/publier.yml`).

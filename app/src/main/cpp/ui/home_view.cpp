@@ -11,6 +11,8 @@ namespace {
 constexpr float kGutter = 20;
 constexpr float kMaxContent = 480;
 constexpr float kCardHeader = 44;
+constexpr float kUpdateRow = 56;
+constexpr float kUpdateButton = 36;
 constexpr float kToggleRow = 56;
 constexpr float kIntervalRow = 62;
 constexpr float kCardPadding = 16;
@@ -119,7 +121,12 @@ HomeView::Layout HomeView::layoutAt(const Metrics& metrics, const UiState& state
         withLead ? 10 * l.u + static_cast<float>(leadLines) * kLeadLeading * l.su : 0;
     const float actionH = state.serviceReady ? headerH + toggleH + intervalH
                                              : std::max(kButtonHeight * l.u, 34 * l.su);
-    const float blockH = headlineH + leadH + 22 * l.u + actionH;
+    // Une version à installer : en haut de la carte, ou dans la sienne au-dessus du bouton.
+    const bool offered =
+        state.update && state.update->stage() != UpdateFlow::Stage::None && !announce_.open();
+    const float updateH = offered ? std::max(kUpdateRow * l.u, 40 * l.su) : 0;
+    const float updateGap = offered && !state.serviceReady ? 12 * l.u : 0;
+    const float blockH = headlineH + leadH + 22 * l.u + updateH + updateGap + actionH;
 
     const float bottom = h - insets_.bottom - kGutter * l.u;
     l.fits = blockH <= bottom - headerBottom;
@@ -140,11 +147,14 @@ HomeView::Layout HomeView::layoutAt(const Metrics& metrics, const UiState& state
     }
 
     if (!state.serviceReady) {
-        l.authorize = {columnX, actionTop, wide ? std::min(columnW, 260 * l.u) : columnW, actionH};
+        const float buttonW = wide ? std::min(columnW, 260 * l.u) : columnW;
+        l.updateRow = {columnX, actionTop, buttonW, updateH};
+        l.authorize = {columnX, actionTop + updateH + updateGap, buttonW, actionH};
         return l;
     }
-    l.card = {columnX, actionTop, columnW, actionH};
-    l.cardHeader = {columnX, actionTop, columnW, headerH};
+    l.updateRow = {columnX, actionTop, columnW, updateH};
+    l.card = {columnX, actionTop, columnW, updateH + actionH};
+    l.cardHeader = {columnX, l.updateRow.bottom(), columnW, headerH};
     l.toggleRow = {columnX, l.cardHeader.bottom(), columnW, toggleH};
     l.intervalRow = {columnX, l.toggleRow.bottom(), columnW, intervalH};
     const float right = l.card.right() - kCardPadding * l.u;
@@ -165,6 +175,7 @@ HomeView::Layout HomeView::layout(const Metrics& metrics, const UiState& state) 
 }
 
 HomeView::Button HomeView::hit(Point p, const Layout& l) const {
+    if (l.updateRow.contains(p)) return Button::Update;
     if (l.authorize.contains(p)) return Button::Authorize;
     if (l.intervalRow.contains(p)) return Button::Interval;
     if (l.toggleRow.contains(p)) return Button::Toggle;
@@ -193,6 +204,7 @@ bool HomeView::draw(Canvas& canvas, const Metrics& metrics, const UiState& state
         language_.step(dt);
     }
 
+    const bool announced = announce_.follow(state);
     const Layout l = layout(metrics, state);
     canvas.clear(theme::kBackground);
 
@@ -224,7 +236,13 @@ bool HomeView::draw(Canvas& canvas, const Metrics& metrics, const UiState& state
     } else {
         drawAuthorize(canvas, l, state.strings);
     }
-    return lit_.moving() || switch_.moving() || active_.moving() || language_.moving();
+    bool moving = lit_.moving() || switch_.moving() || active_.moving() || language_.moving();
+    if (l.updateRow.h > 0) {
+        moving = progress_.step(*state.update, dt, state.animate) || moving;
+        drawUpdate({canvas, text_, l.u, l.su}, l, state);
+    }
+    if (announced) moving = announce_.draw(canvas, metrics, insets_, state, dt) || moving;
+    return moving;
 }
 
 void HomeView::drawLanguages(Canvas& canvas, const Layout& l) {
@@ -305,6 +323,7 @@ void HomeView::drawCard(Canvas& canvas, const Layout& l, const UiState& state) {
     canvas.roundRect(l.card, radius, theme::kSurface);
     if (pressed_ == Button::Toggle) canvas.roundRect(l.toggleRow, 0, theme::kSurface2);
     for (const Rect& row : {l.toggleRow, l.intervalRow}) p.divider(row.x, row.y, row.w);
+    if (l.updateRow.h > 0) p.divider(l.cardHeader.x, l.cardHeader.y, l.cardHeader.w);
     canvas.roundRectOutline(l.card, radius, hairline(l.u), theme::kLineStrong);
 
     const Strings& strings = state.strings;
@@ -332,6 +351,35 @@ void HomeView::drawCard(Canvas& canvas, const Layout& l, const UiState& state) {
               theme::kText});
 }
 
+void HomeView::drawUpdate(const Painter& p, const Layout& l, const UiState& state) {
+    const UpdateFlow& update = *state.update;
+    const Strings& strings = state.strings;
+    const float u = l.u;
+    if (!state.serviceReady) p.framed(l.updateRow, theme::kRadiusLg, theme::kSurface);
+
+    const Rect row{l.updateRow.x + kCardPadding * u, l.updateRow.y,
+                   l.updateRow.w - 2 * kCardPadding * u, l.updateRow.h};
+    if (UpdateProgress::visible(update)) {
+        progress_.draw(p, {row.x, row.y + 8 * u, row.w, row.h - 20 * u}, update, strings);
+        return;
+    }
+    const bool failed = update.stage() == UpdateFlow::Stage::Failed;
+    const std::string action = strings(failed ? Text::UpdateFailed : Text::UpdateNow);
+    const std::string version = strings(Text::UpdateVersion, toString(update.release()->version));
+    constexpr float kSize = 13.5f;
+    const TextStyle style = theme::strong(14.5f * l.su);
+    const float gap = 12 * u;
+    float width = text_.mask(action, theme::strong(kSize * l.su)).advance + 28 * u;
+    // Sans la place pour les deux, le bouton prend toute la ligne.
+    const float left = row.w - gap - width;
+    const bool both = left >= Painter::kSmallest * text_.mask(version, style).advance;
+    if (!both) width = row.w;
+    const float height = std::max(kUpdateButton * u, 28 * l.su);
+    p.primary({row.right() - width, row.center().y - height / 2, width, height}, action, kSize,
+              pressed_ == Button::Update);
+    if (both) p.label(version, style, {row.x, row.y, left, row.h}, theme::kText);
+}
+
 TextStyle HomeView::scaledTo(float maxWidth, const std::string& utf8, TextStyle style) {
     const float width = text_.mask(utf8, style).advance;
     if (width > maxWidth) style.size *= std::max(0.f, maxWidth) / width;
@@ -354,6 +402,11 @@ void HomeView::drawPair(Canvas& canvas, float left, float right, float axis, flo
 }
 
 void HomeView::touch(const TouchEvent& event, const Metrics& metrics, const UiState& state) {
+    if (announce_.follow(state)) {
+        pressed_ = Button::None;  // Rien ne passe au travers de l'annonce.
+        announce_.touch(event, metrics, insets_, state);
+        return;
+    }
     const auto choose = [&](Language language) {
         if (language == state.config.language) return;
         Config config = state.config;
@@ -372,6 +425,9 @@ void HomeView::touch(const TouchEvent& event, const Metrics& metrics, const UiSt
             pressed_ = Button::None;
             if (button != under) break;
             switch (button) {
+                case Button::Update:
+                    if (!UpdateProgress::visible(*state.update)) actions_.installUpdate();
+                    break;
                 case Button::Toggle: actions_.toggleOverlay(); break;
                 case Button::Interval: actions_.openMenu(); break;
                 case Button::Authorize: actions_.openServiceSettings(); break;

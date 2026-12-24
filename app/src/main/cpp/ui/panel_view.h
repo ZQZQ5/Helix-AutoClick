@@ -7,6 +7,7 @@ namespace helix {
 
 // Le panneau flottant : logo, démarrer/arrêter, réglages, masquer.
 // Un appui sur le logo le replie en une pastille ; le glisser le déplace.
+// Une flèche au coin annonce une nouvelle version, et un point mène à la roue crantée.
 class PanelView {
 public:
     explicit PanelView(Actions& actions) : actions_(actions) {}
@@ -35,6 +36,7 @@ private:
 
     Eased active_{0, 12};  // 0 = prêt, 1 = en train de cliquer.
     Eased folded_{0, 16};  // 0 = ouvert, 1 = pastille.
+    Eased badge_{0, 12};   // 1 = une nouvelle version est annoncée.
     bool first_ = true;
 
     Button pressed_ = Button::None;

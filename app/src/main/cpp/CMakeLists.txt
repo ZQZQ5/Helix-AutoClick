@@ -14,10 +14,14 @@ add_library(helix_core STATIC
     core/config.cpp
     core/config_store.cpp
     core/duration.cpp
+    core/update_flow.cpp
+    core/version.cpp
     engine/click_engine.cpp
     engine/click_plan.cpp
     engine/color_watch.cpp
+    engine/gesture_batch.cpp
     engine/planner.cpp
+    engine/planner_direct.cpp
     gfx/canvas.cpp
     gfx/text.cpp
     i18n/strings.cpp
@@ -29,6 +33,8 @@ add_library(helix_core STATIC
     ui/painter.cpp
     ui/panel_view.cpp
     ui/picker_view.cpp
+    ui/scroller.cpp
+    ui/update_dialog.cpp
     ui/menu/color_page.cpp
     ui/menu/cursor_page.cpp
     ui/menu/general_page.cpp

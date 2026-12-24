@@ -4,16 +4,22 @@
 
 #include <algorithm>
 #include <cmath>
+#include <memory>
 #include <string>
 
 #include "app/platform.h"
 #include "gfx/text.h"
+#include "ui/home_view.h"
+#include "ui/update_dialog.h"
 #include "ui/view.h"
 
 namespace helix::testing {
 
 // Ne fait rien de ce que les vues demandent. En hériter pour n'écrire que ce qu'on observe.
 struct NoActions : Actions {
+    void installUpdate() override {}
+    void dismissUpdate() override {}
+    void showUpdate() override {}
     void toggleOverlay() override {}
     void toggleRunning() override {}
     void toggleCompact() override {}
@@ -36,6 +42,8 @@ struct NoActions : Actions {
 struct NoPlatform : Platform {
     bool dispatchGesture(const Gesture&) override { return true; }
     std::size_t maxStrokes() const override { return kMaxStrokes; }
+    void directClick(const DirectClick&) override {}
+    void setNodeAccess(bool) override {}
     void syncWindows() override {}
     void requestFrame(SurfaceId) override {}
     bool canCaptureScreen() const override { return true; }
@@ -43,6 +51,10 @@ struct NoPlatform : Platform {
     void captureForPick() override {}
     void openServiceSettings() override {}
     void hapticTick() override {}
+    void openHome() override {}
+    Version appVersion() const override { return {0, 1, 0}; }
+    void checkForUpdate() override {}
+    void installUpdate(const Release&) override {}
 };
 
 // Un pavé plein par lettre, plus large que les vraies : le pire cas pour ce qui doit tenir dans
@@ -68,5 +80,59 @@ inline constexpr Point kRun{36, 84};
 inline constexpr Point kSettings{36, 135};
 inline constexpr Point kHide{36, 180};
 }  // namespace panel
+
+// Où toucher l'écran principal quand `release` est proposée, en pixels. De seconds écrans, dans
+// le même état et animations coupées, le disent.
+namespace update {
+
+struct Announcement {
+    Point close;
+    Point action;  // Bouton, ou avancement une fois lancée.
+};
+inline Announcement announcement(const Metrics& metrics, const Config& config,
+                                 const Release& release, Insets insets = {}) {
+    UpdateFlow flow(NoPlatform().appVersion());
+    flow.found(release);
+    const Strings strings(config.language);
+    const UiState state{true, false, false, true, config, strings, &flow};
+    NoActions silent;
+    TextEngine text(std::make_unique<BlockText>());
+    UpdateDialog twin(text, silent);
+    twin.follow(state);
+    const UpdateDialog::Layout layout = twin.layout(metrics, insets, state);
+    return {layout.close.center(), layout.action.center()};
+}
+
+// Le bouton permanent, une fois l'annonce fermée : `config` doit porter le refus. Trouvé en
+// appuyant de haut en bas, la mise en page de l'accueil n'étant pas publique.
+inline Point line(const Metrics& metrics, const Config& config, const Release& release,
+                  bool serviceReady = true, Insets insets = {}) {
+    struct Probe final : NoActions {
+        int installs = 0;
+        void installUpdate() override { ++installs; }
+    } probe;
+    UpdateFlow flow(NoPlatform().appVersion());
+    flow.found(release);
+    const Strings strings(config.language);
+    const UiState state{serviceReady, false, false, true, config, strings, &flow};
+    TextEngine text(std::make_unique<BlockText>());
+    HomeView twin(text, probe);
+    twin.setInsets(insets);
+    const float x = insets.left + 60 * metrics.density;
+    float top = -1;
+    float bottom = -1;
+    for (float y = 0; y < metrics.size.h; y += 2 * metrics.density) {
+        const int before = probe.installs;
+        for (const TouchAction action : {TouchAction::Down, TouchAction::Up}) {
+            twin.touch({action, {x, y}, {x, y}}, metrics, state);
+        }
+        if (probe.installs == before) continue;
+        if (top < 0) top = y;
+        bottom = y;
+    }
+    return {x, (top + bottom) / 2};
+}
+
+}  // namespace update
 
 }  // namespace helix::testing

@@ -5,6 +5,7 @@
 
 #include "core/duration.h"
 #include "core/geometry.h"
+#include "core/version.h"
 
 // Tout ce que l'utilisateur peut régler. Données pures : ni Android, ni dessin, ni thread.
 // Pour ajouter un réglage ou une condition, suivre les recettes de docs/ARCHITECTURE.md.
@@ -28,6 +29,14 @@ enum class ColorRule {
     IsNot = 2,  // Ne clique que si la couleur n'est pas là.
 };
 inline constexpr ColorRule kLastColorRule = ColorRule::IsNot;
+
+// Comment le clic arrive dans l'appli visée.
+enum class ClickMethod {
+    Finger = 0,  // Un doigt simulé : marche partout, mais partage l'écran avec l'utilisateur.
+    Direct = 1,  // Demande au bouton de s'activer, sans toucher l'écran. Doigt simulé en repli,
+                 // là où l'appli n'expose aucun bouton (la plupart des jeux).
+};
+inline constexpr ClickMethod kLastClickMethod = ClickMethod::Direct;
 
 // Condition sur la couleur affichée sous le curseur.
 struct ColorCondition {
@@ -87,12 +96,14 @@ struct Cursor {
     Spread delaySpread{};
 
     ColorCondition color{};
+    ClickMethod method = ClickMethod::Finger;
 
     std::uint32_t tint = 0;  // Couleur du curseur, 0xRRGGBB ; 0 = style d'origine.
 
     // Vrai s'il se comporte autrement que les autres : il a alors un style à part.
     bool customised() const {
-        return ownTiming || trigger != Trigger::Interval || color.rule != ColorRule::Off;
+        return ownTiming || trigger != Trigger::Interval || color.rule != ColorRule::Off ||
+               method != ClickMethod::Finger;
     }
 
     friend bool operator==(const Cursor&, const Cursor&) = default;
@@ -109,6 +120,14 @@ struct Config {
     Timing timing;                          // Commun aux curseurs sans rythme à eux.
     std::vector<Cursor> cursors{Cursor{1}};  // Jamais vide ; l'ordre donne le numéro affiché.
     int nextCursorId = 2;
+
+    // Suspendre les doigts simulés quand l'utilisateur touche l'écran, n'importe où. Android ne
+    // dit pas quand il lève le doigt : les clics reprennent après ce délai sans nouveau toucher.
+    bool pauseOnTouch = false;
+    Duration resumeAfter{1'500, Unit::Seconds};
+
+    bool checkUpdates = true;    // À l'ouverture de l'écran principal, et en touchant le panneau.
+    Version dismissedUpdate{};   // Dernière version annoncée et fermée par la croix.
 
     int panelSize = 1;  // 0 petit, 1 moyen, 2 grand.
     int cursorSize = 1;

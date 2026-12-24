@@ -34,6 +34,7 @@ ClickPlan makePlan(const Config& config, Size screen) {
         std::tie(entry.afterDelay, entry.afterDelayUpTo) =
             bounds(cursor.afterDelay, cursor.delaySpread);
         entry.color = cursor.color;
+        entry.method = cursor.method;
     }
     return plan;
 }

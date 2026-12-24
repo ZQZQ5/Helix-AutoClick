@@ -5,6 +5,7 @@
 #include "support/fakes.h"
 
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -30,6 +31,7 @@ struct FakeActions final : testing::NoActions {
     int saved = 0;  // Appels avec `final`.
     int picked = 0;
     int closed = 0;
+    int shown = 0;
 
     void applyConfig(const Config& next, bool final) override {
         config = next;
@@ -40,6 +42,7 @@ struct FakeActions final : testing::NoActions {
     void removeCursor(int id) override { config.removeCursor(id); }
     void openColorPicker(int id) override { picked = id; }
     void closeMenu() override { ++closed; }
+    void showUpdate() override { ++shown; }
 };
 
 struct Fixture {
@@ -50,6 +53,7 @@ struct Fixture {
     Strings strings;
     bool animate = false;
     bool canReadColors = true;
+    std::optional<UpdateFlow> update{Version{0, 3, 0}};
 
     explicit Fixture(int cursors = 1, Language language = Language::French) {
         actions.config.language = language;
@@ -62,7 +66,8 @@ struct Fixture {
 
     UiState state() {
         strings = Strings(config().language);
-        return {true, false, animate, canReadColors, config(), strings};
+        return {true,     false,   animate, canReadColors,
+                config(), strings, update ? &*update : nullptr};
     }
     std::string t(Text id) { return Strings(config().language)(id); }
     std::string title() {
@@ -170,8 +175,8 @@ TEST(general_lists_everything_in_both_languages) {
         CHECK_EQ(f.title(), f.t(Text::Settings));
         for (const Text label :
              {Text::AllCursors, Text::Interval, Text::PressDuration, Text::ClickCount,
-              Text::Cursors, Text::AddCursor, Text::Display, Text::PanelSize, Text::CursorSize,
-              Text::PanelOpacity, Text::LanguageLabel}) {
+              Text::Cursors, Text::AddCursor, Text::YourFinger, Text::PauseOnTouch, Text::Display,
+              Text::PanelSize, Text::CursorSize, Text::PanelOpacity, Text::LanguageLabel}) {
             CHECK(f.has(label));
         }
         CHECK_EQ(f.row(Text::Interval).value, std::string("100 ms"));
@@ -224,6 +229,69 @@ TEST(general_adds_cursors_up_to_the_limit) {
     CHECK(!f.row(Text::AddCursor).enabled);
     f.tap(Text::AddCursor);
     CHECK_EQ(f.config().cursors.size(), kMaxCursors);
+}
+
+TEST(update_check) {
+    for (const Language language : kBoth) {
+        Fixture f(1, language);
+        CHECK(f.row(Text::CheckUpdates).current == 1);
+        const Host::Layout l = f.layout();
+        CHECK(l.rows.back().row.kind == Row::Kind::Note);  // Tout en bas de la page.
+        CHECK_EQ(l.rows.back().row.label, Strings(language)(Text::CheckUpdatesNote, "0.3.0"));
+        CHECK_EQ(l.rows[l.rows.size() - 3].row.label, f.t(Text::Updates));
+        f.tap(Text::CheckUpdates);
+        CHECK(!f.config().checkUpdates);
+        f.update.reset();
+        CHECK(!f.has(Text::Updates));
+    }
+}
+
+TEST(new_version_comes_first) {
+    for (const Language language : kBoth) {
+        Fixture f(2, language);
+        CHECK(!f.has(Text::NewVersion));
+        f.update->found({{0, 4, 0}, "", "https://exemple/helix.apk", 100});
+        CHECK_EQ(f.row(Text::NewVersion).value, std::string("0.4.0"));
+        const auto y = [&](Text label) { return f.layout().find(f.t(label))->rect.y; };
+        CHECK(y(Text::NewVersion) < y(Text::AllCursors));
+        f.tap(Text::NewVersion);
+        CHECK_EQ(f.actions.shown, 1);
+        f.update->start();
+        CHECK(!f.has(Text::NewVersion));
+        CHECK(f.has(Text::UpdateDownloading));
+    }
+}
+
+TEST(pause_on_touch) {
+    for (const Language language : kBoth) {
+        Fixture f(2, language);
+        // Entre les curseurs et l'affichage.
+        const auto y = [&](Text label) { return f.layout().find(f.t(label))->rect.y; };
+        CHECK(y(Text::AddCursor) < y(Text::YourFinger));
+        CHECK(y(Text::PauseOnTouch) < y(Text::Display));
+
+        CHECK(!f.has(Text::ResumeAfter));
+        CHECK(!f.has(Text::PauseNote));
+        f.tap(Text::PauseOnTouch);
+        CHECK(f.config().pauseOnTouch);
+        CHECK(f.has(Text::PauseNote));
+        CHECK_EQ(f.row(Text::ResumeAfter).value,
+                 std::string(language == Language::French ? "1,5 s" : "1.5 s"));
+
+        f.tap(Text::ResumeAfter);
+        CHECK_EQ(f.title(), f.t(Text::ResumeAfter));
+        CHECK_EQ(f.layout().bodyZones.size(), std::size_t{4 + 12 + 1});  // Toutes les unités.
+        f.unit(2);
+        f.type("0,5");
+        f.confirm();
+        CHECK(f.config().resumeAfter == (Duration{30'000, Unit::Minutes}));
+
+        // Éteint, le délai reste en mémoire.
+        f.tap(Text::PauseOnTouch);
+        CHECK(!f.config().pauseOnTouch);
+        CHECK(!f.has(Text::ResumeAfter));
+        CHECK(f.config().resumeAfter == (Duration{30'000, Unit::Minutes}));
+    }
 }
 
 TEST(opacity_moves_by_five_and_saves_once) {
@@ -424,6 +492,34 @@ TEST(random_waits) {
     CHECK(f.cursor(2).delaySpread.on);
     CHECK_EQ(f.cursor(2).delaySpread.upTo.ms, 100);
     CHECK(!f.config().timing.intervalSpread.on);
+}
+
+TEST(click_method) {
+    for (const Language language : kBoth) {
+        Fixture f(2, language);
+        f.openCursor(2);
+        const auto y = [&](Text label) { return f.layout().find(f.t(label))->rect.y; };
+        CHECK(y(Text::OwnTiming) < y(Text::Method));
+        CHECK(y(Text::MethodLabel) < y(Text::ColorCondition));
+        CHECK_EQ(f.row(Text::MethodLabel).current, 0);
+        CHECK(!f.has(Text::MethodNote));
+
+        f.tap(Text::MethodLabel, 1);
+        CHECK(f.cursor(2).method == ClickMethod::Direct);
+        CHECK(f.cursor(1).method == ClickMethod::Finger);
+        CHECK(f.has(Text::MethodNote));
+
+        // Un style à part, mais rien d'autre de particulier : le résumé reste son rythme.
+        f.tapAt(f.layout().back.center());
+        const Row row = f.row(Strings(language)(Text::CursorNumber, "2"));
+        CHECK_EQ(row.value, std::string("100 ms"));
+        CHECK(row.mark->segmented);
+
+        f.openCursor(2);
+        f.tap(Text::MethodLabel, 0);
+        CHECK(f.cursor(2).method == ClickMethod::Finger);
+        CHECK(!f.has(Text::MethodNote));
+    }
 }
 
 TEST(following_another_cursor) {
@@ -867,11 +963,19 @@ TEST(every_page_fits_every_screen) {
                 f.cursor(1).afterCursor = 7;
                 f.cursor(1).ownTiming = true;
                 f.cursor(1).color.rule = ColorRule::IsNot;
+                f.cursor(1).method = ClickMethod::Direct;
+                f.config().pauseOnTouch = true;
+                f.config().resumeAfter = {kMaxDurationMs, Unit::Milliseconds};
                 f.config().timing.interval = {kMaxDurationMs, Unit::Milliseconds};
                 const std::string where = std::string(screen.name) + " x" +
                                           std::to_string(fontScale).substr(0, 4) + " " +
                                           (language == Language::French ? "fr " : "en ");
                 checkScreen(f, where + "générale");
+                f.reveal(f.t(Text::ResumeAfter));
+                checkScreen(f, where + "votre doigt");
+                f.reveal(f.t(Text::CheckUpdates));
+                checkScreen(f, where + "mises à jour");
+                f.openGeneral();
                 f.tap(Text::Interval);
                 checkScreen(f, where + "clavier");
                 f.openGeneral();
@@ -881,6 +985,8 @@ TEST(every_page_fits_every_screen) {
                 checkScreen(f, where + "curseur");
                 f.scrollBy(300);
                 checkScreen(f, where + "curseur, défilé");
+                f.reveal(f.t(Text::MethodLabel), 1);
+                checkScreen(f, where + "façon de cliquer");
                 f.tap(Text::CustomColor);
                 checkScreen(f, where + "teinte");
                 f.openCursor(1);

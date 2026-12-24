@@ -55,15 +55,29 @@ public:
     void touch(SurfaceId surface, TouchEvent event);
 
     void gestureFinished(std::uint64_t id, bool completed);  // Tout thread.
+    void directFinished(int cursorId, DirectResult result);  // Tout thread.
+    // Un vrai doigt vient de se poser hors des fenêtres de Helix. Tout thread.
+    void userTouched() { engine_.onUserTouch(); }
     // `requestedAt` : instant où la capture a été demandée.
     void watchCaptured(const ScreenImage& image, Time requestedAt);  // Tout thread.
     void pickCaptured(const ScreenImage* image);  // Thread principal ; nullptr = échec.
+
+    // L'écran principal vient au premier plan.
+    void homeOpened();
+    // Mise à jour. Thread principal.
+    void releaseFound(const Release& release);
+    void updateDownloaded(std::int64_t bytes);
+    void updateInstalling();
+    void updateStopped(bool failed);  // Échec, ou annulée par l'utilisateur.
 
 private:
     // Lecture d'une couleur à l'écran : Helix s'efface, une capture arrive, puis la couleur sous
     // le curseur est prise d'office, ou la pipette s'ouvre.
     enum class Picking { None, Automatic, OpeningPicker, InPicker };
 
+    void installUpdate() override;
+    void dismissUpdate() override;
+    void showUpdate() override;
     void toggleOverlay() override;
     void toggleRunning() override;
     void toggleCompact() override;
@@ -105,6 +119,7 @@ private:
     ClickPlan plan() const;
     void updatePlan();
     void updateWatch();  // Tout thread.
+    void updateTouchPause();
     // À appeler après toute modification de config_.
     void configChanged(bool save);
     void refresh();
@@ -115,6 +130,10 @@ private:
     const std::string configPath_;
     Config config_;
     Strings strings_;
+    UpdateFlow update_;
+    Time lastUpdateCheck_ = Time::min();
+    void lookForUpdate();  // Sauf si l'utilisateur l'a coupé, ou si c'est trop récent.
+    void updateChanged();
 
     bool serviceConnected_ = false;
     std::atomic<bool> animate_{true};
@@ -147,6 +166,7 @@ private:
     ClickFeedback feedback_;
     ColorWatch colors_;
     std::atomic<bool> wantsColors_{false};
+    std::atomic<bool> wantsNodes_{false};
     // Les captures demandées avant cet instant montrent peut-être encore Helix.
     std::atomic<Time> colorsValidFrom_{Time::max()};
     ClickEngine engine_;  // Dernier membre : son thread s'arrête avant que le reste disparaisse.

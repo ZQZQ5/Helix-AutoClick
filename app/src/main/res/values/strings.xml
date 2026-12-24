@@ -4,5 +4,5 @@
     <!-- Transmis au C++ (Strings) : Android choisit ce fichier d'après les langues du téléphone. -->
     <string name="language">en</string>
     <string name="service_summary">Taps for you at the spots you choose</string>
-    <string name="service_description">Lets Helix show its panel and cursors over your other apps, and tap the screen at the spots you choose.\n\nHelix looks at the screen only for cursors set to a colour: to pick that colour, then to check it while the clicks are running. Each image is erased as soon as the colour has been read. It is never saved or sent: Helix has no Internet access.</string>
+    <string name="service_description">Lets Helix show its panel and cursors over your other apps, and click at the spots you choose.\n\nHelix reads only what it needs, and only when you ask for it:\n• the buttons of the app on screen, for cursors set to “Direct click”, to find the one under the cursor;\n• the image of the screen, for cursors set to a colour, to pick that colour and then check it.\n\nNone of this is saved, except the colour you choose. Helix uses the Internet only to look for its own updates on GitHub: no image, no text it reads and none of your settings are ever sent.</string>
 </resources>

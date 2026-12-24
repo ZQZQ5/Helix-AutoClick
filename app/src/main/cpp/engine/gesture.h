@@ -35,6 +35,21 @@ struct Gesture {
     }
 };
 
+// Un clic demandé directement au bouton de l'appli, sans doigt simulé : il ne partage rien avec
+// les gestes, et part donc en même temps qu'eux.
+struct DirectClick {
+    int cursorId = 0;
+    Point at;         // En pixels d'écran.
+    Millis delay{0};  // À attendre avant de cliquer, pour respecter la cadence prévue.
+};
+
+enum class DirectResult {
+    Clicked = 0,       // Le bouton a accepté. Rien ne garantit que l'appli en a fait quelque chose.
+    NothingThere = 1,  // Aucun bouton à cet endroit, ou il refuse : passer au doigt simulé.
+    NoAnswer = 2,      // L'appli n'a pas répondu à temps ; le clic peut encore avoir lieu, donc ne
+                       // surtout pas le refaire au doigt.
+};
+
 // Limites de android.accessibilityservice.GestureDescription. Le nombre de tracés dépend de la
 // version : 10 jusqu'à Android 10, 20 ensuite (voir Platform::maxStrokes()).
 inline constexpr std::size_t kMaxStrokes = 20;

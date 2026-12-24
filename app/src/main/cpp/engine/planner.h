@@ -13,8 +13,14 @@
 
 namespace helix {
 
+class GestureBatch;
+
 // Décide quels curseurs cliquent, et quand. Aucun thread, aucune horloge : le temps est
 // toujours passé en paramètre, donc tout se teste sans attendre.
+//
+// Les doigts simulés sont prévus d'avance, un geste à la fois, et comptés aussitôt ; rollback()
+// revient en arrière si le geste est annulé. Les clics directs partent un par un, à leur heure, et
+// ne sont comptés qu'à la réponse.
 class Planner {
 public:
     using Time = std::chrono::steady_clock::time_point;
@@ -29,18 +35,25 @@ public:
     void start(ClickPlan plan, Time firstClick);
     // Change les réglages en cours de route, en gardant la progression de chaque curseur.
     void update(ClickPlan plan, Time now);
+    // Des gestes de 150 ms au plus, pour rendre vite l'écran à l'utilisateur. Un appui demandé
+    // plus long part seul.
+    void setBriefGestures(bool brief) { briefGestures_ = brief; }
 
     // Quand appeler plan() ensuite. Vide si rien n'est prévu : terminé, ou en attente d'une
     // couleur (setColors() peut alors débloquer la situation).
     std::optional<Time> nextDue() const;
-
     // Les appuis du prochain geste, le premier à start == 0. Vide si une condition les bloque.
-    // Les compte comme faits ; rollback() revient en arrière si le geste est annulé.
     std::vector<Stroke> plan(Time now);
     // Le geste s'est interrompu à `cancelledAt` : les appuis finis avant restent comptés, les
     // autres sont à refaire, à partir de `resumeAt`. S'il n'a pas eu lieu du tout, `cancelledAt`
     // est l'instant donné à plan().
     void rollback(Time cancelledAt, Time resumeAt);
+
+    // Quand appeler planDirect() ensuite, qu'un geste soit en cours ou non.
+    std::optional<Time> nextDirectDue() const;
+    // Les clics directs à demander, au plus un sans réponse par curseur.
+    std::vector<DirectClick> planDirect(Time now);
+    void answerDirect(int cursorId, DirectResult result, Time now);
 
     // `capturedAt` : instant où la capture a été demandée.
     void setColors(const std::vector<ColorSample>& samples, Time capturedAt);
@@ -53,48 +66,97 @@ private:
         std::uint32_t rgb = 0;
         Time at{};
     };
+    // Un clic direct demandé ; `beat` et `delay` permettent de le refaire au doigt.
+    struct Request {
+        Time at;
+        Time beat;
+        Millis delay;
+        Time deadline;
+    };
     struct Progress {
         CursorPlan plan;
         std::optional<Time> due;  // Prochain clic ; vide = attend un autre curseur.
         Time beat{};              // L'heure idéale de ce clic, avant report par schedule().
         Millis delay{0};          // Suiveur : attente tirée pour ce clic, comprise dans `beat`.
         std::int64_t done = 0;
-        Time lastClickEnd = Time::min();  // Time::min() : n'a pas encore cliqué.
+        Time lastClickStart = Time::min();  // Time::min() : n'a pas encore cliqué.
+        Time lastClickEnd = Time::min();
         std::optional<Reading> color;
         Time movedAt = Time::min();  // Un relevé plus ancien vise une autre position.
+        std::optional<Request> request;
+        Time fingerUntil = Time::min();  // Curseur direct sans bouton : au doigt jusque-là.
     };
     // Un état par lequel un curseur passe pendant un geste, et quand il devient réel.
     struct Step {
         Time since;
         Progress cursor;
     };
+    // Un curseur direct à réveiller quand le geste en cours aura fait cet appui.
+    struct Wake {
+        Time clickEnd;
+        int leader;
+        int follower;
+    };
+    // Une demande d'avant start(), ou d'un curseur retiré : sa réponse ne compte plus.
+    struct Stray {
+        int cursorId;
+        Time deadline;
+    };
     struct Pick {
         Progress* cursor;
         Millis start;
     };
-    class Batch;
 
+    // Conditions de clic.
     static bool mayClick(const Progress& cursor, Time at);
     static bool limitReached(const Progress& cursor);
     static bool colorAllows(const Progress& cursor, Time at);
+    static bool usesFinger(const Progress& cursor, Time at);
 
+    // Échéances.
     static void schedule(Progress& cursor, Time beat);
-    std::vector<Progress> adapted(const std::vector<Progress>& cursors, const ClickPlan& plan,
-                                  Time now);
-    void adapt(Progress& cursor, const CursorPlan& plan, bool leaderPresent, Time now);
+    void countClick(Progress& cursor, Time start, Time end);
+    bool wake(Progress& follower, Time clickEnd);
     // Au hasard entre les deux ; `from` si l'attente est fixe.
     Millis draw(Millis from, Millis upTo);
 
-    std::optional<Pick> pickNext(const Batch& batch, Time now);
-    void countClick(Progress& cursor, Time start);
-    void wakeFollowers(int leader, Time clickEnd);
+    // Doigts simulés.
+    std::optional<Pick> pickNext(const GestureBatch& batch, Time now);
+    void place(Progress& cursor, Time start);
+    void remember(const Progress& cursor);
     void rewind(Progress& cursor, Time to) const;
+
+    // Clics directs.
+    void deliverWakes(Time now);
+    void expireRequests(Time now);
+    DirectClick ask(Progress& cursor, Time now);
+    void settle(Progress& cursor, DirectResult result, Time clickEnd);
+    bool awaitsStray(int cursorId) const;
+    void disown(const Progress& cursor);
+
+    // Réglages.
+    static Progress added(const CursorPlan& plan, Time firstClick);
+    void adapt(Progress& cursor, const CursorPlan& plan, bool leaderPresent, Time now);
+
+    Progress* find(int id);
+    // Un événement réel vaut pour le curseur, et pour chaque état où une annulation le ramènerait.
+    template <class Event>
+    void apply(int cursorId, Event event) {
+        if (Progress* cursor = find(cursorId)) event(*cursor);
+        for (Step& step : history_) {
+            if (step.cursor.plan.id == cursorId) event(step.cursor);
+        }
+    }
 
     const std::size_t maxStrokes_;
     std::minstd_rand random_;
+    bool briefGestures_ = false;
     std::vector<Progress> cursors_;
-    std::vector<Step> history_;  // Le dernier geste, dans l'ordre, pour rollback().
+    std::vector<Step> history_;  // Ce que le dernier geste a changé, dans l'ordre.
+    std::vector<Wake> wakes_;
+    std::vector<Stray> strays_;
     Time lastPlan_ = Time::min();
+    Time lastDirect_ = Time::min();
 };
 
 }  // namespace helix

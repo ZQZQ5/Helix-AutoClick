@@ -49,6 +49,7 @@ std::vector<Row> CursorPage::rows(const UiState& state) {
 
     addTrigger(rows, cursor, state);
     addTiming(rows, cursor, state);
+    addMethod(rows, cursor, state);
     addColor(rows, cursor, state);
     addAppearance(rows, cursor, state);
     if (state.config.cursors.size() > 1) {
@@ -106,6 +107,16 @@ void CursorPage::addTiming(std::vector<Row>& rows, const Cursor& cursor, const U
                       Cursor* c = next.find(id);
                       return c ? &c->timing : nullptr;
                   });
+}
+
+void CursorPage::addMethod(std::vector<Row>& rows, const Cursor& cursor, const UiState& state) {
+    const Strings& t = state.strings;
+    rows.push_back(section(t(Text::Method)));
+    rows.push_back(choice(
+        t(Text::MethodLabel), {t(Text::MethodFinger), t(Text::MethodDirect)},
+        static_cast<int>(cursor.method),
+        onCursor(id_, [](Cursor& c, int method) { c.method = static_cast<ClickMethod>(method); })));
+    if (cursor.method == ClickMethod::Direct) rows.push_back(note(t(Text::MethodNote)));
 }
 
 void CursorPage::addColor(std::vector<Row>& rows, const Cursor& cursor, const UiState& state) {

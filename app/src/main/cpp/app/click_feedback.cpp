@@ -1,5 +1,6 @@
 #include "app/click_feedback.h"
 
+#include <algorithm>
 #include <utility>
 
 namespace helix {
@@ -31,6 +32,12 @@ std::vector<int> ClickFeedback::finished(std::uint64_t gestureId, bool completed
         if (clicking_.count(id) != 0 && clicked_.insert(id).second) redraw.push_back(id);
     }
     return redraw;
+}
+
+bool ClickFeedback::clicked(int cursorId) {
+    std::lock_guard lock(mutex_);
+    return std::count(visible_.begin(), visible_.end(), cursorId) != 0 &&
+           clicked_.insert(cursorId).second;
 }
 
 bool ClickFeedback::take(int cursorId) {

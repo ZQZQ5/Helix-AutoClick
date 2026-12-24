@@ -7,7 +7,8 @@
 
 namespace helix::menu {
 
-// La première page : rythme commun, liste des curseurs, affichage.
+// La première page : rythme commun, liste des curseurs, pause au toucher, affichage, mises à
+// jour.
 class GeneralPage final : public Page {
 public:
     GeneralPage(Navigator& navigator, Actions& actions)
@@ -19,6 +20,12 @@ public:
     std::vector<Row> rows(const UiState& state) override;
 
 private:
+    // Un groupe de lignes par section de la page.
+    void addNewVersion(std::vector<Row>& rows, const UiState& state);
+    void addCursors(std::vector<Row>& rows, const UiState& state);
+    void addYourFinger(std::vector<Row>& rows, const UiState& state);
+    void addDisplay(std::vector<Row>& rows, const UiState& state);
+    void addUpdates(std::vector<Row>& rows, const UiState& state);
     Row cursorRow(const Cursor& cursor, const UiState& state);
 
     Navigator& navigator_;

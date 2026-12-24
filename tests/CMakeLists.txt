@@ -5,14 +5,14 @@ project(helix_tests LANGUAGES CXX)
 enable_testing()
 add_subdirectory(../app/src/main/cpp helix)
 
-foreach(module core engine menu views app)
+foreach(module core update engine menu views app)
     add_executable(test_${module} test_${module}.cpp)
     target_include_directories(test_${module} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
     target_link_libraries(test_${module} PRIVATE helix_core)
 endforeach()
 
 # Suites lentes découpées en parts, à lancer ensemble avec « ctest -j ».
-foreach(suite core:1 engine:4 menu:1 views:2 app:4)
+foreach(suite core:1 update:1 engine:4 menu:1 views:2 app:4)
     string(REPLACE ":" ";" suite ${suite})
     list(GET suite 0 module)
     list(GET suite 1 parts)

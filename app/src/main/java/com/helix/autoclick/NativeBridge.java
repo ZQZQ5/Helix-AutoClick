@@ -3,6 +3,7 @@ package com.helix.autoclick;
 import android.annotation.SuppressLint;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Paint;
@@ -34,8 +35,11 @@ final class NativeBridge {
     private static final String[] FONTS = {"Inter-Regular.otf", "Inter-SemiBold.otf",
             "JetBrainsMono-Regular.ttf", "JetBrainsMono-SemiBold.ttf"};
     private static final Typeface[] typefaces = new Typeface[FONTS.length];
+    private static final Handler main = new Handler(Looper.getMainLooper());
     @SuppressLint("StaticFieldLeak")  // Contexte de l'application : vit autant que le processus.
     private static Context context;
+    @SuppressLint("StaticFieldLeak")
+    private static Updater updater;
 
     static {
         System.loadLibrary("helix");
@@ -45,11 +49,16 @@ final class NativeBridge {
 
     static void start(Context applicationContext) {
         context = applicationContext;
+        updater = new Updater(context);
         for (int i = 0; i < FONTS.length; i++) {
             typefaces[i] = Typeface.createFromAsset(context.getAssets(), "fonts/" + FONTS[i]);
         }
         init(new File(context.getFilesDir(), "settings.txt").getPath(),
                 context.getString(R.string.language));
+    }
+
+    static Updater updater() {
+        return updater;
     }
 
     /** Suit « Supprimer les animations ». Lu dans les réglages : marche sans aucune fenêtre. */
@@ -101,11 +110,31 @@ final class NativeBridge {
     /** Depuis n'importe quel thread. */
     static native void gestureFinished(long id, boolean completed);
 
+    /** Depuis n'importe quel thread. result : une des constantes de NodeClicker. */
+    static native void directFinished(int cursor, int result);
+
+    /** Depuis n'importe quel thread. Un vrai doigt vient de se poser hors de Helix. */
+    static native void userTouched();
+
     /** Depuis n'importe quel thread. requestedAtNanos : System.nanoTime(). */
     static native void watchCaptured(Bitmap image, long requestedAtNanos);
 
     /** Thread principal. image vaut null si la capture a échoué. */
     static native void pickCaptured(Bitmap image);
+
+    /** L'écran principal vient au premier plan. */
+    static native void homeOpened();
+
+    // Mise à jour : thread principal.
+
+    static native void releaseFound(String tag, String notes, String url, long size);
+
+    static native void updateDownloaded(long bytes);
+
+    static native void updateInstalling();
+
+    /** failed vaut false si l'utilisateur a renoncé. */
+    static native void updateStopped(boolean failed);
 
     // --- C++ vers Java : appelées depuis n'importe quel thread ---
 
@@ -134,12 +163,53 @@ final class NativeBridge {
         if (service != null) {
             service.captureForPick();
         } else {
-            new Handler(Looper.getMainLooper()).post(() -> pickCaptured(null));
+            main.post(() -> pickCaptured(null));
         }
+    }
+
+    static void directClick(int cursor, float x, float y, int delayMs) {
+        ClickService service = ClickService.instance();
+        if (service != null) {
+            service.directClick(cursor, x, y, delayMs);
+        } else {
+            directFinishedLater(cursor, NodeClicker.NO_ANSWER);
+        }
+    }
+
+    /** Pour répondre sans clic. Jamais pendant directClick() : le moteur n'a pas repris la main. */
+    static void directFinishedLater(int cursor, int result) {
+        main.post(() -> directFinished(cursor, result));
+    }
+
+    static void setNodeAccess(boolean on) {
+        ClickService service = ClickService.instance();
+        if (service != null) service.setNodeAccess(on);
+    }
+
+    static String appVersion() {
+        try {
+            return context.getPackageManager().getPackageInfo(context.getPackageName(), 0)
+                    .versionName;
+        } catch (PackageManager.NameNotFoundException impossible) {
+            throw new IllegalStateException(impossible);
+        }
+    }
+
+    static void checkForUpdate() {
+        main.post(updater::check);
+    }
+
+    static void installUpdate(String url, long size) {
+        main.post(() -> updater.install(url, size));
     }
 
     static void openServiceSettings() {
         context.startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+    }
+
+    static void openHome() {
+        context.startActivity(new Intent(context, MainActivity.class)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
     }
 
