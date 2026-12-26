@@ -176,6 +176,39 @@ public:
         app_->recordingStopped(App::RecordingEnd::Saved);
         settle(30);
     }
+    // « Cliquer sur une image » : l'écran figé, un cadre autour du titre, et peut-être « Valider ».
+    void frame(Point from, Point to, bool confirm, bool draw = true) {
+        openTool(Tool::Clicker);
+        scrollMenu(5000);
+        Image under(screen_.w, screen_.h);
+        Canvas canvas = under.canvas();
+        app_->draw(kHomeSurface, canvas, screen_.density, 1);
+        touchCenterOf(Text::AddImage);
+        const ScreenImage image{under.px.data(), under.w, under.h, static_cast<std::size_t>(under.w) * 4};
+        app_->pickCaptured(&image);
+        settle(2);
+        if (!draw) return;
+        for (const auto& [action, at] : {std::pair{TouchAction::Down, from}, std::pair{TouchAction::Move, from + (to - from) * 0.5f},
+                                         std::pair{TouchAction::Move, to}, std::pair{TouchAction::Up, to}}) {
+            app_->touch(kPickerSurface, {action, at * screen_.density, at * screen_.density});
+        }
+        settle(2);
+        if (!confirm) return;
+        const Point valid{screen_.w * 0.72f, screen_.h - (48 + 14 + 23) * screen_.density};
+        tap(kPickerSurface, valid);
+    }
+    // Le bouton du menu qui ajoute une image, tout en bas de la page Autoclick, avant « Votre doigt ».
+    void touchCenterOf(Text) {
+        for (float y = screen_.h * 0.95f; y > screen_.h * 0.3f && !picking(); y -= 14 * screen_.density) {
+            const Point at{screen_.w * 0.5f, y};
+            app_->touch(kMenuSurface, {TouchAction::Down, at, at});
+            app_->touch(kMenuSurface, {TouchAction::Up, at, at});
+        }
+    }
+    bool picking() const {
+        const auto all = app_->windows();
+        return std::all_of(all.begin(), all.end(), [](const WindowSpec& w) { return w.opacity == 0; });
+    }
     void shoot(bool saved) {
         const Rect b = bounds(kPanelSurface);
         const Point at = kCapture * screen_.density;
@@ -276,7 +309,7 @@ Config sample(Language language) {
     config.overlayVisible = true;
     config.cursors.front().position = {0.22f, 0.2f};
     Cursor* color = config.addCursor({0.5f, 0.27f});
-    color->color = {ColorRule::Is, 0x22C55E, 12, true};
+    color->watch = {ScreenRule::Is, 0x22C55E, 12, true};
     Cursor* follower = config.addCursor({0.3f, 0.42f});
     follower->trigger = Trigger::AfterCursor;
     follower->afterCursor = 1;
@@ -494,7 +527,22 @@ int main(int argc, char** argv) {
             stage.save(file);
         };
     };
+    const auto image = [](Language language, bool confirm, bool draw = true) {
+        return [=](const std::string& file, const std::string& config) {
+            Config c = sample(language);
+            c.cursors.resize(1);
+            Stage stage(kPhone, c, config);
+            stage.frame({26, 112}, {164, 268}, confirm, draw);
+            if (confirm) stage.scrollMenu(560);
+            stage.save(file);
+            for (int i = 1; i < 4; ++i) std::remove((config + ".image" + std::to_string(i)).c_str());
+        };
+    };
     const Scene scenes[] = {
+        {"image_debut", image(Language::French, false, false)},
+        {"image_cadre", image(Language::French, false)},
+        {"image_reglages", image(Language::French, true)},
+        {"image_reglages_en", image(Language::English, true)},
         {"recherche_a_jour", search(Language::French, true)},
         {"recherche_echec", search(Language::French, false)},
         {"recherche_en", search(Language::English, true)},

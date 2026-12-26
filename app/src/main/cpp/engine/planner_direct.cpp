@@ -56,7 +56,7 @@ DirectClick Planner::ask(Progress& cursor, Time now) {
     cursor.due.reset();
     // Ses appuis dans le geste en cours sont tous finis : une annulation n'y changera rien.
     std::erase_if(history_, [&](const Step& s) { return s.cursor.plan.id == cursor.plan.id; });
-    return {cursor.plan.id, cursor.plan.at, wait};
+    return {cursor.plan.id, spotOf(cursor), wait};
 }
 
 void Planner::answerDirect(int cursorId, DirectResult result, Time now) {

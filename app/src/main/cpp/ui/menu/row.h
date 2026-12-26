@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "core/config.h"
+#include "core/picture.h"
 #include "ui/cursor_mark.h"
 
 // Une ligne de réglage, décrite par des données : l'hôte sait la placer, la dessiner et la
@@ -29,7 +30,7 @@ struct Range {
 
 struct Row {
     enum class Kind {
-        Section, Note, Link, Switch, SwitchLink, Choice, Slider, Palette, Preview, Button
+        Section, Note, Link, Switch, SwitchLink, Choice, Slider, Palette, Preview, Picture, Button
     };
 
     Kind kind = Kind::Note;
@@ -44,6 +45,10 @@ struct Row {
     bool zeroIsOriginal = false;  // Dans la palette, 0 est le style d'origine et non le noir.
     Range range;
     std::function<Color(float)> track;  // Dégradé du curseur glissant, de 0 à 1.
+
+    const helix::Picture* picture = nullptr;
+    Point clickAt{};  // Sur l'image, en fraction de sa taille.
+    bool showsClick = false;
 
     bool enabled = true;
     bool refreshes = false;  // Un lien qui agit sur place : une flèche ronde, pas un chevron.
@@ -135,6 +140,16 @@ inline Row preview(std::uint32_t color, std::string code) {
     row.kind = Row::Kind::Preview;
     row.swatch = color;
     row.value = std::move(code);
+    return row;
+}
+
+// Une image à chercher, avec le point où Helix cliquera.
+inline Row picture(const Picture& image, std::optional<Point> clickAt) {
+    Row row;
+    row.kind = Row::Kind::Picture;
+    row.picture = &image;
+    row.showsClick = clickAt.has_value();
+    row.clickAt = clickAt.value_or(Point{});
     return row;
 }
 

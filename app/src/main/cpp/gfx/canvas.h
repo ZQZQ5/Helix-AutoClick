@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "core/geometry.h"
+#include "core/picture.h"
 
 namespace helix {
 
@@ -51,6 +52,10 @@ public:
     void clear(Color c);
     // Recopie une image opaque, sans mélange.
     void copy(const Layer& layer, int x, int y);
+    // Seulement cette partie, à la même place.
+    void copyPart(const Layer& layer, Rect part);
+    // Une image opaque, étirée ou réduite pour remplir `r`, aux coins arrondis.
+    void picture(const std::uint32_t* pixels, int width, int height, Rect r, float radius);
     // Loupe ronde : agrandit `layer` autour du pixel `focus`, une case de `cell` pixels par pixel.
     void magnify(const Layer& layer, Point focus, Point center, float radius, float cell);
     void roundRect(Rect r, float radius, Color c);
@@ -100,6 +105,9 @@ public:
     }
     // Copie une image RGBA 8888 ; `stride` en octets.
     void assign(const void* pixels, int width, int height, std::size_t stride);
+    // Une copie de cette partie, en pixels entiers à l'intérieur de l'image.
+    Picture cut(Rect part) const;
+    void dim(float light);  // Assombrit : 0 = noir, 1 = inchangé.
     int width() const { return width_; }
     int height() const { return height_; }
     const std::uint32_t* row(int y) const {

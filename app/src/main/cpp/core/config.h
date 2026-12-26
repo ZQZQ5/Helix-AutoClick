@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstdint>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -25,12 +26,12 @@ enum class Trigger {
 };
 inline constexpr Trigger kLastTrigger = Trigger::AfterCursor;
 
-enum class ColorRule {
+enum class ScreenRule {
     Off = 0,
-    Is = 1,     // Ne clique que si la couleur est là.
-    IsNot = 2,  // Ne clique que si la couleur n'est pas là.
+    Is = 1,     // Ne clique que si la couleur, ou l'image, est là.
+    IsNot = 2,  // Ne clique que si elle n'y est pas.
 };
-inline constexpr ColorRule kLastColorRule = ColorRule::IsNot;
+inline constexpr ScreenRule kLastScreenRule = ScreenRule::IsNot;
 
 // Comment le clic arrive dans l'appli visée.
 enum class ClickMethod {
@@ -82,9 +83,16 @@ struct Recording {
     friend bool operator==(const Recording&, const Recording&) = default;
 };
 
-// Condition sur la couleur affichée sous le curseur.
-struct ColorCondition {
-    ColorRule rule = ColorRule::Off;
+// Ce qu'un curseur attend à l'écran.
+enum class Target {
+    Color = 0,  // Une couleur, sous le curseur.
+    Image = 1,  // Une image, où qu'elle soit : le clic se fait dessus.
+};
+inline constexpr Target kLastTarget = Target::Image;
+
+// Condition sur ce que montre l'écran.
+struct ScreenCondition {
+    ScreenRule rule = ScreenRule::Off;
     std::uint32_t rgb = 0;  // 0xRRGGBB
     int tolerance = 10;     // En pourcent ; 0 = couleur exacte.
     // Regarder de nouveau l'écran avant chaque clic. Sinon, une vérification récente suffit :
@@ -101,13 +109,21 @@ struct ColorCondition {
     // une seconde fois.
     Duration settle{500, Unit::Milliseconds};
 
-    bool active() const { return rule != ColorRule::Off; }
+    Target target = Target::Color;
+    int image = 0;        // Numéro de l'image à chercher ; 0 = pas encore choisie.
+    int likeness = 90;    // Ressemblance demandée, en pourcent.
+    Point clickAt{0.5f, 0.5f};  // Où cliquer sur l'image, en fraction de sa taille.
+
+    bool active() const { return rule != ScreenRule::Off; }
+    bool seeksImage() const { return active() && target == Target::Image; }
+    // Le clic suit l'image. Attendre qu'elle parte laisse le clic sous le curseur.
+    bool clicksOnImage() const { return seeksImage() && rule == ScreenRule::Is; }
     void choose(std::uint32_t color) {
         rgb = color;
         chosen = true;
     }
 
-    friend bool operator==(const ColorCondition&, const ColorCondition&) = default;
+    friend bool operator==(const ScreenCondition&, const ScreenCondition&) = default;
 };
 
 // Rend une attente imprévisible : tirée au hasard entre sa valeur et `upTo`, à chaque clic.
@@ -146,7 +162,7 @@ struct Cursor {
     Duration afterDelay{0, Unit::Milliseconds};
     Spread delaySpread{};
 
-    ColorCondition color{};
+    ScreenCondition watch{};
     ClickMethod method = ClickMethod::Finger;
 
     Motion motion = Motion::Tap;
@@ -168,13 +184,14 @@ struct Cursor {
 
     // Vrai s'il se comporte autrement que les autres : il a alors un style à part.
     bool customised() const {
-        return ownTiming || trigger != Trigger::Interval || color.rule != ColorRule::Off ||
+        return ownTiming || trigger != Trigger::Interval || watch.active() ||
                method != ClickMethod::Finger || swipes();
     }
 
     friend bool operator==(const Cursor&, const Cursor&) = default;
 };
 
+inline constexpr int kMinLikeness = 50;  // En dessous, n'importe quoi ressemble à n'importe quoi.
 inline constexpr int kLossless = 100;
 inline constexpr int kMinCaptureQuality = 10;
 inline constexpr float kPanelY = 0.37f;
@@ -243,6 +260,7 @@ struct Config : Setup {
     // Au moins une générale. L'ordre des générales donne leur numéro.
     std::vector<Profile> profiles{Profile{}};
     int nextProfileId = 2;
+    int nextImage = 1;  // Une image ne change jamais : en choisir une autre lui donne un autre numéro.
     int activeProfile = 1;
     int generalProfile = 1;  // Celle des applis qui n'ont pas la leur.
 
@@ -274,6 +292,9 @@ struct Config : Setup {
     }
     std::vector<int> generalProfiles() const;  // Dans l'ordre de leurs numéros.
     bool hasAppProfiles() const;               // Au moins une à charger à l'ouverture.
+
+    // Les images dont une config a encore besoin.
+    std::set<int> images() const;
 
     // La config à utiliser dans cette appli ; `package` vide : ailleurs.
     int profileFor(const std::string& package) const;

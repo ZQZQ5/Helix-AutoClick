@@ -44,8 +44,8 @@ void checkSound(const Config& config) {
         CHECK(followsNobody(cursor) || config.canFollow(cursor.id, cursor.afterCursor));
         CHECK(cursor.position.x >= 0 && cursor.position.x <= 1);
         CHECK(cursor.position.y >= 0 && cursor.position.y <= 1);
-        CHECK(cursor.color.tolerance >= 0 && cursor.color.tolerance <= 100);
-        CHECK(cursor.color.rgb <= 0xFFFFFF && cursor.tint <= 0xFFFFFF);
+        CHECK(cursor.watch.tolerance >= 0 && cursor.watch.tolerance <= 100);
+        CHECK(cursor.watch.rgb <= 0xFFFFFF && cursor.tint <= 0xFFFFFF);
         CHECK(cursor.timing.press.ms >= 0 && cursor.timing.press.ms <= kMaxPressMs);
     }
 }
@@ -88,7 +88,12 @@ Config richConfig() {
     cursor.afterCursor = 4;
     cursor.afterDelay = {90'000, Unit::Minutes};
     cursor.delaySpread = {true, {120'000, Unit::Minutes}};
-    cursor.color = {ColorRule::IsNot, 0x0A0B0C, 35, false, true, false, {1'500, Unit::Seconds}};
+    cursor.watch = {ScreenRule::IsNot, 0x0A0B0C, 35, false, true, false, {1'500, Unit::Seconds}};
+    cursor.watch.target = Target::Image;
+    cursor.watch.image = 7;
+    cursor.watch.likeness = 83;
+    cursor.watch.clickAt = {0.25f, 0.75f};
+    config.nextImage = 9;
     cursor.method = ClickMethod::Direct;
     cursor.motion = Motion::Swipe;
     cursor.swipeBy = {-0.125f, 0.5f};
@@ -226,9 +231,9 @@ TEST(everySettingSurvivesARoundTrip) {
 
 TEST(colorsFromOlderFilesAreKept) {
     const std::string cursor = "version=2\n[cursor]\nid=1\ncolor_rule=1\n";
-    CHECK(read(cursor + "color=6B84FF\n").cursors[0].color.chosen);
-    CHECK(!read(cursor + "color=000000\n").cursors[0].color.chosen);  // Le noir par défaut.
-    CHECK(read(cursor + "color=000000\ncolor_chosen=1\n").cursors[0].color.chosen);
+    CHECK(read(cursor + "color=6B84FF\n").cursors[0].watch.chosen);
+    CHECK(!read(cursor + "color=000000\n").cursors[0].watch.chosen);  // Le noir par défaut.
+    CHECK(read(cursor + "color=000000\ncolor_chosen=1\n").cursors[0].watch.chosen);
 }
 
 TEST(theFileIsReadable) {
@@ -425,7 +430,7 @@ TEST(valuesAreBroughtBackWithinBounds) {
     CHECK(low.timing.interval.ms == 0 && low.timing.press.ms == 0 && low.timing.clickLimit == 0);
     CHECK(low.panelSize == 0 && low.cursorSize == 0 && low.panelOpacity == kMinOpacity);
     CHECK(low.panelY == 0 && low.cursors[0].position.x == 0 && low.cursors[0].position.y == 0);
-    CHECK(low.cursors[0].color.tolerance == 0 && low.cursors[0].afterDelay.ms == 0);
+    CHECK(low.cursors[0].watch.tolerance == 0 && low.cursors[0].afterDelay.ms == 0);
 
     const std::string huge = "99999999999999999999999\n";
     const Config high = read(
@@ -437,7 +442,7 @@ TEST(valuesAreBroughtBackWithinBounds) {
     CHECK(high.timing.clickLimit == kMaxClickLimit);
     CHECK(high.panelSize == 2 && high.cursorSize == 2 && high.panelOpacity == 100);
     CHECK(high.panelY == 1 && high.cursors[0].position.x == 1);
-    CHECK(high.cursors[0].color.tolerance == 100);
+    CHECK(high.cursors[0].watch.tolerance == 100);
     CHECK_EQ(high.cursors[0].afterDelay.ms, kMaxDurationMs);
 }
 
@@ -448,7 +453,7 @@ TEST(unknownChoicesKeepTheDefault) {
         "version=2\nlanguage=9\ninterval_unit=4\n[cursor]\nid=1\ntrigger=5\ncolor_rule=-1\n",
         defaults);
     CHECK(r.language == Language::English && r.timing.interval.unit == Unit::Milliseconds);
-    CHECK(r.cursors[0].trigger == Trigger::Interval && r.cursors[0].color.rule == ColorRule::Off);
+    CHECK(r.cursors[0].trigger == Trigger::Interval && r.cursors[0].watch.rule == ScreenRule::Off);
 }
 
 TEST(damagedFilesStillLoad) {
@@ -581,6 +586,16 @@ TEST(anUntouchedPanelMovesOffTheCards) {
 }
 
 // --- Vidéo -----------------------------------------------------------------------------------------
+
+TEST(picturesInUseAreKnown) {
+    Config config;
+    CHECK(config.images().empty());
+    config.cursors.front().watch.image = 3;
+    config.enableApp({"com.jeu", "Jeu"});  // Une copie, qui partage la même image.
+    CHECK(config.images() == std::set<int>{3});
+    config.cursors.front().watch.image = 5;
+    CHECK(config.images() == (std::set<int>{3, 5}));
+}
 
 TEST(theBestQualityComesFirst) {
     CHECK_EQ(Config{}.captureQuality, kLossless);

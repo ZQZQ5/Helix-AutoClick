@@ -32,6 +32,9 @@ struct FakeActions final : testing::NoActions {
     int applied = 0;
     int saved = 0;  // Appels avec `final`.
     int picked = 0;
+    int imagesAdded = 0;
+    int chosen = 0;
+    int tested = 0;
     int closed = 0;
     int shown = 0;
     int searches = 0;
@@ -46,6 +49,9 @@ struct FakeActions final : testing::NoActions {
     void removeCursor(int id) override { config.removeCursor(id); }
     void takeColorUnder(int id) override { taken = id; }
     void openColorPicker(int id) override { picked = id; }
+    void addImageCursor() override { ++imagesAdded; }
+    void chooseImage(int id) override { chosen = id; }
+    void testImage(int id) override { tested = id; }
     void closeMenu() override { ++closed; }
     void showUpdate() override { ++shown; }
     void searchUpdate() override { ++searches; }
@@ -53,8 +59,15 @@ struct FakeActions final : testing::NoActions {
     void removeConfig(int id) override { config.removeProfile(id); }
 };
 
+// Une seule image, numéro 1.
+struct OnePicture final : Pictures {
+    Picture picture{240, 90, std::vector<std::uint32_t>(240 * 90, 0xFF3080E0u)};
+    const Picture* find(int id) const override { return id == 1 ? &picture : nullptr; }
+};
+
 struct Fixture {
     FakeActions actions;
+    OnePicture pictures;
     TextEngine text{std::make_unique<testing::BlockText>()};
     Host host{text, actions};
     Metrics metrics{{1080, 2408}, 3, 1};
@@ -79,7 +92,7 @@ struct Fixture {
         return {true,     false,   animate, canCapture,
                 config(), strings, update ? &*update : nullptr,
                 true,     false,   app ? &*app : nullptr,
-                canRecord};
+                canRecord, {},      &pictures};
     }
     std::string t(Text id) { return Strings(config().language)(id); }
     std::string title() {
@@ -287,7 +300,7 @@ TEST(clicker_summarises_each_cursor) {
     Fixture f(5);
     f.cursor(2).trigger = Trigger::AfterCursor;
     f.cursor(2).afterCursor = 1;
-    f.cursor(3).color.rule = ColorRule::Is;
+    f.cursor(3).watch.rule = ScreenRule::Is;
     f.cursor(4).enabled = false;
     f.cursor(5).ownTiming = true;
     f.cursor(5).timing.interval = {1500, Unit::Seconds};
@@ -793,7 +806,7 @@ TEST(click_method) {
         const auto y = [&](Text label) { return f.layout().find(f.t(label))->rect.y; };
         CHECK(y(Text::FollowShared) < y(Text::Interval));
         CHECK(y(Text::Interval) < y(Text::Method));
-        CHECK(y(Text::MethodLabel) < y(Text::ColorCondition));
+        CHECK(y(Text::MethodLabel) < y(Text::ScreenCondition));
         CHECK_EQ(f.row(Text::MethodLabel).current, 0);
         CHECK(!f.has(Text::MethodNote));
 
@@ -878,11 +891,11 @@ TEST(lone_cursor_cannot_follow_nor_be_deleted) {
 
 TEST(color_condition) {
     Fixture f(2);
-    f.cursor(2).color.rgb = 0x123456;
+    f.cursor(2).watch.rgb = 0x123456;
     f.openCursor(2);
     CHECK(!f.has(Text::WatchedColor));
     f.tap(Text::ColorRuleLabel, 2);
-    CHECK(f.cursor(2).color.rule == ColorRule::IsNot);
+    CHECK(f.cursor(2).watch.rule == ScreenRule::IsNot);
     CHECK_EQ(f.row(Text::WatchedColor).value, std::string("#123456"));
     CHECK(f.has(Text::RecheckNote));
     f.tap(Text::TakeColor);
@@ -891,12 +904,12 @@ TEST(color_condition) {
     f.tap(Text::PickColor);
     CHECK_EQ(f.actions.picked, 2);
     f.tap(Text::Recheck);
-    CHECK(!f.cursor(2).color.recheck);
+    CHECK(!f.cursor(2).watch.recheck);
 
     const Point at = f.reveal(f.t(Text::Tolerance));
     const Rect track = f.layout().find(f.t(Text::Tolerance))->control;
     f.tapAt({track.x + track.w * 0.42f, at.y});
-    CHECK_EQ(f.cursor(2).color.tolerance, 42);
+    CHECK_EQ(f.cursor(2).watch.tolerance, 42);
 
     f.tap(Text::WatchedColor);
     CHECK_EQ(f.title(), f.t(Text::WatchedColor));
@@ -905,7 +918,7 @@ TEST(color_condition) {
 TEST(count_starts_again_while_the_color_is_there) {
     for (const Language language : kBoth) {
         Fixture f(2, language);
-        f.cursor(2).color.rule = ColorRule::Is;
+        f.cursor(2).watch.rule = ScreenRule::Is;
         f.openCursor(2);
         CHECK(!f.has(Text::AgainWhileThere));  // Sans fin : rien à recommencer.
         f.tap(Text::ClickCount);
@@ -915,7 +928,7 @@ TEST(count_starts_again_while_the_color_is_there) {
         CHECK_EQ(f.row(Text::AgainWhileThere).current, 1);  // D'office.
         CHECK(f.has(Text::AgainNote));
         f.tap(Text::AgainWhileThere);
-        CHECK(!f.cursor(2).color.again);
+        CHECK(!f.cursor(2).watch.again);
         CHECK_EQ(f.row(Text::ClickCount).value, std::string("1"));  // De nouveau un total.
         f.tap(Text::ColorRuleLabel, 2);
         CHECK(f.has(Text::AgainWhileGone) && !f.has(Text::AgainWhileThere));
@@ -924,10 +937,51 @@ TEST(count_starts_again_while_the_color_is_there) {
     }
 }
 
+TEST(looking_for_a_picture) {
+    for (const Language language : kBoth) {
+        Fixture f(2, language);
+        f.tap(Text::AddImage);  // Le chemin court : un seul bouton.
+        CHECK_EQ(f.actions.imagesAdded, 1);
+
+        f.openCursor(2);
+        CHECK(!f.has(Text::TargetLabel));
+        f.tap(Text::ColorRuleLabel, 1);
+        CHECK(f.has(Text::WatchedColor));
+        f.tap(Text::TargetLabel, 1);
+        CHECK(f.cursor(2).watch.seeksImage());
+        CHECK(!f.has(Text::WatchedColor) && !f.has(Text::Likeness));
+        CHECK(f.has(Text::NoImageYet));
+        f.tap(Text::ChooseImage);
+        CHECK_EQ(f.actions.chosen, 2);
+
+        f.cursor(2).watch.image = 1;
+        CHECK(!f.has(Text::NoImageYet) && f.has(Text::ImageNote));
+        const auto& rows = f.layout().rows;
+        const auto shown = std::find_if(rows.begin(), rows.end(), [](const PlacedRow& placed) {
+            return placed.row.kind == Row::Kind::Picture;
+        });
+        CHECK(shown != rows.end() && shown->row.showsClick);
+        f.tap(Text::TestImage);
+        CHECK_EQ(f.actions.tested, 2);
+        f.actions.chosen = 0;
+        f.tap(Text::ChangeImage);
+        CHECK_EQ(f.actions.chosen, 2);
+        const Point at = f.reveal(f.t(Text::Likeness));
+        const Rect track = f.layout().find(f.t(Text::Likeness))->control;
+        f.tapAt({track.x + track.w / 2, at.y});
+        CHECK_EQ(f.cursor(2).watch.likeness, 75);
+        CHECK(f.has(Text::Recheck) && f.has(Text::Settle));  // Communs aux deux.
+        f.tap(Text::ColorRuleLabel, 2);
+        CHECK(f.has(Text::ImageGoneNote));
+        f.tapAt(f.layout().back.center());
+        CHECK_EQ(f.row(Strings(language)(Text::CursorNumber, "2")).value, f.t(Text::SummaryImage));
+    }
+}
+
 TEST(waiting_after_a_click) {
     for (const Language language : kBoth) {
         Fixture f(2, language);
-        f.cursor(2).color.rule = ColorRule::Is;
+        f.cursor(2).watch.rule = ScreenRule::Is;
         f.openCursor(2);
         CHECK_EQ(f.row(Text::Settle).value, std::string("500 ms"));  // D'office.
         CHECK(f.has(Text::SettleNote));
@@ -935,8 +989,8 @@ TEST(waiting_after_a_click) {
         f.unit(1);
         f.type("1");
         f.confirm();
-        CHECK(f.cursor(2).color.settle == (Duration{1'000, Unit::Seconds}));
-        CHECK(f.cursor(1).color.settle == (Duration{500, Unit::Milliseconds}));
+        CHECK(f.cursor(2).watch.settle == (Duration{1'000, Unit::Seconds}));
+        CHECK(f.cursor(1).watch.settle == (Duration{500, Unit::Milliseconds}));
         f.tap(Text::Recheck);  // Sans revérifier, il n'y a rien à attendre, sauf entre deux séries.
         CHECK(!f.has(Text::Settle));
         f.tap(Text::ClickCount);
@@ -949,7 +1003,7 @@ TEST(waiting_after_a_click) {
 TEST(color_condition_needs_a_recent_android) {
     Fixture f(2);
     f.canCapture = false;
-    f.cursor(2).color.rule = ColorRule::Is;
+    f.cursor(2).watch.rule = ScreenRule::Is;
     f.openCursor(2);
     CHECK(f.has(Text::ColorNeedsNewerAndroid));
     for (const Text label : {Text::ColorRuleLabel, Text::WatchedColor, Text::TakeColor,
@@ -1064,17 +1118,17 @@ TEST(sliders_remember_what_a_grey_forgets) {
 
 TEST(watched_color_can_be_black) {
     Fixture f;
-    f.cursor(1).color = {ColorRule::Is, 0xFFFFFF, 10, true};
+    f.cursor(1).watch = {ScreenRule::Is, 0xFFFFFF, 10, true};
     f.openCursor(1);
     f.tap(Text::WatchedColor);
     const Host::Layout l = f.layout();
     CHECK(!ofKind(l, Row::Kind::Preview)->row.mark.has_value());
     CHECK(!ofKind(l, Row::Kind::Palette)->row.zeroIsOriginal);
     f.tapAt(ofKind(l, Row::Kind::Palette)->zones[0].center());
-    CHECK_EQ(f.cursor(1).color.rgb, 0u);
+    CHECK_EQ(f.cursor(1).watch.rgb, 0u);
     CHECK_EQ(f.cursor(1).tint, 0u);
     // Une couleur lue à l'écran entre-temps met les curseurs glissants à jour.
-    f.cursor(1).color.rgb = 0x0000FF;
+    f.cursor(1).watch.rgb = 0x0000FF;
     CHECK_EQ(f.row(Text::Hue).value, std::string("240°"));
 }
 
@@ -1302,7 +1356,7 @@ TEST(every_page_fits_every_screen) {
                 f.cursor(1).trigger = Trigger::AfterCursor;
                 f.cursor(1).afterCursor = 7;
                 f.cursor(1).ownTiming = true;
-                f.cursor(1).color.rule = ColorRule::IsNot;
+                f.cursor(1).watch.rule = ScreenRule::IsNot;
                 f.cursor(1).method = ClickMethod::Direct;
                 f.config().pauseOnTouch = true;
                 f.config().resumeAfter = {kMaxDurationMs, Unit::Milliseconds};
@@ -1340,6 +1394,12 @@ TEST(every_page_fits_every_screen) {
                 checkScreen(f, where + "curseur, défilé");
                 f.reveal(f.t(Text::MethodLabel), 1);
                 checkScreen(f, where + "façon de cliquer");
+                f.cursor(1).watch.target = Target::Image;
+                f.cursor(1).watch.image = 1;
+                f.reveal(f.t(Text::TestImage));
+                checkScreen(f, where + "image");
+                f.reveal(f.t(Text::Likeness));
+                checkScreen(f, where + "image, ressemblance");
                 f.tap(Text::CustomColor);
                 checkScreen(f, where + "teinte");
                 f.app = AppInfo{"com.jeu", "Un jeu au nom vraiment très long, comme il y en a"};

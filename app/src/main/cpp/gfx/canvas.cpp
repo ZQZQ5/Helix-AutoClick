@@ -97,6 +97,52 @@ void Canvas::copy(const Layer& layer, int x, int y) {
     for (int i = y0; i < y1; ++i) std::copy(layer.row(i) + x0, layer.row(i) + x1, row(y + i) + x + x0);
 }
 
+void Canvas::copyPart(const Layer& layer, Rect part) {
+    const int x0 = std::max(0, static_cast<int>(part.x));
+    const int y0 = std::max(0, static_cast<int>(part.y));
+    const int x1 = std::min({width_, layer.width(), static_cast<int>(part.right())});
+    const int y1 = std::min({height_, layer.height(), static_cast<int>(part.bottom())});
+    if (x1 <= x0) return;
+    for (int y = y0; y < y1; ++y) std::copy(layer.row(y) + x0, layer.row(y) + x1, row(y) + x0);
+}
+
+void Canvas::picture(const std::uint32_t* pixels, int width, int height, Rect r, float radius) {
+    if (width <= 0 || height <= 0 || r.w <= 0 || r.h <= 0) return;
+    const int x0 = std::max(0, static_cast<int>(std::floor(r.x)));
+    const int y0 = std::max(0, static_cast<int>(std::floor(r.y)));
+    const int x1 = std::min(width_, static_cast<int>(std::ceil(r.right())));
+    const int y1 = std::min(height_, static_cast<int>(std::ceil(r.bottom())));
+    const float stepX = static_cast<float>(width) / r.w;
+    const float stepY = static_cast<float>(height) / r.h;
+    const Point center = r.center();
+    radius = std::min({radius, r.w / 2, r.h / 2});
+    const auto clampTo = [](float v, int count) {
+        return std::clamp(static_cast<int>(v), 0, count - 1);
+    };
+    for (int y = y0; y < y1; ++y) {
+        std::uint32_t* line = row(y);
+        const float py = static_cast<float>(y) + 0.5f;
+        for (int x = x0; x < x1; ++x) {
+            const float px = static_cast<float>(x) + 0.5f;
+            const std::uint32_t coverage =
+                toByte(edge(roundRectDistance({px, py}, center, r.w / 2, r.h / 2, radius)));
+            if (coverage == 0) continue;
+            // La moyenne de quatre points répartis dans le pixel : assez doux pour une vignette.
+            std::uint32_t sum[3] = {};
+            for (const float dy : {-0.25f, 0.25f}) {
+                const std::uint32_t* source =
+                    pixels + static_cast<std::size_t>(clampTo((py + dy - r.y) * stepY, height)) *
+                                 static_cast<std::size_t>(width);
+                for (const float dx : {-0.25f, 0.25f}) {
+                    const std::uint32_t c = source[clampTo((px + dx - r.x) * stepX, width)];
+                    for (int k = 0; k < 3; ++k) sum[k] += c >> (8 * k) & 0xFF;
+                }
+            }
+            blend(line[x], {(sum[0] + 2) / 4, (sum[1] + 2) / 4, (sum[2] + 2) / 4, 255}, coverage);
+        }
+    }
+}
+
 void Canvas::magnify(const Layer& layer, Point focus, Point center, float radius, float cell) {
     const int x0 = std::max(0, static_cast<int>(std::floor(center.x - radius)));
     const int y0 = std::max(0, static_cast<int>(std::floor(center.y - radius)));
@@ -298,6 +344,26 @@ void Canvas::text(const TextMask& mask, float x, float baseline, Color c) {
         const std::uint8_t* src =
             mask.coverage.data() + static_cast<std::size_t>(y) * static_cast<std::size_t>(mask.width);
         for (int i = x0; i < x1; ++i) blend(line[left + i], paint, src[i]);
+    }
+}
+
+Picture Layer::cut(Rect part) const {
+    Picture out{static_cast<int>(part.w), static_cast<int>(part.h), {}};
+    const int left = static_cast<int>(part.x);
+    const int top = static_cast<int>(part.y);
+    for (int y = 0; y < out.height; ++y) {
+        const std::uint32_t* from = row(top + y) + left;
+        out.pixels.insert(out.pixels.end(), from, from + out.width);
+    }
+    return out;
+}
+
+void Layer::dim(float light) {
+    const auto scale = static_cast<std::uint32_t>(clampSafe(light, 0, 1) * 256);
+    for (std::uint32_t& pixel : pixels_) {
+        const std::uint32_t redBlue = (pixel & 0xFF00FF) * scale >> 8 & 0xFF00FF;
+        const std::uint32_t green = (pixel & 0x00FF00) * scale >> 8 & 0x00FF00;
+        pixel = 0xFF000000u | redBlue | green;
     }
 }
 

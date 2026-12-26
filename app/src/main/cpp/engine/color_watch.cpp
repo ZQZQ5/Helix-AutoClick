@@ -12,10 +12,6 @@ constexpr int kReach = 1;  // Un pixel de chaque côté du centre : un carré de
 
 int channel(std::uint32_t rgb, int shift) { return static_cast<int>(rgb >> shift & 0xFF); }
 
-bool readable(const ScreenImage& image) {
-    return image.pixels != nullptr && image.width > 0 && image.height > 0;
-}
-
 // Indice du pixel qui contient `v`, ramené dans l'image.
 int pixelIndex(float v, int count) {
     return static_cast<int>(clampSafe(v, 0, static_cast<float>(count - 1)));
@@ -32,7 +28,7 @@ bool matches(std::uint32_t rgb, std::uint32_t wanted, int tolerancePercent) {
 }
 
 std::uint32_t colorAt(const ScreenImage& image, Point at) {
-    if (!readable(image)) return 0;
+    if (!image.readable()) return 0;
     const int cx = pixelIndex(at.x, image.width);
     const int cy = pixelIndex(at.y, image.height);
     const auto* bytes = static_cast<const std::uint8_t*>(image.pixels);
@@ -54,23 +50,25 @@ std::uint32_t colorAt(const ScreenImage& image, Point at) {
 void ColorWatch::setPlan(const ClickPlan& plan, Size screen) {
     std::vector<Watched> watched;
     for (const CursorPlan& cursor : plan) {
-        if (cursor.color.rule != ColorRule::Off) watched.push_back({cursor.id, cursor.at});
+        if (cursor.watch.active() && cursor.watch.target == Target::Color) {
+            watched.push_back({cursor.id, cursor.at});
+        }
     }
     std::lock_guard lock(mutex_);
     watched_ = std::move(watched);
     screen_ = screen;
 }
 
-std::vector<ColorSample> ColorWatch::sample(const ScreenImage& image) const {
-    if (!readable(image)) return {};
+std::vector<ScreenSample> ColorWatch::sample(const ScreenImage& image) const {
+    if (!image.readable()) return {};
     std::lock_guard lock(mutex_);
     if (static_cast<float>(image.width) != screen_.w ||
         static_cast<float>(image.height) != screen_.h) {
         return {};
     }
-    std::vector<ColorSample> samples;
+    std::vector<ScreenSample> samples;
     samples.reserve(watched_.size());
-    for (const Watched& w : watched_) samples.push_back({w.cursorId, colorAt(image, w.at)});
+    for (const Watched& w : watched_) samples.push_back({w.cursorId, colorAt(image, w.at), 0, {}});
     return samples;
 }
 

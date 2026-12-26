@@ -1,5 +1,20 @@
 # Journal des modifications
 
+## 0.0.13 — 26 décembre 2026
+
+### Nouveau
+- **Cliquer sur une image** : dans la page Autoclick, touchez ce bouton, entourez le bouton du jeu avec le
+  doigt, validez. Helix le cherche ensuite sur tout l'écran et clique dessus, même s'il s'est déplacé.
+- Pas besoin d'être précis : un cadre un peu large convient, même si le décor autour change.
+- Le rond dans le cadre montre où Helix cliquera : déplacez-le où vous voulez sur l'image.
+- **Tester maintenant** cherche l'image tout de suite, et dit à quel point elle ressemble. La ressemblance
+  demandée se règle.
+- Un curseur peut aussi attendre que l'image disparaisse.
+
+### Changé
+- Dans les réglages d'un curseur, « Attendre à l'écran » remplace « Condition de couleur » : une couleur,
+  comme avant, ou une image.
+
 ## 0.0.12 — 26 décembre 2026
 
 Capture, vidéo, pause et son ont été essayés sur un vrai téléphone.

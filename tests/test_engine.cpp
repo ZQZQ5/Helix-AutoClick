@@ -58,20 +58,20 @@ CursorPlan follower(int id, int leader, Millis delay = 0ms, Millis press = 5ms) 
     return c;
 }
 
-CursorPlan onColor(CursorPlan c, ColorRule rule, bool recheck, std::uint32_t rgb = kRed) {
-    c.color = {rule, rgb, 10, recheck};
-    c.color.again = false;  // Le nombre de clics est un total, sauf avec inRounds().
-    c.color.settle = {};    // Sans attente après un clic, sauf avec settling().
+CursorPlan onColor(CursorPlan c, ScreenRule rule, bool recheck, std::uint32_t rgb = kRed) {
+    c.watch = {rule, rgb, 10, recheck};
+    c.watch.again = false;  // Le nombre de clics est un total, sauf avec inRounds().
+    c.watch.settle = {};    // Sans attente après un clic, sauf avec settling().
     return c;
 }
 
 CursorPlan settling(CursorPlan c, std::int64_t ms) {
-    c.color.settle = {ms, Unit::Milliseconds};
+    c.watch.settle = {ms, Unit::Milliseconds};
     return c;
 }
 
 CursorPlan inRounds(CursorPlan c) {
-    c.color.again = true;
+    c.watch.again = true;
     return c;
 }
 
@@ -250,7 +250,7 @@ TEST(planAppliesTheConfig) {
     config.cursors[3].trigger = Trigger::AfterCursor;
     config.cursors[3].afterCursor = 1;
     config.cursors[3].afterDelay = {500, Unit::Milliseconds};
-    config.cursors[3].color = {ColorRule::IsNot, kBlue, 25, false};
+    config.cursors[3].watch = {ScreenRule::IsNot, kBlue, 25, false};
 
     const ClickPlan plan = makePlan(config, {1000, 2000});
     CHECK_EQ(plan.size(), 3u);
@@ -268,7 +268,7 @@ TEST(planAppliesTheConfig) {
     CHECK_EQ(plan[2].id, 4);
     CHECK_EQ(plan[2].after, 1);
     CHECK_EQ(plan[2].afterDelay.count(), 500);
-    CHECK(plan[2].color == config.cursors[3].color);
+    CHECK(plan[2].watch == config.cursors[3].watch);
 }
 
 // ==== color_watch ====
@@ -334,8 +334,8 @@ TEST(onlyColorCursorsAreRead) {
     capture.set(20, 40, 0xFFFFFF);
     ColorWatch watch;
     CHECK(watch.sample(capture.image()).empty());
-    watch.setPlan({cursor(1, 100ms), onColor(cursor(2, 100ms), ColorRule::Is, true),
-                   onColor(cursor(3, 100ms), ColorRule::IsNot, false)},
+    watch.setPlan({cursor(1, 100ms), onColor(cursor(2, 100ms), ScreenRule::Is, true),
+                   onColor(cursor(3, 100ms), ScreenRule::IsNot, false)},
                   {200, 200});
     const auto samples = watch.sample(capture.image());
     CHECK_EQ(samples.size(), 2u);
@@ -349,7 +349,7 @@ TEST(onlyColorCursorsAreRead) {
 }
 
 TEST(aCaptureFromBeforeARotationIsIgnored) {
-    const ClickPlan plan{onColor(cursor(1, 100ms), ColorRule::Is, true)};
+    const ClickPlan plan{onColor(cursor(1, 100ms), ScreenRule::Is, true)};
     const Capture portrait(100, 200, kRed);
     const Capture landscape(200, 100, kRed);
     ColorWatch watch;
@@ -758,48 +758,48 @@ TEST(aFollowerWithoutLeaderNeverClicks) {
 
 TEST(recheckAllowsOneClickPerCapture) {
     Planner p;
-    p.start({onColor(cursor(1, 50ms, 10ms), ColorRule::Is, true)}, at(0));
+    p.start({onColor(cursor(1, 50ms, 10ms), ScreenRule::Is, true)}, at(0));
     CHECK(!p.nextDue());
     CHECK(p.plan(at(0)).empty());
     CHECK(!p.finished());
 
-    p.setColors({{1, kRed}}, at(100));
+    p.setSamples({{1, kRed}}, at(100));
     CHECK_EQ(msOf(*p.nextDue()), 0);  // L'échéance était restée en attente.
     CHECK_EQ(p.plan(at(140)).size(), 1u);
     CHECK(!p.nextDue());
     CHECK(p.plan(at(300)).empty());
 
-    p.setColors({{1, kRed}}, at(145));  // Demandée pendant l'appui : ne prouve rien.
+    p.setSamples({{1, kRed}}, at(145));  // Demandée pendant l'appui : ne prouve rien.
     CHECK(!p.nextDue());
-    p.setColors({{1, kRed}}, at(500));
+    p.setSamples({{1, kRed}}, at(500));
     CHECK_EQ(p.plan(at(540)).size(), 1u);
-    p.setColors({{1, kBlue}}, at(900));  // La couleur a changé.
+    p.setSamples({{1, kBlue}}, at(900));  // La couleur a changé.
     CHECK(!p.nextDue());
     CHECK(p.plan(at(940)).empty());
 }
 
 TEST(withoutRecheckARecentCaptureIsEnough) {
     Planner p;
-    p.start({onColor(cursor(1, 20ms, 5ms), ColorRule::Is, false)}, at(0));
-    p.setColors({{1, kRed}}, at(0));
+    p.start({onColor(cursor(1, 20ms, 5ms), ScreenRule::Is, false)}, at(0));
+    p.setSamples({{1, kRed}}, at(0));
     CHECK_EQ(p.plan(at(40)).size(), 3u);
     CHECK_EQ(p.plan(at(500)).size(), 3u);
     CHECK_EQ(p.plan(at(1470)).size(), 2u);  // À 1510, le relevé aura plus d'une seconde et demie.
     CHECK(!p.nextDue());
     CHECK(p.plan(at(1510)).empty());
-    p.setColors({{1, kRed}}, at(1600));
+    p.setSamples({{1, kRed}}, at(1600));
     CHECK_EQ(p.plan(at(1650)).size(), 3u);
 }
 
 TEST(anExpiredCaptureDoesNotSpin) {
     for (const bool recheck : {false, true}) {
         Planner p;
-        p.start({onColor(cursor(1, 100ms), ColorRule::Is, recheck)}, at(0));
-        p.setColors({{1, kRed}}, at(0));
+        p.start({onColor(cursor(1, 100ms), ScreenRule::Is, recheck)}, at(0));
+        p.setSamples({{1, kRed}}, at(0));
         CHECK(p.nextDue().has_value());
         CHECK(p.plan(at(3000)).empty());  // Le moteur était occupé trop longtemps.
         CHECK(!p.nextDue());
-        p.setColors({{1, kRed}}, at(3100));
+        p.setSamples({{1, kRed}}, at(3100));
         CHECK_EQ(msOf(*p.nextDue()), 0);
         CHECK(!p.plan(at(3150)).empty());
     }
@@ -807,21 +807,21 @@ TEST(anExpiredCaptureDoesNotSpin) {
 
 TEST(isNotClicksOnAnyOtherColor) {
     Planner p;
-    p.start({onColor(cursor(1, 100ms), ColorRule::IsNot, true)}, at(0));
+    p.start({onColor(cursor(1, 100ms), ScreenRule::IsNot, true)}, at(0));
     CHECK(!p.nextDue());  // Sans relevé, on ne sait pas : pas de clic.
-    p.setColors({{1, 0xF01010}}, at(10));
+    p.setSamples({{1, 0xF01010}}, at(10));
     CHECK(!p.nextDue());
-    p.setColors({{1, kBlue}}, at(20));
+    p.setSamples({{1, kBlue}}, at(20));
     CHECK_EQ(p.plan(at(30)).size(), 1u);
 }
 
 TEST(aBlockedCursorDoesNotBlockTheOthers) {
-    Phone phone({onColor(cursor(1, 100ms), ColorRule::Is, true), cursor(2, 100ms), follower(3, 1)});
+    Phone phone({onColor(cursor(1, 100ms), ScreenRule::Is, true), cursor(2, 100ms), follower(3, 1)});
     phone.runUntil(5000);
     CHECK_EQ(phone.count(1), 0u);
     CHECK_EQ(phone.count(2), 50u);
     CHECK_EQ(phone.count(3), 0u);
-    phone.planner.setColors({{1, kRed}}, at(5000));
+    phone.planner.setSamples({{1, kRed}}, at(5000));
     phone.runUntil(5100);
     CHECK_EQ(phone.count(1), 1u);
     CHECK_EQ(phone.count(3), 1u);
@@ -829,32 +829,32 @@ TEST(aBlockedCursorDoesNotBlockTheOthers) {
 
 TEST(anOldCaptureNeverReplacesANewOne) {
     Planner p;
-    p.start({onColor(cursor(1, 100ms), ColorRule::Is, true)}, at(0));
-    p.setColors({{1, kBlue}}, at(200));
-    p.setColors({{1, kRed}}, at(100));
+    p.start({onColor(cursor(1, 100ms), ScreenRule::Is, true)}, at(0));
+    p.setSamples({{1, kBlue}}, at(200));
+    p.setSamples({{1, kRed}}, at(100));
     CHECK(!p.nextDue());
 }
 
 TEST(aColorStillThereStartsTheCountAgain) {
     for (const bool recheck : {false, true}) {
         Planner p;
-        p.start({inRounds(onColor(cursor(1, 20ms, 5ms, 1), ColorRule::Is, recheck))}, at(0));
-        p.setColors({{1, kRed}}, at(0));
+        p.start({inRounds(onColor(cursor(1, 20ms, 5ms, 1), ScreenRule::Is, recheck))}, at(0));
+        p.setSamples({{1, kRed}}, at(0));
         CHECK_EQ(p.plan(at(0)).size(), 1u);
         CHECK(!p.finished());
         CHECK(!p.nextDue());  // Même un relevé tout récent ne suffit pas : il date d'avant le clic.
         CHECK(p.plan(at(200)).empty());
-        p.setColors({{1, kRed}}, at(3));  // Pendant l'appui.
+        p.setSamples({{1, kRed}}, at(3));  // Pendant l'appui.
         CHECK(!p.nextDue());
         for (int round = 1; round <= 5; ++round) {
-            p.setColors({{1, kRed}}, at(round * 400));
+            p.setSamples({{1, kRed}}, at(round * 400));
             CHECK_EQ(p.plan(at(round * 400 + 40)).size(), 1u);
             CHECK(!p.nextDue());
         }
-        p.setColors({{1, kBlue}}, at(2400));
+        p.setSamples({{1, kBlue}}, at(2400));
         CHECK(p.plan(at(2440)).empty());
         CHECK(!p.finished());  // Elle peut revenir.
-        p.setColors({{1, kRed}}, at(9000));
+        p.setSamples({{1, kRed}}, at(9000));
         CHECK_EQ(p.plan(at(9040)).size(), 1u);
     }
 }
@@ -862,50 +862,50 @@ TEST(aColorStillThereStartsTheCountAgain) {
 // Un bouton qui met du temps à disparaître ne doit pas être cliqué deux fois.
 TEST(theAppGetsTimeToReactToAClick) {
     for (const bool rounds : {false, true}) {
-        CursorPlan c = settling(onColor(cursor(1, 15ms, 10ms, rounds ? 1 : 0), ColorRule::Is, true), 500);
+        CursorPlan c = settling(onColor(cursor(1, 15ms, 10ms, rounds ? 1 : 0), ScreenRule::Is, true), 500);
         if (rounds) c = inRounds(c);
         Planner p;
         p.start({c}, at(0));
-        p.setColors({{1, kRed}}, at(0));
+        p.setSamples({{1, kRed}}, at(0));
         CHECK_EQ(p.plan(at(20)).size(), 1u);  // Le premier part sans attendre.
         for (const int ms : {60, 340, 500, 530}) {  // Toujours visible, mais trop tôt pour y croire.
-            p.setColors({{1, kRed}}, at(ms));
+            p.setSamples({{1, kRed}}, at(ms));
             CHECK(!p.nextDue());
             CHECK(p.plan(at(ms + 40)).empty());
         }
-        p.setColors({{1, kRed}}, at(531));  // Vraiment resté : on reclique.
+        p.setSamples({{1, kRed}}, at(531));  // Vraiment resté : on reclique.
         CHECK_EQ(p.plan(at(570)).size(), 1u);
-        p.setColors({{1, kBlue}}, at(700));
-        p.setColors({{1, kRed}}, at(1200));  // Disparu puis revenu.
+        p.setSamples({{1, kBlue}}, at(700));
+        p.setSamples({{1, kRed}}, at(1200));  // Disparu puis revenu.
         CHECK_EQ(p.plan(at(1240)).size(), 1u);
     }
     // Sans revérification, une série garde sa cadence ; seule la suivante attend.
     Planner p;
-    p.start({settling(inRounds(onColor(cursor(1, 20ms, 5ms, 3), ColorRule::Is, false)), 500)}, at(0));
-    p.setColors({{1, kRed}}, at(0));
+    p.start({settling(inRounds(onColor(cursor(1, 20ms, 5ms, 3), ScreenRule::Is, false)), 500)}, at(0));
+    p.setSamples({{1, kRed}}, at(0));
     CHECK_EQ(p.plan(at(0)).size(), 3u);
-    p.setColors({{1, kRed}}, at(400));
+    p.setSamples({{1, kRed}}, at(400));
     CHECK(p.plan(at(440)).empty());
-    p.setColors({{1, kRed}}, at(600));
+    p.setSamples({{1, kRed}}, at(600));
     CHECK_EQ(p.plan(at(640)).size(), 3u);
 }
 
 TEST(aRoundIsWholeOrStartsOver) {
     Planner p;
-    p.start({inRounds(onColor(cursor(1, 20ms, 5ms, 3), ColorRule::Is, false))}, at(0));
-    p.setColors({{1, kRed}}, at(0));
+    p.start({inRounds(onColor(cursor(1, 20ms, 5ms, 3), ScreenRule::Is, false))}, at(0));
+    p.setSamples({{1, kRed}}, at(0));
     CHECK_EQ(p.plan(at(0)).size(), 3u);  // La série, pas plus.
     CHECK(p.plan(at(100)).empty());
-    p.setColors({{1, kRed}}, at(400));
+    p.setSamples({{1, kRed}}, at(400));
     CHECK_EQ(p.plan(at(440)).size(), 3u);
 
     // Partie après un seul clic : à son retour, trois clics, pas les deux qui manquaient.
-    p.start({inRounds(onColor(cursor(1, 200ms, 5ms, 3), ColorRule::Is, false))}, at(0));
-    p.setColors({{1, kRed}}, at(0));
+    p.start({inRounds(onColor(cursor(1, 200ms, 5ms, 3), ScreenRule::Is, false))}, at(0));
+    p.setSamples({{1, kRed}}, at(0));
     CHECK_EQ(p.plan(at(0)).size(), 1u);
-    p.setColors({{1, kBlue}}, at(100));
+    p.setSamples({{1, kBlue}}, at(100));
     CHECK(!p.nextDue());
-    p.setColors({{1, kRed}}, at(1000));
+    p.setSamples({{1, kRed}}, at(1000));
     int clicks = 0;
     for (int ms = 1000; ms < 2400; ms += 10) clicks += static_cast<int>(p.plan(at(ms)).size());
     CHECK_EQ(clicks, 3);
@@ -913,32 +913,102 @@ TEST(aRoundIsWholeOrStartsOver) {
 }
 
 TEST(changingTheCountingStartsFromZero) {
-    CursorPlan total = onColor(cursor(1, 20ms, 5ms, 2), ColorRule::Is, false);
+    CursorPlan total = onColor(cursor(1, 20ms, 5ms, 2), ScreenRule::Is, false);
     Planner p;
     p.start({total}, at(0));
-    p.setColors({{1, kRed}}, at(0));
+    p.setSamples({{1, kRed}}, at(0));
     CHECK_EQ(p.plan(at(0)).size(), 2u);
     CHECK(p.finished());
     p.update({inRounds(total)}, at(100));
     CHECK(!p.finished());
     CHECK_EQ(p.plan(at(110)).size(), 2u);
     p.update({total}, at(200));
-    p.setColors({{1, kRed}}, at(400));
+    p.setSamples({{1, kRed}}, at(400));
     CHECK_EQ(p.plan(at(440)).size(), 2u);
     CHECK(p.finished());
 }
 
 TEST(aCancelledRoundIsDoneAgain) {
     Planner p;
-    p.start({inRounds(onColor(cursor(1, 20ms, 5ms, 3), ColorRule::Is, false))}, at(0));
-    p.setColors({{1, kRed}}, at(0));
+    p.start({inRounds(onColor(cursor(1, 20ms, 5ms, 3), ScreenRule::Is, false))}, at(0));
+    p.setSamples({{1, kRed}}, at(0));
     const std::size_t first = p.plan(at(0)).size();
     CHECK_EQ(first, 3u);
     p.rollback(at(22), at(300));  // Seul le premier appui a eu lieu.
-    p.setColors({{1, kRed}}, at(290));
+    p.setSamples({{1, kRed}}, at(290));
     std::size_t clicks = 0;
     for (int ms = 300; ms < 700; ms += 10) clicks += p.plan(at(ms)).size();
     CHECK_EQ(clicks, 2u);
+}
+
+// ==== Planner : image ====
+
+TEST(clicksLandOnThePicture) {
+    CursorPlan c = onColor(cursor(1, 50ms, 10ms), ScreenRule::Is, true);
+    c.watch.target = Target::Image;
+    c.watch.image = 1;
+    c.watch.likeness = 90;
+    Planner p;
+    p.start({c}, at(0));
+    CHECK(!p.nextDue());
+    p.setSamples({{1, 0, 0.89f, {500, 600}}}, at(0));
+    CHECK(p.plan(at(20)).empty());  // Pas assez ressemblante.
+    p.setSamples({{1, 0, 0.97f, {500, 600}}}, at(100));
+    auto strokes = p.plan(at(140));
+    CHECK_EQ(strokes.size(), 1u);
+    CHECK(strokes[0].at == (Point{500, 600}));
+    p.setSamples({{1, 0, 0.95f, {80, 90}}}, at(600));  // Elle s'est déplacée : le clic suit.
+    strokes = p.plan(at(640));
+    CHECK_EQ(strokes.size(), 1u);
+    CHECK(strokes[0].at == (Point{80, 90}));
+
+    // Un glissement part d'elle, et garde sa longueur.
+    c.swipe = Swipe{c.at + Point{0, -300}, 0ms, 0ms};
+    c.press = 200ms;
+    p.start({c}, at(0));
+    p.setSamples({{1, 0, 1.f, {400, 1000}}}, at(0));
+    strokes = p.plan(at(20));
+    CHECK_EQ(strokes.size(), 1u);
+    CHECK(strokes[0].at == (Point{400, 1000}) && strokes[0].swipe->to == (Point{400, 700}));
+
+    // En clic direct aussi.
+    c.swipe.reset();
+    c.press = 0ms;
+    c.method = ClickMethod::Direct;
+    p.start({c}, at(0));
+    p.setSamples({{1, 0, 1.f, {321, 654}}}, at(0));
+    const auto direct = p.planDirect(at(20));
+    CHECK_EQ(direct.size(), 1u);
+    CHECK(direct[0].at == (Point{321, 654}));
+}
+
+TEST(waitingForAPictureToLeave) {
+    CursorPlan c = onColor(cursor(1, 50ms, 10ms), ScreenRule::IsNot, true);
+    c.watch.target = Target::Image;
+    c.watch.image = 1;
+    Planner p;
+    p.start({c}, at(0));
+    p.setSamples({{1, 0, 0.98f, {500, 600}}}, at(0));
+    CHECK(p.plan(at(20)).empty());
+    p.setSamples({{1, 0, 0.4f, {500, 600}}}, at(100));
+    const auto strokes = p.plan(at(140));
+    CHECK_EQ(strokes.size(), 1u);
+    CHECK(strokes[0].at == c.at);  // Elle n'y est plus : le clic se fait sous le curseur.
+}
+
+TEST(anotherPictureForgetsTheOldOne) {
+    CursorPlan c = onColor(cursor(1, 50ms, 10ms), ScreenRule::Is, false);
+    c.watch.target = Target::Image;
+    c.watch.image = 1;
+    Planner p;
+    p.start({c}, at(0));
+    p.setSamples({{1, 0, 1.f, {500, 600}}}, at(0));
+    CHECK_EQ(p.plan(at(0)).size(), 2u);
+    c.watch.image = 2;
+    p.update({c}, at(100));
+    CHECK(!p.nextDue());
+    p.setSamples({{1, 0, 1.f, {500, 600}}}, at(90));  // Relevé d'avant le changement.
+    CHECK(!p.nextDue());
 }
 
 // ==== Planner : fin ====
@@ -973,7 +1043,7 @@ TEST(finishedWaitsForTheLastFollower) {
     CHECK(!p.finished());
 
     // Un curseur bloqué par la couleur attend, mais n'a pas fini.
-    p.start({onColor(cursor(1, 100ms, 0ms, 1), ColorRule::Is, true), follower(2, 1)}, at(0));
+    p.start({onColor(cursor(1, 100ms, 0ms, 1), ScreenRule::Is, true), follower(2, 1)}, at(0));
     CHECK(p.plan(at(0)).empty());
     CHECK(!p.finished());
 
@@ -1003,15 +1073,15 @@ TEST(rollbackReplaysTheWholeGesture) {
 
 TEST(rollbackKeepsDistantDuesAndNewColors) {
     Planner p;
-    p.start({onColor(cursor(1, 100ms), ColorRule::Is, true), cursor(2, 1h)}, at(0));
+    p.start({onColor(cursor(1, 100ms), ScreenRule::Is, true), cursor(2, 1h)}, at(0));
     p.plan(at(0));
     CHECK_EQ(msOf(*p.nextDue()), 3'600'000);
-    p.setColors({{1, kRed}}, at(10));
+    p.setSamples({{1, kRed}}, at(10));
     p.rollback(at(0), at(400));
     CHECK(ids(p.plan(at(400))) == (std::vector<int>{1, 2}));
-    p.setColors({{1, kRed}}, at(500));
+    p.setSamples({{1, kRed}}, at(500));
     p.plan(at(510));
-    p.setColors({{1, kBlue}}, at(560));  // Pendant le geste qui sera annulé.
+    p.setSamples({{1, kBlue}}, at(560));  // Pendant le geste qui sera annulé.
     p.rollback(at(510), at(900));
     CHECK(p.plan(at(900)).empty());
     CHECK_EQ(msOf(*p.nextDue()), 400 + 3'600'000);
@@ -1181,17 +1251,17 @@ TEST(changingWhoIsFollowed) {
 }
 
 TEST(aMovedCursorNeedsANewCapture) {
-    CursorPlan c = onColor(cursor(1, 100ms), ColorRule::Is, true);
+    CursorPlan c = onColor(cursor(1, 100ms), ScreenRule::Is, true);
     Planner p;
     p.start({c}, at(0));
-    p.setColors({{1, kRed}}, at(10));
+    p.setSamples({{1, kRed}}, at(10));
     CHECK(p.nextDue().has_value());
     c.at.x += 5;
     p.update({c}, at(20));
     CHECK(!p.nextDue());
-    p.setColors({{1, kRed}}, at(15));  // Capturée avant le déplacement : l'ancienne position.
+    p.setSamples({{1, kRed}}, at(15));  // Capturée avant le déplacement : l'ancienne position.
     CHECK(!p.nextDue());
-    p.setColors({{1, kRed}}, at(30));
+    p.setSamples({{1, kRed}}, at(30));
     CHECK(p.nextDue().has_value());
 }
 
@@ -1244,7 +1314,7 @@ private:
             if (chance(30)) c.afterDelayUpTo = c.afterDelay + oneOf({-1, 1, 40, 900});
         }
         if (withColors_ && chance(30)) {
-            c = onColor(c, chance(50) ? ColorRule::Is : ColorRule::IsNot, chance(50));
+            c = onColor(c, chance(50) ? ScreenRule::Is : ScreenRule::IsNot, chance(50));
         }
         return c;
     }
@@ -1300,15 +1370,15 @@ private:
     }
 
     void capture(Time when) {
-        std::vector<ColorSample> samples;
+        std::vector<ScreenSample> samples;
         for (const CursorPlan& c : plan_) {
-            if (c.color.rule == ColorRule::Off || chance(10)) continue;
+            if (c.watch.rule == ScreenRule::Off || chance(10)) continue;
             const std::uint32_t rgb = chance(70) ? kRed : kBlue;
             samples.push_back({c.id, rgb});
             const auto known = readings_.find(c.id);
             if (known == readings_.end() || known->second.at <= when) readings_[c.id] = {rgb, when};
         }
-        planner_.setColors(samples, when);
+        planner_.setSamples(samples, when);
     }
 
     void changePlan(Time when) {
@@ -1352,7 +1422,7 @@ private:
         CHECK(stroke.press <= kMaxGestureLength);
         if (c->after != 0) checkFollower(*c, click, last);
         if (c->after == 0) checkPace(*c, click);
-        if (c->color.rule != ColorRule::Off) checkColor(*c, click, last);
+        if (c->watch.rule != ScreenRule::Off) checkColor(*c, click, last);
         done_.push_back(click);
         ++clicks;
     }
@@ -1380,8 +1450,8 @@ private:
         CHECK(reading != readings_.end());
         if (reading == readings_.end()) return;
         CHECK(click.start - reading->second.at < 1500ms);
-        CHECK((reading->second.rgb == kRed) == (c.color.rule == ColorRule::Is));
-        if (c.color.recheck && last) CHECK(reading->second.at > last->end);
+        CHECK((reading->second.rgb == kRed) == (c.watch.rule == ScreenRule::Is));
+        if (c.watch.recheck && last) CHECK(reading->second.at > last->end);
     }
 
     struct Pace {
@@ -1564,7 +1634,7 @@ public:
     void capture(int id, std::uint32_t rgb, Time when) {
         const auto known = readings_.find(id);
         if (known == readings_.end() || known->second.second <= when) readings_[id] = {rgb, when};
-        planner_.setColors({{id, rgb}}, when);
+        planner_.setSamples({{id, rgb}}, when);
     }
     void pauseFingers(Millis duration) { fingersFrom_ = now + duration; }
 
@@ -1730,7 +1800,7 @@ private:
         CHECK(start >= quietUntil_[c.id]);
         const auto own = of(c.id);
         if (!own.empty()) CHECK(start > own.back().end);
-        if (c.color.rule != ColorRule::Off) checkColor(c, start, own);
+        if (c.watch.rule != ScreenRule::Off) checkColor(c, start, own);
         // Un clic lancé avant un changement de curseur suivi, puis refait : il n'attend plus rien.
         const bool redone = owed_.erase(c.id) > 0;
         if (c.after != 0 && !(redone && updated_)) checkFollower(c, start, finger, own);
@@ -1744,8 +1814,8 @@ private:
         CHECK(reading != readings_.end());
         if (reading == readings_.end()) return;
         CHECK(start - reading->second.second < 1500ms);
-        CHECK((reading->second.first == kRed) == (c.color.rule == ColorRule::Is));
-        if (c.color.recheck && !own.empty()) CHECK(reading->second.second > own.back().end);
+        CHECK((reading->second.first == kRed) == (c.watch.rule == ScreenRule::Is));
+        if (c.watch.recheck && !own.empty()) CHECK(reading->second.second > own.back().end);
     }
     void checkFollower(const CursorPlan& c, Time start, bool finger, const std::vector<Tap>& own) {
         if (!updated_) CHECK(count(c.id) < count(c.after));
@@ -1978,7 +2048,7 @@ TEST(whatHappensDuringAGestureSurvivesItsCancellation) {
 }
 
 TEST(aCaptureDuringADirectClickProvesNothing) {
-    MixedPhone phone({onColor(direct(1, 50ms), ColorRule::Is, true)});
+    MixedPhone phone({onColor(direct(1, 50ms), ScreenRule::Is, true)});
     phone.answer = [](int) { return MixedPhone::Answer{40ms, DirectResult::Clicked}; };
     phone.capture(1, kRed, at(0));
     phone.runUntil(100);
@@ -2106,7 +2176,7 @@ public:
         if (chance(3)) phone_.pauseFingers(Millis{pick(1, 3000)});
         if (limited_) return;
         for (const CursorPlan& c : phone_.plan()) {
-            if (c.color.rule == ColorRule::Off || !chance(20)) continue;
+            if (c.watch.rule == ScreenRule::Off || !chance(20)) continue;
             phone_.capture(c.id, chance(70) ? kRed : kBlue, phone_.now - Millis{pick(0, 60)});
         }
         if (chance(2)) phone_.update(changed(phone_.plan()));
@@ -2139,7 +2209,7 @@ private:
             if (chance(30)) c.afterDelayUpTo = c.afterDelay + Millis{pick(1, 500)};
         }
         if (!limited_ && chance(25)) {
-            c = onColor(c, chance(50) ? ColorRule::Is : ColorRule::IsNot, chance(50));
+            c = onColor(c, chance(50) ? ScreenRule::Is : ScreenRule::IsNot, chance(50));
         }
         return c;
     }
@@ -2478,14 +2548,14 @@ TEST(engineSleepsForHoursAndWakes) {
 
 TEST(engineWakesOnColor) {
     Bench b;
-    b.engine().start({onColor(cursor(1, 10ms), ColorRule::Is, true)});
+    b.engine().start({onColor(cursor(1, 10ms), ScreenRule::Is, true)});
     std::this_thread::sleep_for(400ms);
     CHECK_EQ(b.gestures(), 0u);
     CHECK(b.engine().running());
-    b.engine().setColors({{1, kBlue}}, ClickEngine::Clock::now());
+    b.engine().setSamples({{1, kBlue}}, ClickEngine::Clock::now());
     std::this_thread::sleep_for(50ms);
     CHECK_EQ(b.gestures(), 0u);
-    b.engine().setColors({{1, kRed}}, ClickEngine::Clock::now());
+    b.engine().setSamples({{1, kRed}}, ClickEngine::Clock::now());
     CHECK(b.eventually([&] { return b.gestures() == 1; }, 500ms));
     std::this_thread::sleep_for(100ms);
     CHECK_EQ(b.clicks(), 1u);  // Un seul appui par relevé.
@@ -2532,7 +2602,7 @@ TEST(engineClicksDirectlyDuringAGesture) {
     std::this_thread::sleep_for(30ms);
     const auto held = b.directsOf(2);
     std::this_thread::sleep_for(100ms);
-    b.engine().setColors({}, ClickEngine::Clock::now());  // Réveille le moteur, sans plus.
+    b.engine().setSamples({}, ClickEngine::Clock::now());  // Réveille le moteur, sans plus.
     std::this_thread::sleep_for(20ms);
     CHECK_EQ(b.directsOf(2), held);
     const auto released = ClickEngine::Clock::now();
@@ -2657,7 +2727,7 @@ TEST(concurrentCallsAreSafe) {
                         engine.onDirectFinished(static_cast<int>(random() % 4),
                                                 static_cast<DirectResult>(random() % 3));
                         break;
-                    default: engine.setColors({{1, kRed}}, ClickEngine::Clock::now()); break;
+                    default: engine.setSamples({{1, kRed}}, ClickEngine::Clock::now()); break;
                 }
                 if (i % 50 == 0) std::this_thread::sleep_for(1ms);
             }

@@ -45,9 +45,9 @@ Timing* ownTimingOf(Config& next, int id) {
     return &cursor->timing;
 }
 
-// Son nombre de clics recommence tant que la couleur le permet.
+// Son nombre de clics recommence tant que l'écran le permet.
 bool inRounds(const Cursor& cursor, const UiState& state) {
-    return cursor.color.active() && cursor.color.again && state.canCapture &&
+    return cursor.watch.active() && cursor.watch.again && state.canCapture &&
            state.config.timingOf(cursor).clickLimit > 0;
 }
 
@@ -63,11 +63,14 @@ std::vector<Row> CursorPage::rows(const UiState& state) {
     enabled.mark = markOf(cursor, state.config);
     rows.push_back(std::move(enabled));
 
+    // Pour un curseur qui suit une image, elle passe avant tout le reste.
+    const bool imageFirst = cursor.watch.seeksImage();
+    if (imageFirst) addWatch(rows, cursor, state);
     addTrigger(rows, cursor, state);
     addTiming(rows, cursor, state);
     addMotion(rows, cursor, state);
     if (!cursor.swipes()) addMethod(rows, cursor, state);  // Un bouton ne sait pas glisser.
-    addColor(rows, cursor, state);
+    if (!imageFirst) addWatch(rows, cursor, state);
     addAppearance(rows, cursor, state);
     if (state.config.cursors.size() > 1) {
         rows.push_back(dangerButton(t(Text::DeleteCursor), t(Text::DeleteAgain),
@@ -164,25 +167,55 @@ void CursorPage::addMethod(std::vector<Row>& rows, const Cursor& cursor, const U
     if (cursor.method == ClickMethod::Direct) rows.push_back(note(t(Text::MethodNote)));
 }
 
-void CursorPage::addColor(std::vector<Row>& rows, const Cursor& cursor, const UiState& state) {
+void CursorPage::addWatch(std::vector<Row>& rows, const Cursor& cursor, const UiState& state) {
     const Strings& t = state.strings;
-    const ColorCondition& color = cursor.color;
-    rows.push_back(section(t(Text::ColorCondition)));
+    const ScreenCondition& watch = cursor.watch;
+    rows.push_back(section(t(Text::ScreenCondition)));
     if (!state.canCapture) {
         rows.push_back(note(t(Text::ColorNeedsNewerAndroid)));
         return;
     }
     rows.push_back(choice(
         t(Text::ColorRuleLabel), {t(Text::ColorOff), t(Text::ColorIs), t(Text::ColorIsNot)},
-        static_cast<int>(color.rule),
-        onCursor(id_, [](Cursor& c, int rule) { c.color.rule = static_cast<ColorRule>(rule); })));
-    if (color.rule == ColorRule::Off) return;
+        static_cast<int>(watch.rule),
+        onCursor(id_, [](Cursor& c, int rule) { c.watch.rule = static_cast<ScreenRule>(rule); })));
+    if (!watch.active()) return;
+    rows.push_back(choice(
+        t(Text::TargetLabel), {t(Text::TargetColor), t(Text::TargetImage)},
+        static_cast<int>(watch.target),
+        onCursor(id_, [](Cursor& c, int target) { c.watch.target = static_cast<Target>(target); })));
+    if (watch.target == Target::Image) {
+        addImage(rows, cursor, state);
+    } else {
+        addColor(rows, cursor, state);
+    }
 
+    rows.push_back(toggle(t(Text::Recheck), watch.recheck,
+                          onCursor(id_, [](Cursor& c, int on) { c.watch.recheck = on != 0; })));
+    rows.push_back(note(t(Text::RecheckNote)));
+    if (watch.recheck || inRounds(cursor, state)) {
+        rows.push_back(numberRow(
+            state, navigator_, t.duration(watch.settle),
+            {Text::Settle, Text::HintSettle, {Unit::Milliseconds, Unit::Seconds}, watch.settle,
+             kMaxDurationMs, onCursor(id_, [](Cursor& c, Duration wait) { c.watch.settle = wait; })}));
+        rows.push_back(note(t(Text::SettleNote)));
+    }
+    if (state.config.timingOf(cursor).clickLimit == 0) return;  // Il ne s'arrête déjà jamais.
+    rows.push_back(toggle(t(watch.rule == ScreenRule::Is ? Text::AgainWhileThere
+                                                        : Text::AgainWhileGone),
+                          watch.again,
+                          onCursor(id_, [](Cursor& c, int on) { c.watch.again = on != 0; })));
+    rows.push_back(note(t(Text::AgainNote)));
+}
+
+void CursorPage::addColor(std::vector<Row>& rows, const Cursor& cursor, const UiState& state) {
+    const Strings& t = state.strings;
+    const ScreenCondition& color = cursor.watch;
     Row watched = link(t(Text::WatchedColor), hexCode(color.rgb), [this] {
         navigator_.push(std::make_unique<ColorPage>(ColorSpec{
             Text::WatchedColor,
-            [id = id_](const Config& config) { return config.find(id)->color.rgb; },
-            onCursor(id_, [](Cursor& c, std::uint32_t rgb) { c.color.choose(rgb); }),
+            [id = id_](const Config& config) { return config.find(id)->watch.rgb; },
+            onCursor(id_, [](Cursor& c, std::uint32_t rgb) { c.watch.choose(rgb); }),
             {}}));
     });
     watched.swatch = color.rgb;
@@ -192,23 +225,27 @@ void CursorPage::addColor(std::vector<Row>& rows, const Cursor& cursor, const Ui
     rows.push_back(button(t(Text::PickColor), [this] { actions_.openColorPicker(id_); }));
     rows.push_back(slider(
         t(Text::Tolerance), t.percent(color.tolerance), {0, 100, 1}, color.tolerance,
-        onCursor(id_, [](Cursor& c, int percent) { c.color.tolerance = percent; })));
-    rows.push_back(toggle(t(Text::Recheck), color.recheck,
-                          onCursor(id_, [](Cursor& c, int on) { c.color.recheck = on != 0; })));
-    rows.push_back(note(t(Text::RecheckNote)));
-    if (color.recheck || inRounds(cursor, state)) {
-        rows.push_back(numberRow(
-            state, navigator_, t.duration(color.settle),
-            {Text::Settle, Text::HintSettle, {Unit::Milliseconds, Unit::Seconds}, color.settle,
-             kMaxDurationMs, onCursor(id_, [](Cursor& c, Duration wait) { c.color.settle = wait; })}));
-        rows.push_back(note(t(Text::SettleNote)));
+        onCursor(id_, [](Cursor& c, int percent) { c.watch.tolerance = percent; })));
+}
+
+void CursorPage::addImage(std::vector<Row>& rows, const Cursor& cursor, const UiState& state) {
+    const Strings& t = state.strings;
+    const ScreenCondition& watch = cursor.watch;
+    const Picture* image = state.pictures ? state.pictures->find(watch.image) : nullptr;
+    const auto choose = [this] { actions_.chooseImage(id_); };
+    if (!image) {
+        rows.push_back(button(t(Text::ChooseImage), choose));
+        rows.push_back(note(t(Text::NoImageYet)));
+        return;
     }
-    if (state.config.timingOf(cursor).clickLimit == 0) return;  // Il ne s'arrête déjà jamais.
-    rows.push_back(toggle(t(color.rule == ColorRule::Is ? Text::AgainWhileThere
-                                                        : Text::AgainWhileGone),
-                          color.again,
-                          onCursor(id_, [](Cursor& c, int on) { c.color.again = on != 0; })));
-    rows.push_back(note(t(Text::AgainNote)));
+    const bool clicksThere = watch.clicksOnImage();
+    rows.push_back(picture(*image, clicksThere ? std::optional(watch.clickAt) : std::nullopt));
+    rows.push_back(note(t(clicksThere ? Text::ImageNote : Text::ImageGoneNote)));
+    rows.push_back(button(t(Text::TestImage), [this] { actions_.testImage(id_); }));
+    rows.push_back(button(t(Text::ChangeImage), choose));
+    rows.push_back(slider(
+        t(Text::Likeness), t.percent(watch.likeness), {kMinLikeness, 100, 1}, watch.likeness,
+        onCursor(id_, [](Cursor& c, int percent) { c.watch.likeness = percent; })));
 }
 
 void CursorPage::addAppearance(std::vector<Row>& rows, const Cursor& cursor,

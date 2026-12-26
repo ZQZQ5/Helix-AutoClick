@@ -117,6 +117,16 @@ namespace helix {
     X(Cursors, "Curseurs", "Cursors")                                                             \
     X(CursorNumber, "Curseur {}", "Cursor {}")                                                    \
     X(AddCursor, "Ajouter un curseur", "Add a cursor")                                            \
+    X(AddImage, "Cliquer sur une image", "Click on a picture")                                    \
+    /* Choisir une image sur l'écran figé */                                                      \
+    X(CropTitle, "Entourez le bouton", "Frame the button")                                        \
+    X(CropHint, "Glissez le doigt autour, ou touchez-le", "Drag around it, or tap it")            \
+    X(CropDone, "Ajustez si besoin", "Adjust if needed")                                          \
+    X(CropClick, "Le rond montre où Helix cliquera", "The ring shows where Helix will click")     \
+    X(ImageFound, "Image trouvée", "Picture found")                                               \
+    X(ImageMissing, "Image introuvable", "Picture not found")                                     \
+    X(ImageLikeness, "Ressemblance : {}", "Likeness: {}")                                         \
+    X(ImageBest, "Au mieux {} de ressemblance", "{} likeness at best")                            \
     /* Configs */                                                                                 \
     X(Configuration, "Configuration", "Setup")                                                    \
     X(Configurations, "Configurations", "Setups")                                                 \
@@ -189,6 +199,7 @@ namespace helix {
     X(SummaryAfter, "Après le {}", "After {}")                                                    \
     X(SummaryLeaderOff, "Le {} est désactivé", "{} is off")                                       \
     X(SummaryColor, "Couleur", "Colour")                                                          \
+    X(SummaryImage, "Image", "Picture")                                                           \
     /* Menu : page d'un curseur */                                                                \
     X(CursorEnabled, "Actif", "Active")                                                           \
     X(WhenToClick, "Quand cliquer", "When to click")                                              \
@@ -203,7 +214,23 @@ namespace helix {
       "Cursor {} is off, so this one will not click.")                                            \
     X(TimingSection, "Rythme", "Timing")                                                          \
     X(FollowShared, "Suivre le rythme commun", "Follow the shared timing")                        \
-    X(ColorCondition, "Condition de couleur", "Colour condition")                                 \
+    X(ScreenCondition, "Attendre à l'écran", "Wait for on screen")                                \
+    X(TargetLabel, "Chercher", "Look for")                                                        \
+    X(TargetColor, "Une couleur", "A colour")                                                     \
+    X(TargetImage, "Une image", "A picture")                                                      \
+    X(ChooseImage, "Entourer l'image à l'écran", "Frame the picture on screen")                   \
+    X(ChangeImage, "Changer d'image", "Change the picture")                                       \
+    X(TestImage, "Tester maintenant", "Test now")                                                 \
+    X(Likeness, "Ressemblance", "Likeness")                                                       \
+    X(ImageNote,                                                                                  \
+      "Helix la cherche sur tout l'écran et clique dessus, même si elle s'est déplacée. "         \
+      "Il ne la voit pas sous son propre panneau.",                                               \
+      "Helix looks for it on the whole screen and clicks on it, even if it has moved. "           \
+      "It cannot see it under its own panel.")                                                    \
+    X(ImageGoneNote, "Tant qu'elle n'est pas à l'écran, Helix clique sous le curseur.",           \
+      "While it is not on screen, Helix clicks under the cursor.")                                \
+    X(NoImageYet, "Aucune image choisie : ce curseur ne clique pas.",                             \
+      "No picture chosen: this cursor does not click.")                                           \
     X(ColorRuleLabel, "Cliquer", "Click")                                                         \
     X(ColorOff, "Toujours", "Always")                                                             \
     X(ColorIs, "Si présente", "If there")                                                         \
@@ -220,10 +247,10 @@ namespace helix {
     X(Settle, "Attendre après un clic", "Wait after a click")                                     \
     X(HintSettle, "Le temps que le bouton disparaisse", "The time the button takes to go")        \
     X(SettleNote,                                                                                 \
-      "Avant de revérifier la couleur. Trop court, Helix voit encore le bouton et clique deux "   \
-      "fois.",                                                                                    \
-      "Before checking the colour again. Too short, and Helix still sees the button and clicks "  \
-      "twice.")                                                                                   \
+      "Avant de regarder de nouveau l'écran. Trop court, Helix voit encore le bouton et clique "  \
+      "deux fois.",                                                                               \
+      "Before looking at the screen again. Too short, and Helix still sees the button and "       \
+      "clicks twice.")                                                                            \
     X(ColorNeedsNewerAndroid, "Cette condition demande Android 11 ou plus récent.",               \
       "This condition needs Android 11 or later.")                                                \
     X(AtATime, "{} à la fois", "{} at a time")                                                    \

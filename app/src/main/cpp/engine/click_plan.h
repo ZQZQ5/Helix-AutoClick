@@ -19,12 +19,12 @@ struct CursorPlan {
     int after = 0;           // Identifiant du curseur suivi ; 0 = à son rythme.
     Millis afterDelay{0};
     Millis afterDelayUpTo{0};
-    ColorCondition color{};
+    ScreenCondition watch{};
     ClickMethod method = ClickMethod::Finger;
     std::optional<Swipe> swipe{};  // Un glissement, qui dure `press` en tout.
 
     // `limit` se compte par série : à la fin de chacune, l'écran dit s'il faut recommencer.
-    bool inRounds() const { return limit > 0 && color.active() && color.again; }
+    bool inRounds() const { return limit > 0 && watch.active() && watch.again; }
 };
 
 using ClickPlan = std::vector<CursorPlan>;

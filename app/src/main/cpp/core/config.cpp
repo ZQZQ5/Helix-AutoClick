@@ -166,4 +166,16 @@ bool Config::removeProfile(int id) {
     return true;
 }
 
+std::set<int> Config::images() const {
+    std::set<int> used;
+    const auto collect = [&used](const Setup& setup) {
+        for (const Cursor& cursor : setup.cursors) {
+            if (cursor.watch.image > 0) used.insert(cursor.watch.image);
+        }
+    };
+    collect(*this);
+    for (const Profile& profile : profiles) collect(profile.setup);
+    return used;
+}
+
 }  // namespace helix

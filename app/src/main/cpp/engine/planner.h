@@ -40,7 +40,7 @@ public:
     void setBriefGestures(bool brief) { briefGestures_ = brief; }
 
     // Quand appeler plan() ensuite. Vide si rien n'est prévu : terminé, ou en attente d'une
-    // couleur (setColors() peut alors débloquer la situation).
+    // couleur (setSamples() peut alors débloquer la situation).
     std::optional<Time> nextDue() const;
     // Les appuis du prochain geste, le premier à start == 0. Vide si une condition les bloque.
     std::vector<Stroke> plan(Time now);
@@ -56,14 +56,15 @@ public:
     void answerDirect(int cursorId, DirectResult result, Time now);
 
     // `capturedAt` : instant où la capture a été demandée.
-    void setColors(const std::vector<ColorSample>& samples, Time capturedAt);
+    void setSamples(const std::vector<ScreenSample>& samples, Time capturedAt);
 
     // Tous les curseurs ont atteint leur nombre de clics, ou n'ont plus rien à attendre.
     bool finished() const;
 
 private:
+    // Le dernier relevé de l'écran pour un curseur.
     struct Reading {
-        std::uint32_t rgb = 0;
+        ScreenSample seen;
         Time at{};
     };
     // Un clic direct demandé ; `beat` permet de le refaire au doigt.
@@ -80,7 +81,7 @@ private:
         std::int64_t done = 0;  // Par série : depuis que la couleur est là.
         Time lastClickStart = Time::min();  // Time::min() : n'a pas encore cliqué.
         Time lastClickEnd = Time::min();
-        std::optional<Reading> color;
+        std::optional<Reading> reading;
         Time movedAt = Time::min();  // Un relevé plus ancien vise une autre position.
         std::optional<Request> request;
         Time fingerUntil = Time::min();  // Curseur direct sans bouton : au doigt jusque-là.
@@ -110,7 +111,8 @@ private:
     static bool mayClick(const Progress& cursor, Time at);
     static bool limitReached(const Progress& cursor);
     static bool roundDone(const Progress& cursor);
-    static bool colorAllows(const Progress& cursor, Time at);
+    static bool screenAllows(const Progress& cursor, Time at);
+    static Point spotOf(const Progress& cursor);  // Où cliquer : sous le curseur, ou sur son image.
     static bool usesFinger(const Progress& cursor, Time at);
 
     // Échéances.

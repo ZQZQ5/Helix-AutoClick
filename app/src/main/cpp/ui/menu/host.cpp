@@ -274,7 +274,8 @@ void Host::tapRow(const Layout& l, const Target& target, const UiState& state) {
         case Kind::Slider: slide(l, target, grab_.x, state, true); break;
         case Kind::Section:
         case Kind::Note:
-        case Kind::Preview: break;
+        case Kind::Preview:
+        case Kind::Picture: break;
     }
 }
 

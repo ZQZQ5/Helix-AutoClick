@@ -107,9 +107,9 @@ void ClickEngine::onDirectFinished(int cursorId, DirectResult result) {
     signal([&] { planner_.answerDirect(cursorId, result, Clock::now()); });
 }
 
-void ClickEngine::setColors(const std::vector<ColorSample>& samples,
+void ClickEngine::setSamples(const std::vector<ScreenSample>& samples,
                             Clock::time_point capturedAt) {
-    signal([&] { planner_.setColors(samples, capturedAt); });
+    signal([&] { planner_.setSamples(samples, capturedAt); });
 }
 
 // ---- Thread du moteur ----

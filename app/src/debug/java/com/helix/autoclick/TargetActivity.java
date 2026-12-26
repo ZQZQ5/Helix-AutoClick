@@ -26,6 +26,9 @@ import java.util.Random;
  *
  * Avec --ez metronome true : un flash blanc et un bip au même instant, chaque seconde, et une barre qui
  * avance sans cesse, pour vérifier les images, le son et les pauses d'une vidéo.
+ *
+ * Avec --ez moving true : un bouton « Récupérer » qui saute ailleurs après chaque clic, dans un décor
+ * chargé, à côté d'un « Acheter » de même forme, pour la recherche d'image.
  */
 public final class TargetActivity extends Activity {
     private static final int[] COLORS = {0xFFD87330, 0xFFDBD0BD, 0xFF2F7DE1};
@@ -59,9 +62,88 @@ public final class TargetActivity extends Activity {
         if (intent.getBooleanExtra("metronome", false)) {
             metronome = new Metronome(this);
             setContentView(metronome);
+        } else if (intent.getBooleanExtra("moving", false)) {
+            setContentView(new Moving(this));
         } else {
             setContentView(target);
             target.restart(intent);
+        }
+    }
+
+    private static final class Moving extends View {
+        private static final int WIDTH = 420;
+        private static final int HEIGHT = 140;
+
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Random random = new Random(3);
+        private final float[] scenery = new float[5 * 160];
+        private int x = 330;
+        private int y = 700;
+        private boolean shown = true;
+        private long shownAt = SystemClock.uptimeMillis();
+        private int hits;
+        private int decoys;
+        private int others;
+        private long waited;
+
+        Moving(Context context) {
+            super(context);
+            for (int i = 0; i < scenery.length; i++) scenery[i] = random.nextFloat();
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            canvas.drawColor(0xFF28402E);
+            for (int i = 0; i < scenery.length; i += 5) {
+                paint.setColor(0xFF000000 | (int) (scenery[i] * 0xFFFFFF));
+                float left = scenery[i + 1] * getWidth();
+                float top = scenery[i + 2] * getHeight();
+                canvas.drawRoundRect(left, top, left + 40 + scenery[i + 3] * 200,
+                        top + 40 + scenery[i + 4] * 200, 24, 24, paint);
+            }
+            button(canvas, 330, 2050, "Acheter");
+            if (shown) button(canvas, x, y, "Récupérer");
+        }
+
+        private void button(Canvas canvas, int left, int top, String word) {
+            paint.setColor(0xFF7A4A10);
+            canvas.drawRoundRect(left, top, left + WIDTH, top + HEIGHT, 36, 36, paint);
+            paint.setColor(0xFFF0A030);
+            canvas.drawRoundRect(left + 8, top + 8, left + WIDTH - 8, top + HEIGHT - 8, 30, 30, paint);
+            paint.setColor(0xFFFFFFFF);
+            paint.setTextSize(58);
+            paint.setTextAlign(Paint.Align.CENTER);
+            canvas.drawText(word, left + WIDTH / 2f, top + HEIGHT / 2f + 20, paint);
+        }
+
+        @Override
+        public boolean onTouchEvent(MotionEvent event) {
+            if (event.getActionMasked() != MotionEvent.ACTION_DOWN) return true;
+            float dx = event.getX() - x;
+            float dy = event.getY() - y;
+            boolean onDecoy = event.getX() > 330 && event.getX() < 330 + WIDTH
+                    && event.getY() > 2050 && event.getY() < 2050 + HEIGHT;
+            if (shown && dx >= 0 && dx < WIDTH && dy >= 0 && dy < HEIGHT) {
+                hits++;
+                waited += SystemClock.uptimeMillis() - shownAt;
+                shown = false;
+                Log.i("HelixCible", "touche en " + (int) dx + "," + (int) dy);
+                postDelayed(() -> {
+                    x = 20 + random.nextInt(getWidth() - WIDTH - 40);
+                    y = 160 + random.nextInt(1200);  // Jamais sous le panneau de Helix.
+                    shown = true;
+                    shownAt = SystemClock.uptimeMillis();
+                    invalidate();
+                }, 400);
+                postDelayed(this::invalidate, 60);
+            } else if (onDecoy) {
+                decoys++;
+            } else {
+                others++;
+            }
+            Log.i("HelixCible", "bilan bons=" + hits + " faux_bouton=" + decoys + " ailleurs="
+                    + others + " attente_moyenne=" + (hits > 0 ? waited / hits : 0) + " ms");
+            return true;
         }
     }
 

@@ -525,8 +525,8 @@ TEST(phoneLanguageUntilChosen) {
 
 TEST(clicksOnlyOnTheRightColor) {
     Config config = Fixture::visible();
-    config.cursors.front().color = {ColorRule::Is, 0x20C040, 10, true};
-    config.cursors.front().color.settle = {};  // L'attente après un clic a ses propres tests.
+    config.cursors.front().watch = {ScreenRule::Is, 0x20C040, 10, true};
+    config.cursors.front().watch.settle = {};  // L'attente après un clic a ses propres tests.
     Fixture f(config);
     CHECK(!f.platform->watching);
     f.tapPanel(kRun);
@@ -549,7 +549,7 @@ TEST(clicksOnlyOnTheRightColor) {
 
 TEST(colorUnderTheCursorIsTakenByDefault) {
     Config config = Fixture::visible();
-    config.cursors.front().color.rule = ColorRule::Is;  // Aucune couleur choisie encore.
+    config.cursors.front().watch.rule = ScreenRule::Is;  // Aucune couleur choisie encore.
     Fixture f(config);
     f.holdCursor();
     CHECK_EQ(f.platform->picks, 1);
@@ -558,7 +558,7 @@ TEST(colorUnderTheCursorIsTakenByDefault) {
     std::vector<std::uint32_t> pixels;
     const ScreenImage turned = solid(pixels, {f.screen.h, f.screen.w}, 0xABCDEF);
     f.app->pickCaptured(&turned);  // Prise avant une rotation : elle montre un autre endroit.
-    CHECK(!f.saved().cursors.front().color.chosen);
+    CHECK(!f.saved().cursors.front().watch.chosen);
     for (const WindowSpec& w : f.app->windows()) CHECK_EQ(w.opacity, 100);
 
     f.press(kMenuSurface, {5, 5});
@@ -566,7 +566,7 @@ TEST(colorUnderTheCursorIsTakenByDefault) {
     CHECK_EQ(f.platform->picks, 2);
     const ScreenImage shot = solid(pixels, f.screen, 0x12AB34);
     f.app->pickCaptured(&shot);
-    CHECK(f.saved().cursors.front().color == (ColorCondition{ColorRule::Is, 0x12AB34, 10, true, true}));
+    CHECK(f.saved().cursors.front().watch == (ScreenCondition{ScreenRule::Is, 0x12AB34, 10, true, true}));
     CHECK(f.window(kMenuSurface) != nullptr);  // Le menu revient où il était.
     CHECK(f.window(kPickerSurface) == nullptr);
 
@@ -574,7 +574,7 @@ TEST(colorUnderTheCursorIsTakenByDefault) {
     const ScreenImage late = solid(pixels, f.screen, 0x336699);
     f.app->pickCaptured(&late);
     f.app->pickCaptured(nullptr);
-    CHECK_EQ(f.saved().cursors.front().color.rgb, 0x12AB34u);
+    CHECK_EQ(f.saved().cursors.front().watch.rgb, 0x12AB34u);
 
     // Une couleur choisie n'est jamais remplacée d'office…
     f.press(kMenuSurface, {5, 5});
@@ -587,14 +587,14 @@ TEST(colorUnderTheCursorIsTakenByDefault) {
     for (const WindowSpec& w : f.app->windows()) CHECK_EQ(w.opacity, 0);
     const ScreenImage again = solid(pixels, f.screen, 0x778899);
     f.app->pickCaptured(&again);
-    CHECK_EQ(f.saved().cursors.front().color.rgb, 0x778899u);
+    CHECK_EQ(f.saved().cursors.front().watch.rgb, 0x778899u);
     CHECK(f.window(kMenuSurface) != nullptr);
     CHECK(f.window(kPickerSurface) == nullptr);
 }
 
 TEST(colorPickerFromTheMenu) {
     Config config = Fixture::visible();
-    config.cursors.front().color = {ColorRule::Is, 0x111111, 10, true, true};
+    config.cursors.front().watch = {ScreenRule::Is, 0x111111, 10, true, true};
     Fixture f(config);
     std::vector<std::uint32_t> pixels;
     const auto open = [&](std::uint32_t shown) {
@@ -619,15 +619,15 @@ TEST(colorPickerFromTheMenu) {
     };
     open(0x445566);
     closeWith(0.3f);  // Annuler.
-    CHECK_EQ(f.saved().cursors.front().color.rgb, 0x111111u);
+    CHECK_EQ(f.saved().cursors.front().watch.rgb, 0x111111u);
     open(0x445566);
     closeWith(0.7f);  // Valider.
-    CHECK_EQ(f.saved().cursors.front().color.rgb, 0x445566u);
+    CHECK_EQ(f.saved().cursors.front().watch.rgb, 0x445566u);
 
     open(0x778899);
     f.app->setScreen({2400, 1080}, {}, kDensity);  // L'image figée ne correspond plus.
     CHECK(f.window(kPickerSurface) == nullptr);
-    CHECK_EQ(f.saved().cursors.front().color.rgb, 0x445566u);
+    CHECK_EQ(f.saved().cursors.front().watch.rgb, 0x445566u);
 }
 
 TEST(helixNeverClicksItself) {
@@ -740,7 +740,7 @@ TEST(rotationRoundTripKeepsThePanelPlace) {
 TEST(neighboursDoNotHideAWatchedColor) {
     Config config = Fixture::visible();
     config.cursors.front().position = {0.5f, 0.5f};
-    config.cursors.front().color.rule = ColorRule::Is;
+    config.cursors.front().watch.rule = ScreenRule::Is;
     config.addCursor({0.52f, 0.5f});  // 7 dp plus loin.
     config.addCursor({0.2f, 0.8f});
     Fixture f(config);
@@ -800,7 +800,7 @@ TEST(trajectoriesDoNotHideAWatchedColor) {
     config.cursors.front().position = {0.5f, 0.75f};
     config.cursors.front().setMotion(Motion::Swipe);
     Cursor* watcher = config.addCursor({0.5f, 0.6f});  // En plein sur la trajectoire.
-    watcher->color = {ColorRule::Is, 0x123456, 10, true, true};
+    watcher->watch = {ScreenRule::Is, 0x123456, 10, true, true};
     Fixture f(config);
     CHECK_EQ(f.window(kPathSurface)->opacity, 100);
     f.tapPanel(kRun);
@@ -1061,7 +1061,7 @@ TEST(everyPictureAndVideoIsAnnounced) {
 TEST(theBannerNeverHidesAWatchedColor) {
     Config config = Fixture::visible();
     config.cursors.front().position = {0.5f, 60 * kDensity / kPhone.h};
-    config.cursors.front().color = {ColorRule::Is, 0x112233, 10, true, true};
+    config.cursors.front().watch = {ScreenRule::Is, 0x112233, 10, true, true};
     Fixture f(config);
     f.tapPanel(kCapture);
     f.app->screenshotDone(true);
@@ -1115,6 +1115,110 @@ TEST(nothingRecordsWithoutThePanel) {
     f.app->recordingStarted();
     f.app->setServiceConnected(false);
     CHECK_EQ(f.platform->recordingStops, 3);
+}
+
+TEST(aCursorThatFollowsAPicture) {
+    Fixture f;
+    // Un écran sombre, et un bouton rayé à un endroit donné.
+    std::vector<std::uint32_t> pixels;
+    const auto screenWith = [&](int left, int top) {
+        const ScreenImage image = solid(pixels, f.screen, 0x202428);
+        for (int y = 0; y < 120; ++y) {
+            for (int x = 0; x < 300; ++x) {
+                const bool stripe = (x / 20 + y / 30) % 2 == 0;
+                pixels[static_cast<std::size_t>(top + y) * static_cast<std::size_t>(image.width) +
+                       static_cast<std::size_t>(left + x)] = stripe ? 0xFF30C0F0u : 0xFFF0F0F0u;
+            }
+        }
+        return image;
+    };
+    const auto answer = [&](int left, int top) {
+        const ScreenImage image = screenWith(left, top);
+        f.app->pickCaptured(&image);
+    };
+
+    f.openClicker();
+    const auto surfaces = [&] {
+        std::vector<SurfaceId> all;
+        for (const WindowSpec& w : f.app->windows()) all.push_back(w.surface);
+        return all;
+    };
+    const auto before = surfaces();
+    f.press(kMenuSurface, f.menuRow(Fixture::Page::Clicker, Text::AddImage));
+    CHECK_EQ(f.platform->picks, 1);
+    // Une fenêtre de plus ferait reposer le menu, et l'ancien resterait sur la capture.
+    CHECK(surfaces() == before);
+    for (const WindowSpec& w : f.app->windows()) CHECK_EQ(w.opacity, 0);
+    answer(400, 900);
+    CHECK(f.window(kPickerSurface) != nullptr);
+    f.paint(kPickerSurface, f.screen);
+    const Point confirm{780, f.screen.h - (48 + 14 + 23) * kDensity};
+    // On l'entoure, on valide.
+    for (const auto& [action, at] : {std::pair{TouchAction::Down, Point{400, 900}},
+                                     std::pair{TouchAction::Move, Point{600, 960}},
+                                     std::pair{TouchAction::Move, Point{700, 1020}},
+                                     std::pair{TouchAction::Up, Point{700, 1020}},
+                                     std::pair{TouchAction::Down, confirm},
+                                     std::pair{TouchAction::Up, confirm}}) {
+        f.touch(kPickerSurface, action, at);
+    }
+    CHECK(f.window(kPickerSurface) == nullptr);
+    const Config saved = f.saved();
+    CHECK_EQ(saved.cursors.size(), 2u);
+    const Cursor& added = saved.cursors.back();
+    CHECK(added.watch.clicksOnImage() && added.watch.image == 1);
+    CHECK(length(onScreen(added, f.screen) - Point{550, 960}) < 2);
+    CHECK(loadPicture(f.path + ".image1").has_value());
+
+    // En marche, elle a bougé : le clic la suit, et aucun curseur ne la couvre.
+    f.press(kMenuSurface, {5, 5});
+    f.redraw();
+    f.tapPanel(kRun);
+    CHECK(f.platform->watching);
+    for (const WindowSpec& w : f.cursorWindows()) CHECK_EQ(w.opacity, 0);
+    std::this_thread::sleep_for(700ms);
+    const auto clicksAt = [&](Point wanted) {
+        int count = 0;
+        for (const Stroke& s : f.platform->strokes()) count += length(s.at - wanted) < 2 ? 1 : 0;
+        return count;
+    };
+    f.app->watchCaptured(screenWith(120, 1500), std::chrono::steady_clock::now());
+    std::this_thread::sleep_for(250ms);
+    CHECK_EQ(clicksAt({270, 1560}), 1);
+    f.app->watchCaptured(solid(pixels, f.screen, 0x202428), std::chrono::steady_clock::now());
+    std::this_thread::sleep_for(250ms);
+    CHECK_EQ(clicksAt({270, 1560}), 1);
+    f.app->stopClicking();
+
+    // Supprimer le curseur supprime son image.
+    f.redraw();
+    f.close();
+    Config without = f.saved();
+    without.removeCursor(added.id);
+    CHECK(saveConfig(without, f.path));
+    f.launch();
+    CHECK(!loadPicture(f.path + ".image1").has_value());
+}
+
+TEST(givingUpAPictureLeavesNothing) {
+    Fixture f;
+    std::vector<std::uint32_t> pixels;
+    const ScreenImage image = solid(pixels, f.screen, 0x202428);
+    const auto add = [&] {
+        f.openClicker();
+        f.press(kMenuSurface, f.menuRow(Fixture::Page::Clicker, Text::AddImage));
+    };
+    add();
+    f.app->pickCaptured(&image);
+    f.paint(kPickerSurface, f.screen);
+    const Point cancel{300, f.screen.h - (48 + 14 + 23) * kDensity};
+    f.press(kPickerSurface, cancel);
+    CHECK(f.window(kPickerSurface) == nullptr);
+    CHECK_EQ(f.saved().cursors.size(), 1u);
+    add();
+    f.app->pickCaptured(nullptr);  // Capture ratée.
+    CHECK(f.window(kPickerSurface) == nullptr);
+    CHECK_EQ(f.saved().cursors.size(), 1u);
 }
 
 TEST(anUpdateNeverCutsARecording) {

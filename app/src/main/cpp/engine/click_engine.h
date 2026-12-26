@@ -53,7 +53,7 @@ public:
 
     void onGestureFinished(std::uint64_t id, bool completed);
     void onDirectFinished(int cursorId, DirectResult result);
-    void setColors(const std::vector<ColorSample>& samples, Clock::time_point capturedAt);
+    void setSamples(const std::vector<ScreenSample>& samples, Clock::time_point capturedAt);
 
     bool running() const { return running_.load(std::memory_order_acquire); }
 

@@ -15,6 +15,7 @@ Allumez ceux que vous voulez sur l'écran principal : tous, ou un seul. Le panne
   - Intervalle libre, de 0 ms à plusieurs heures, fixe ou au hasard entre deux valeurs.
   - Cliquer seulement après un autre curseur, avec un délai fixe ou au hasard.
   - Cliquer seulement si une couleur est présente, ou absente, avec une pipette à loupe.
+  - **Cliquer sur une image** : entourez un bouton, Helix le retrouve n'importe où à l'écran.
   - Durée d'appui et nombre de clics, qui recommence tant que la couleur surveillée est là.
   - Couleur du curseur.
 - **Toucher ou glisser**, au choix pour chaque curseur, avec une arrivée à déplacer sur l'écran.
@@ -53,7 +54,7 @@ couleur.
    courant sous Android 13 et plus pour une appli installée hors du Play Store.
 3. Activez « Afficher le panneau », placez les curseurs, et démarrez.
 
-Helix ne lit l'écran que pour vos captures, vos vidéos et les curseurs réglés sur une couleur, et les
+Helix ne lit l'écran que pour vos captures, vos vidéos et les curseurs réglés sur une couleur ou une image, et les
 boutons des autres applis que pour les curseurs en clic direct. Il ne suit le nom de l'appli ouverte que
 si au moins une appli a sa config. Images et vidéos restent sur votre téléphone, rien n'est envoyé :
 Internet ne sert qu'à consulter les versions publiées ici. Ce qu'une appli protège, comme celle d'une

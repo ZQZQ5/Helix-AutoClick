@@ -64,6 +64,21 @@ final class OverlayWindows {
         for (int at = kept * FIELDS; at < wanted.length; at += FIELDS) {
             stack.add(add(wanted, at, contains(old, wanted[at + SURFACE])));
         }
+        hideReplaced(wanted);
+    }
+
+    /**
+     * Une fenêtre remplacée reste un instant sous sa remplaçante. Quand celle-ci doit être
+     * invisible, le temps d'une capture, l'ancienne ne doit pas se retrouver sur l'image.
+     */
+    private void hideReplaced(int[] wanted) {
+        for (NativeView view : replaced) {
+            if (isShown(wanted, view.surface)) continue;
+            WindowManager.LayoutParams params = (WindowManager.LayoutParams) view.getLayoutParams();
+            if (params.alpha == 0) continue;
+            params.alpha = 0;
+            manager.updateViewLayout(view, params);
+        }
     }
 
     void clear() {
@@ -164,6 +179,13 @@ final class OverlayWindows {
     private static boolean isWanted(int[] wanted, int surface) {
         for (int at = 0; at < wanted.length; at += FIELDS) {
             if (wanted[at + SURFACE] == surface) return true;
+        }
+        return false;
+    }
+
+    private static boolean isShown(int[] wanted, int surface) {
+        for (int at = 0; at < wanted.length; at += FIELDS) {
+            if (wanted[at + SURFACE] == surface) return wanted[at + OPACITY] > 0;
         }
         return false;
     }

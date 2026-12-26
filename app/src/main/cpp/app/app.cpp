@@ -59,6 +59,8 @@ App::App(std::unique_ptr<Platform> platform, std::unique_ptr<TextRasterizer> ras
                                   static_cast<std::size_t>(image.width()) * 4},
                                  at);
               }),
+      crop_(text_, *this),
+      pictures_(configPath_),
       engine_(
           [this](const Gesture& gesture) {
               feedback_.sent(gesture);
@@ -67,6 +69,7 @@ App::App(std::unique_ptr<Platform> platform, std::unique_ptr<TextRasterizer> ras
           [this](const DirectClick& click) { platform_->directClick(click); },
           [this] { engineStopped(); }, platform_->maxStrokes()) {
     updateTouchPause();
+    pictures_.clean(config_);
 }
 
 // --- Événements venant d'Android ---------------------------------------------------------
@@ -141,18 +144,29 @@ void App::directFinished(int cursorId, DirectResult result) {
 
 void App::watchCaptured(const ScreenImage& image, Time requestedAt) {
     if (requestedAt < colorsValidFrom_.load()) return;
-    engine_.setColors(colors_.sample(image), requestedAt);
+    std::vector<ScreenSample> samples = colors_.sample(image);
+    const std::vector<ScreenSample> images = images_.sample(image);
+    samples.insert(samples.end(), images.begin(), images.end());
+    engine_.setSamples(samples, requestedAt);
 }
 
 void App::pickCaptured(const ScreenImage* image) {
-    if (picking_ != Picking::Automatic && picking_ != Picking::OpeningPicker) return;
+    if (picking_ == Picking::None || picking_ == Picking::InPicker || picking_ == Picking::InCrop) return;
     Cursor* cursor = config_.find(pickingFor_);
     // Une image d'une autre taille date d'avant une rotation : elle montrerait un autre endroit.
     const bool usable = image != nullptr && static_cast<float>(image->width) == screen_.w &&
                         static_cast<float>(image->height) == screen_.h;
+    if (usable && picking_ == Picking::OpeningCrop) {  // Peut-être pour un curseur encore à créer.
+        Layer frozen;
+        frozen.assign(image->pixels, image->width, image->height, image->stride);
+        crop_.open(std::move(frozen));
+        picking_ = Picking::InCrop;
+        refresh();
+        return;
+    }
     if (!usable || cursor == nullptr) {
         stopPicking();
-        refresh();
+        configChanged(true);
         return;
     }
     const Point at = onScreen(*cursor, screen_);
@@ -164,7 +178,13 @@ void App::pickCaptured(const ScreenImage* image) {
         refresh();
         return;
     }
-    cursor->color.choose(colorAt(*image, at));
+    if (picking_ == Picking::Testing) {
+        tellIfFound(*cursor, *image);
+        stopPicking();
+        refresh();
+        return;
+    }
+    cursor->watch.choose(colorAt(*image, at));
     stopPicking();
     configChanged(true);
 }
@@ -250,7 +270,7 @@ bool App::bannerBlursColor() const {
     const Rect banner = BannerView::bounds(screen_, cutout_, density_);
     return engine_.running() &&
            std::any_of(config_.cursors.begin(), config_.cursors.end(), [&](const Cursor& cursor) {
-               return cursor.enabled && cursor.color.active() &&
+               return cursor.enabled && cursor.watch.active() &&
                       banner.contains(onScreen(cursor, screen_));
            });
 }
@@ -422,8 +442,10 @@ std::vector<WindowSpec> App::windows() const {
     std::vector<WindowSpec> all;
     if (!serviceConnected_ || screen_.w <= 0) return all;
     if (cursorsShown()) {
+        // Une image peut être n'importe où : aucun curseur ne doit la couvrir pendant qu'on la cherche.
+        const bool seeking = images_.active();
         if (pathsShown()) {
-            const int opacity = engine_.running() && pathsBlurColor() ? 0 : 100;
+            const int opacity = engine_.running() && (seeking || pathsBlurColor()) ? 0 : 100;
             all.push_back({kPathSurface, {0, 0, screen_.w, screen_.h}, false, opacity});
         }
         const Size size = CursorView::windowSize(density_, config_.cursorSize);
@@ -434,7 +456,7 @@ std::vector<WindowSpec> App::windows() const {
                              std::floor(at.y) - std::floor(size.h / 2), size.w, size.h};
             // En marche, les clics doivent traverser les curseurs pour atteindre l'appli dessous.
             window.touchable = !engine_.running();
-            if (engine_.running() && blursColor(at, cursor)) window.opacity = 0;
+            if (engine_.running() && (seeking || blursColor(at, cursor))) window.opacity = 0;
             all.push_back(window);
         };
         for (const Cursor& cursor : config_.cursors) {
@@ -453,7 +475,7 @@ std::vector<WindowSpec> App::windows() const {
                        bannerBlursColor() ? 0 : 100});
     }
     // Le temps de lire l'écran, rien de Helix ne doit le cacher.
-    if (shooting_ || picking_ == Picking::Automatic || picking_ == Picking::OpeningPicker) {
+    if (capturing()) {
         for (WindowSpec& window : all) window.opacity = 0;
     }
     // Android demande s'il peut filmer l'écran : Helix ne doit cacher ni la question, ni ses boutons.
@@ -463,7 +485,7 @@ std::vector<WindowSpec> App::windows() const {
             window.touchable = false;
         }
     }
-    if (picking_ == Picking::InPicker) {
+    if (picking_ == Picking::InPicker || picking_ == Picking::InCrop) {
         all.push_back({kPickerSurface, {0, 0, screen_.w, screen_.h}, true, 100});
     }
     return all;
@@ -484,7 +506,13 @@ bool App::draw(SurfaceId surface, Canvas& canvas, float density, float fontScale
             return more;
         }
         case kMenuSurface: return menu_.draw(canvas, metrics, state(), dt);
-        case kPickerSurface: picker_.draw(canvas, metrics, state()); return false;
+        case kPickerSurface:
+            if (picking_ == Picking::InCrop) {
+                crop_.draw(canvas, metrics, state());
+            } else {
+                picker_.draw(canvas, metrics, state());
+            }
+            return false;
         default: break;
     }
     const int id = cursorOf(surface);
@@ -532,7 +560,13 @@ void App::touch(SurfaceId surface, TouchEvent event) {
     switch (surface) {
         case kHomeSurface: home_.touch(event, metrics, state()); break;
         case kMenuSurface: menu_.touch(event, metrics, state()); break;
-        case kPickerSurface: picker_.touch(event, metrics); break;
+        case kPickerSurface:
+            if (picking_ == Picking::InCrop) {
+                crop_.touch(event, metrics);
+            } else {
+                picker_.touch(event, metrics);
+            }
+            break;
         case kPanelSurface: {
             // Le panneau sert des jours sans que l'écran principal soit rouvert.
             if (event.action == TouchAction::Down) lookForUpdate();
@@ -655,16 +689,73 @@ void App::openColorPicker(int id) { startPicking(Picking::OpeningPicker, id); }
 
 void App::closeColorPicker(std::optional<std::uint32_t> rgb) {
     if (Cursor* cursor = config_.find(pickingFor_); cursor != nullptr && rgb) {
-        cursor->color.choose(*rgb);
+        cursor->watch.choose(*rgb);
         platform_->hapticTick();
     }
     stopPicking();
     configChanged(rgb.has_value());
 }
 
+// --- Image à l'écran ---------------------------------------------------------------------------
+
+void App::addImageCursor() {
+    // Le curseur ne naît qu'à la validation. L'ajouter ici reposerait le panneau et le menu par-dessus
+    // lui, et l'ancien menu pourrait se retrouver sur la capture.
+    platform_->hapticTick();
+    startPicking(Picking::OpeningCrop, kNewCursor);
+}
+
+void App::chooseImage(int id) {
+    platform_->hapticTick();
+    startPicking(Picking::OpeningCrop, id);
+}
+
+void App::closeImagePicker(std::optional<ImagePick> pick) {
+    const bool create = pickingFor_ == kNewCursor;
+    std::optional<int> image;
+    if (pick) image = pictures_.add(crop_.image().cut(pick->area), config_);
+    Cursor* cursor = nullptr;
+    if (image) cursor = create ? config_.addCursor({}) : config_.find(pickingFor_);
+    if (cursor != nullptr) {
+        ScreenCondition& watch = cursor->watch;
+        if (!watch.active()) watch.rule = ScreenRule::Is;
+        watch.target = Target::Image;
+        watch.image = *image;
+        watch.clickAt = pick->click;
+        // Le curseur se pose là où il cliquera : on voit tout de suite à quoi il sert.
+        const Point at{pick->area.x + pick->click.x * pick->area.w,
+                       pick->area.y + pick->click.y * pick->area.h};
+        cursor->moveStart({at.x / screen_.w, at.y / screen_.h});
+        platform_->hapticTick();
+        if (create) menu_.openCursor(cursor->id);  // Pour la tester ou l'ajuster.
+    }
+    stopPicking();
+    if (pick && !image) announce(false, Text::CaptureFailed, strings_(Text::NotSaved));
+    configChanged(true);
+}
+
+void App::testImage(int id) {
+    platform_->hapticTick();
+    startPicking(Picking::Testing, id);
+}
+
+void App::tellIfFound(const Cursor& cursor, const ScreenImage& image) {
+    const Picture* wanted = pictures_.find(cursor.watch.image);
+    std::optional<Match> match;
+    if (wanted != nullptr) {
+        match = findPicture(Pyramid(image.pixels, image.width, image.height, image.stride),
+                            Pattern(*wanted));
+    }
+    const int likeness = match ? static_cast<int>(match->score * 100) : 0;
+    const bool found = match && likeness >= cursor.watch.likeness;
+    announce(found, found ? Text::ImageFound : Text::ImageMissing,
+             strings_(found ? Text::ImageLikeness : Text::ImageBest, strings_.percent(likeness)));
+    platform_->hapticTick();
+}
+
 void App::startPicking(Picking how, int id) {
     if (picking_ != Picking::None || shooting_ || !platform_->canCaptureScreen()) return;
-    if (screen_.w <= 0 || config_.find(id) == nullptr) return;
+    if (screen_.w <= 0 || (id != kNewCursor && config_.find(id) == nullptr)) return;
     picking_ = how;
     pickingFor_ = id;
     refresh();
@@ -675,11 +766,12 @@ void App::stopPicking() {
     picking_ = Picking::None;
     pickingFor_ = 0;
     picker_.close();
+    crop_.close();
 }
 
 void App::pickMissingColor() {
     for (const Cursor& cursor : config_.cursors) {
-        if (!cursor.color.active() || cursor.color.chosen) continue;
+        if (!cursor.watch.active() || cursor.watch.seeksImage() || cursor.watch.chosen) continue;
         startPicking(Picking::Automatic, cursor.id);
         return;
     }
@@ -742,7 +834,7 @@ UiState App::state() const {
             config_,           strings_,          &update_,
             dock_.onRight(),   platform_->mayBlockAccess(),
             app_.package.empty() ? nullptr : &app_,
-            platform_->canRecordScreen(),         recorder};
+            platform_->canRecordScreen(),         recorder,         &pictures_};
 }
 
 std::vector<Point> App::cursorPoints() const {
@@ -799,7 +891,7 @@ bool App::cancelledByUs(SurfaceId surface, const TouchEvent& event) const {
 bool App::blursColor(Point at, int exceptCursor) const {
     const float reach = kMarkReach / 48 * CursorView::windowSize(density_, config_.cursorSize).w;
     return std::any_of(config_.cursors.begin(), config_.cursors.end(), [&](const Cursor& other) {
-        return other.id != exceptCursor && other.enabled && other.color.rule != ColorRule::Off &&
+        return other.id != exceptCursor && other.enabled && other.watch.rule != ScreenRule::Off &&
                length(onScreen(other, screen_) - at) < reach;
     });
 }
@@ -817,7 +909,7 @@ bool App::pathsBlurColor() const {
         const Point from = onScreen(swipe, screen_);
         const Point to = swipeEnd(swipe, screen_);
         for (const Cursor& other : config_.cursors) {
-            if (other.id == swipe.id || !other.enabled || !other.color.active()) continue;
+            if (other.id == swipe.id || !other.enabled || !other.watch.active()) continue;
             if (distanceToSegment(onScreen(other, screen_), from, to) < reach) return true;
         }
     }
@@ -849,7 +941,8 @@ ClickPlan App::plan() const {
     ClickPlan plan = makePlan(config_, screen_);
     if (overlayShown()) {
         std::erase_if(plan, [panel = dock_.bounds()](const CursorPlan& cursor) {
-            return panel.contains(cursor.at);
+            // Celui qui suit une image clique ailleurs que sous lui : ImageWatch y veille.
+            return panel.contains(cursor.at) && !cursor.watch.clicksOnImage();
         });
     }
     return plan;
@@ -858,13 +951,15 @@ ClickPlan App::plan() const {
 void App::updatePlan() {
     if (screen_.w <= 0) return;
     ClickPlan next = plan();
-    wantsColors_ = std::any_of(next.begin(), next.end(), [](const CursorPlan& cursor) {
-        return cursor.color.rule != ColorRule::Off;
+    wantsScreen_ = std::any_of(next.begin(), next.end(), [](const CursorPlan& cursor) {
+        return cursor.watch.active();
     });
     wantsNodes_ = std::any_of(next.begin(), next.end(), [](const CursorPlan& cursor) {
         return cursor.method == ClickMethod::Direct;
     });
     colors_.setPlan(next, screen_);
+    images_.setPlan(next, screen_, overlayShown() ? dock_.bounds() : Rect{},
+                    [this](int id) { return pictures_.find(id); });
     engine_.update(std::move(next));
     updateWatch();
 }
@@ -875,7 +970,7 @@ void App::updateWatch() {
     bool running = false;
     do {
         running = engine_.running();
-        platform_->watchScreen(running && wantsColors_);
+        platform_->watchScreen(running && wantsScreen_);
         platform_->setNodeAccess(running && wantsNodes_);
     } while (running != engine_.running());
 }
@@ -887,7 +982,10 @@ void App::updateTouchPause() {
 void App::configChanged(bool save) {
     updateTouchPause();
     placePanel(false);
-    if (save) saveConfig(config_, configPath_);
+    if (save) {
+        saveConfig(config_, configPath_);
+        pictures_.clean(config_);
+    }
     refresh();
 }
 

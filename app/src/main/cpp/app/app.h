@@ -9,15 +9,18 @@
 
 #include "app/click_feedback.h"
 #include "app/panel_dock.h"
+#include "app/picture_store.h"
 #include "app/platform.h"
 #include "core/config.h"
 #include "core/config_store.h"
 #include "core/pauses.h"
 #include "engine/click_engine.h"
 #include "engine/color_watch.h"
+#include "engine/image_watch.h"
 #include "gfx/text.h"
 #include "i18n/strings.h"
 #include "ui/banner_view.h"
+#include "ui/crop_view.h"
 #include "ui/cursor_view.h"
 #include "ui/home_view.h"
 #include "ui/menu/menu_view.h"
@@ -87,7 +90,10 @@ public:
 private:
     // Lecture d'une couleur à l'écran : Helix s'efface, une capture arrive, puis la couleur sous
     // le curseur est prise d'office, ou la pipette s'ouvre.
-    enum class Picking { None, Automatic, OpeningPicker, InPicker };
+    // `Testing` : l'image d'un curseur est cherchée une fois, pour dire si elle est là.
+    enum class Picking {
+        None, Automatic, OpeningPicker, InPicker, OpeningCrop, InCrop, Testing
+    };
 
     void installUpdate() override;
     void dismissUpdate() override;
@@ -113,6 +119,10 @@ private:
     void takeScreenshot() override;
     void toggleRecording() override;
     void togglePause() override;
+    void addImageCursor() override;
+    void chooseImage(int id) override;
+    void closeImagePicker(std::optional<ImagePick> pick) override;
+    void testImage(int id) override;
     void openMenu() override;
     void openToolMenu(Tool tool) override;
     void openCursorMenu(int id) override;
@@ -133,6 +143,12 @@ private:
     void showMenu();
     void startPicking(Picking how, int id);
     void stopPicking();
+    // La capture est en route, et rien de Helix ne doit y paraître.
+    bool capturing() const {
+        return shooting_ || picking_ == Picking::Automatic || picking_ == Picking::OpeningPicker ||
+               picking_ == Picking::OpeningCrop || picking_ == Picking::Testing;
+    }
+    void tellIfFound(const Cursor& cursor, const ScreenImage& image);
     // Prend la couleur sous un curseur qui en surveille une sans qu'elle ait été choisie.
     void pickMissingColor();
     // Pendant ce temps, aucun clic ne part : il tomberait sur Helix, ou accepterait à la place de
@@ -186,7 +202,8 @@ private:
     bool menuOpen_ = false;
     bool pillWindow_ = false;  // La fenêtre du panneau est réduite à la pastille.
     Picking picking_ = Picking::None;
-    int pickingFor_ = 0;  // Identifiant du curseur.
+    static constexpr int kNewCursor = -1;  // Celui que créera l'image choisie.
+    int pickingFor_ = 0;  // Identifiant du curseur, ou kNewCursor.
 
     bool shooting_ = false;     // Helix s'efface le temps d'une capture.
     bool savingShot_ = false;   // L'image n'est pas encore dans la galerie.
@@ -214,13 +231,16 @@ private:
     BannerView banner_;
     MenuView menu_;
     PickerView picker_;
+    CropView crop_;
+    PictureStore pictures_;
     std::map<SurfaceId, CursorView> cursors_;
     std::map<SurfaceId, Metrics> metrics_;
     std::map<SurfaceId, Time> lastFrame_;
 
     ClickFeedback feedback_;
     ColorWatch colors_;
-    std::atomic<bool> wantsColors_{false};
+    ImageWatch images_;
+    std::atomic<bool> wantsScreen_{false};
     std::atomic<bool> wantsNodes_{false};
     // Les captures demandées avant cet instant montrent peut-être encore Helix.
     std::atomic<Time> colorsValidFrom_{Time::max()};

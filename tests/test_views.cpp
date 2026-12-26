@@ -12,6 +12,7 @@
 #include "ui/cursor_view.h"
 #include "ui/home_view.h"
 #include "ui/banner_view.h"
+#include "ui/crop_view.h"
 #include "ui/panel_view.h"
 #include "ui/picker_view.h"
 #include "ui/theme.h"
@@ -28,6 +29,7 @@ constexpr float kFrame = 1.f / 60;
 struct Recorder final : Actions {
     std::vector<std::string> calls;
     Point moved{};
+    ImagePick pick{};
     Config applied;
     Tools tools;  // Ceux de la vue : ce qui en diffère a été basculé.
 
@@ -65,6 +67,13 @@ struct Recorder final : Actions {
     void takeScreenshot() override { calls.push_back("capture"); }
     void toggleRecording() override { calls.push_back("record"); }
     void togglePause() override { calls.push_back("pause"); }
+    void addImageCursor() override { calls.push_back("addImage"); }
+    void chooseImage(int id) override { calls.push_back("chooseImage " + std::to_string(id)); }
+    void closeImagePicker(std::optional<ImagePick> p) override {
+        calls.push_back(p ? "image" : "annuler");
+        if (p) pick = *p;
+    }
+    void testImage(int id) override { calls.push_back("testImage " + std::to_string(id)); }
     void openMenu() override { calls.push_back("menu"); }
     void openToolMenu(Tool tool) override { calls.push_back(std::string("réglages ") + name(tool)); }
     void openCursorMenu(int id) override { calls.push_back("cursorMenu " + std::to_string(id)); }
@@ -444,7 +453,7 @@ TEST(cursorHoldShowsProgress) {
 // Les couleurs de l'écran sont lues au centre pendant la marche : rien ne doit s'y dessiner.
 TEST(runningCursorCenterIsTransparent) {
     std::vector<Cursor> looks(4);
-    looks[1].color = {ColorRule::Is, 0xFF0000, 10, true};
+    looks[1].watch = {ScreenRule::Is, 0xFF0000, 10, true};
     looks[2].tint = 0x101010;
     looks[3].ownTiming = true;
     looks[3].enabled = false;
@@ -501,7 +510,7 @@ TEST(cursorMarkFollowsConfig) {
     mark = markOf(cursor, config);
     CHECK(!mark.segmented);
     CHECK_EQ(mark.ring.g, Color::hex(0x22C55E).g);
-    cursor.color = {ColorRule::IsNot, 0xE11D48, 10, true};
+    cursor.watch = {ScreenRule::IsNot, 0xE11D48, 10, true};
     cursor.enabled = false;
     mark = markOf(cursor, config);
     CHECK(mark.segmented && mark.faded);
@@ -522,7 +531,7 @@ TEST(cursorStylesLookDifferent) {
     cursor.ownTiming = true;  // Quatre arcs : l'anneau s'ouvre sur les axes.
     CHECK_EQ(f.settled().at(ringX, original.h / 2), 0u);
 
-    cursor.color = {ColorRule::Is, 0xE11D48, 10, true};
+    cursor.watch = {ScreenRule::Is, 0xE11D48, 10, true};
     CHECK_EQ(f.settled().center(), opaque(0xE11D48));
 
     cursor.enabled = false;
@@ -664,6 +673,102 @@ TEST(theLogoTurnsRedWhileFilming) {
         CHECK_EQ(count(f.drawn(), red), 0);
         f.recorder = {};
         CHECK_EQ(count(f.drawn(), red), 0);
+    }
+}
+
+namespace {
+
+struct CropFixture {
+    Recorder actions;
+    TextEngine text{std::make_unique<testing::BlockText>()};
+    CropView view{text, actions};
+    Screen screen;
+    Config config;
+
+    explicit CropFixture(const Screen& s) : screen(s) {
+        Layer frozen;
+        frozen.resize(static_cast<int>(s.size.w), static_cast<int>(s.size.h));
+        view.open(std::move(frozen));
+    }
+    Metrics metrics() const { return {screen.size, screen.density, screen.fontScale}; }
+    Image drawn() {
+        Image image(screen.size);
+        const Strings strings(config.language);
+        Canvas canvas = image.canvas();
+        view.draw(canvas, metrics(), {true, false, false, true, config, strings});
+        return image;
+    }
+    void touch(TouchAction action, Point p) { view.touch({action, p, p}, metrics()); }
+    void drag(Point from, Point to) {
+        touch(TouchAction::Down, from);
+        touch(TouchAction::Move, from + (to - from) * 0.5f);
+        touch(TouchAction::Move, to);
+        touch(TouchAction::Up, to);
+    }
+};
+
+}  // namespace
+
+TEST(framingAButton) {
+    const Screen phone{{1080, 2408}, 3, 1, {}};
+    CropFixture f(phone);
+    const Image plain = f.drawn();
+    // Les deux boutons de la barre : Annuler à gauche, Valider à droite.
+    const Point cancel{300, 2408 - (48 + 14 + 23) * 3};
+    const Point confirm{780, 2408 - (48 + 14 + 23) * 3};
+    f.touch(TouchAction::Down, confirm);
+    f.touch(TouchAction::Up, confirm);
+    CHECK_EQ(f.actions.take(), "");  // Rien d'entouré : rien à valider.
+
+    f.drag({200, 500}, {560, 640});
+    CHECK(f.drawn().pixels != plain.pixels);
+    f.touch(TouchAction::Down, confirm);
+    f.touch(TouchAction::Up, confirm);
+    CHECK_EQ(f.actions.take(), "image");
+    CHECK_EQ(f.actions.pick.area.x, 200.f);
+    CHECK_EQ(f.actions.pick.area.y, 500.f);
+    CHECK_EQ(f.actions.pick.area.w, 360.f);
+    CHECK_EQ(f.actions.pick.area.h, 140.f);
+    CHECK(f.actions.pick.click == (Point{0.5f, 0.5f}));
+
+    f.drag({560, 640}, {600, 700});  // Un coin.
+    f.drag({400, 600}, {300, 560});  // Le point de clic.
+    f.drag({500, 520}, {520, 540});  // Le cadre entier.
+    f.touch(TouchAction::Down, confirm);
+    f.touch(TouchAction::Up, confirm);
+    f.actions.take();
+    CHECK_EQ(f.actions.pick.area.x, 220.f);
+    CHECK_EQ(f.actions.pick.area.y, 520.f);
+    CHECK_EQ(f.actions.pick.area.w, 400.f);
+    CHECK_EQ(f.actions.pick.area.h, 200.f);
+    CHECK(std::fabs(f.actions.pick.click.x - 0.25f) < 0.01f);
+    CHECK(std::fabs(f.actions.pick.click.y - 0.3f) < 0.01f);
+
+    f.touch(TouchAction::Down, cancel);
+    f.touch(TouchAction::Up, cancel);
+    CHECK_EQ(f.actions.take(), "annuler");
+}
+
+TEST(aTapAlreadyFrames) {
+    for (const Screen& screen : kScreens) {
+        CropFixture f(screen);
+        const Point at{screen.size.w * 0.5f, screen.size.h * 0.3f};
+        const Image plain = f.drawn();
+        f.touch(TouchAction::Down, at);
+        f.touch(TouchAction::Up, at);
+        CHECK(f.drawn().pixels != plain.pixels);
+        // Un trait minuscule reste une image assez grande pour être cherchée, et dans l'écran.
+        f.drag({screen.size.w - 2, 3}, {screen.size.w - 2 - 12 * screen.density, 4});
+        // « Valider », à droite dans la barre du bas, aux cotes de CropView.
+        const float u = std::min({screen.density, screen.size.w / 332, screen.size.h / (2.2f * 122)});
+        const float bar = std::min(420 * u, screen.size.w - 32 * u);
+        const Point confirm{screen.size.w / 2 + bar / 4, screen.size.h - (48 + 14 + 23) * u};
+        f.touch(TouchAction::Down, confirm);
+        f.touch(TouchAction::Up, confirm);
+        CHECK(f.actions.take().starts_with("image"));
+        const Rect area = f.actions.pick.area;
+        CHECK(area.w >= kMinPicture && area.h >= kMinPicture);
+        CHECK(area.x >= 0 && area.y >= 0 && area.right() <= screen.size.w && area.bottom() <= screen.size.h);
     }
 }
 

@@ -62,6 +62,7 @@ void visitGlobals(auto& file, auto& config) {
     file.choice("language", config.language, kLastLanguage);
     visitSetup(file, config);
     file.number("next_profile_id", config.nextProfileId, 1, kMaxProfileId);
+    file.number("next_image", config.nextImage, 1, kMaxCursorId);
     file.number("active_profile", config.activeProfile, 0, kMaxProfileId);
     file.number("general_profile", config.generalProfile, 0, kMaxProfileId);
     file.flag("check_updates", config.checkUpdates);
@@ -94,13 +95,18 @@ void visitCursor(auto& file, auto& cursor) {
     file.number("after_cursor", cursor.afterCursor, 0, kMaxCursorId);
     file.duration("after_delay", cursor.afterDelay, kMaxDurationMs);
     visitSpread(file, "after_delay", cursor.delaySpread);
-    file.choice("color_rule", cursor.color.rule, kLastColorRule);
-    file.color("color", cursor.color.rgb);
-    file.number("color_tolerance", cursor.color.tolerance, 0, 100);
-    file.flag("color_recheck", cursor.color.recheck);
-    file.flag("color_chosen", cursor.color.chosen);
-    file.flag("color_again", cursor.color.again);
-    file.duration("color_settle", cursor.color.settle, kMaxDurationMs);
+    file.choice("color_rule", cursor.watch.rule, kLastScreenRule);
+    file.color("color", cursor.watch.rgb);
+    file.number("color_tolerance", cursor.watch.tolerance, 0, 100);
+    file.flag("color_recheck", cursor.watch.recheck);
+    file.flag("color_chosen", cursor.watch.chosen);
+    file.flag("color_again", cursor.watch.again);
+    file.duration("color_settle", cursor.watch.settle, kMaxDurationMs);
+    file.choice("watch_target", cursor.watch.target, kLastTarget);
+    file.number("image", cursor.watch.image, 0, kMaxCursorId);
+    file.number("image_likeness", cursor.watch.likeness, kMinLikeness, 100);
+    file.fraction("image_click_x", cursor.watch.clickAt.x);
+    file.fraction("image_click_y", cursor.watch.clickAt.y);
     file.choice("method", cursor.method, kLastClickMethod);
     file.choice("motion", cursor.motion, kLastMotion);
     file.offset("swipe_x", cursor.swipeBy.x);
@@ -294,7 +300,7 @@ void readCursors(std::vector<Section>& sections, Setup& setup) {
         visitCursor(reader, cursor);
         // Fichier d'avant « color_chosen » : une couleur autre que le noir de départ a
         // forcément été choisie, et ne doit pas être remplacée.
-        if (!section.contains("color_chosen")) cursor.color.chosen = cursor.color.rgb != 0;
+        if (!section.contains("color_chosen")) cursor.watch.chosen = cursor.watch.rgb != 0;
     }
 }
 

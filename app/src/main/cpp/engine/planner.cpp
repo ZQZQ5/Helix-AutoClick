@@ -14,15 +14,18 @@ using namespace std::chrono_literals;
 constexpr Millis kMaxAutoPress{40};
 constexpr Millis kBriefGesture{150};
 // Plus long que l'intervalle entre deux captures, 1010 ms sous Android 11 (ScreenCapture.java).
-constexpr Millis kColorLifetime{1500};
+constexpr Millis kReadingLifetime{1500};
 
 Millis pressOf(const CursorPlan& plan) {
     if (plan.press > 0ms) return std::min(plan.press, kMaxGestureLength);
     return std::clamp(plan.interval / 2, Millis{1}, kMaxAutoPress);
 }
 
-bool colorFits(const ColorCondition& wanted, std::uint32_t rgb) {
-    return matches(rgb, wanted.rgb, wanted.tolerance) == (wanted.rule == ColorRule::Is);
+bool fits(const ScreenCondition& wanted, const ScreenSample& seen) {
+    const bool there = wanted.target == Target::Image
+                           ? seen.score * 100 >= static_cast<float>(wanted.likeness)
+                           : matches(seen.rgb, wanted.rgb, wanted.tolerance);
+    return there == (wanted.rule == ScreenRule::Is);
 }
 
 bool isFollower(const CursorPlan& plan) { return plan.after != 0; }
@@ -39,7 +42,7 @@ bool contains(const ClickPlan& plan, int id) {
 // condition peut cesser d'être vraie avec le temps, mais ne doit le devenir que sur un événement
 // (clic, réglage, relevé) : nextDue() et nextDirectDue() ne savent pas annoncer le reste.
 bool Planner::mayClick(const Progress& cursor, Time at) {
-    return !limitReached(cursor) && colorAllows(cursor, at);
+    return !limitReached(cursor) && screenAllows(cursor, at);
 }
 
 bool Planner::limitReached(const Progress& cursor) {
@@ -51,17 +54,22 @@ bool Planner::roundDone(const Progress& cursor) {
     return cursor.plan.inRounds() && cursor.done > 0 && cursor.done % cursor.plan.limit == 0;
 }
 
-bool Planner::colorAllows(const Progress& cursor, Time at) {
-    const ColorCondition& wanted = cursor.plan.color;
-    if (wanted.rule == ColorRule::Off) return true;
-    if (!cursor.color || at - cursor.color->at >= kColorLifetime) return false;
+bool Planner::screenAllows(const Progress& cursor, Time at) {
+    const ScreenCondition& wanted = cursor.plan.watch;
+    if (!wanted.active()) return true;
+    if (!cursor.reading || at - cursor.reading->at >= kReadingLifetime) return false;
     const bool lookAgain = wanted.recheck || roundDone(cursor);
     const bool clicked = cursor.lastClickEnd != Time::min();
     // Demandée trop tôt après le clic, l'image montre encore ce que l'appli va changer.
-    if (lookAgain && clicked && cursor.color->at <= cursor.lastClickEnd + Millis{wanted.settle.ms}) {
+    if (lookAgain && clicked && cursor.reading->at <= cursor.lastClickEnd + Millis{wanted.settle.ms}) {
         return false;
     }
-    return colorFits(wanted, cursor.color->rgb);
+    return fits(wanted, cursor.reading->seen);
+}
+
+Point Planner::spotOf(const Progress& cursor) {
+    return cursor.plan.watch.clicksOnImage() && cursor.reading ? cursor.reading->seen.at
+                                                               : cursor.plan.at;
 }
 
 // Un appui long demandé n'a pas d'équivalent en direct.
@@ -128,7 +136,10 @@ std::vector<Stroke> Planner::plan(Time now) {
     GestureBatch batch(maxStrokes_, briefGestures_ ? kBriefGesture : kMaxGestureLength);
     while (const auto pick = pickNext(batch, now)) {
         const CursorPlan& plan = pick->cursor->plan;
-        batch.add({plan.id, plan.at, pick->start, pressOf(plan), plan.swipe});
+        const Point spot = spotOf(*pick->cursor);
+        std::optional<Swipe> swipe = plan.swipe;
+        if (swipe) swipe->to = swipe->to + (spot - plan.at);  // Le glissement part de l'image.
+        batch.add({plan.id, spot, pick->start, pressOf(plan), swipe});
         place(*pick->cursor, now + pick->start);
     }
     return batch.take();
@@ -242,8 +253,11 @@ Planner::Progress Planner::added(const CursorPlan& plan, Time firstClick) {
 void Planner::adapt(Progress& cursor, const CursorPlan& plan, bool leaderPresent, Time now) {
     const CursorPlan previous = std::exchange(cursor.plan, plan);
     if (plan.inRounds() != previous.inRounds()) cursor.done = 0;  // Un autre décompte.
-    if (plan.at.x != previous.at.x || plan.at.y != previous.at.y) {
-        cursor.color.reset();
+    const bool otherTarget = plan.watch.target != previous.watch.target ||
+                             plan.watch.image != previous.watch.image ||
+                             !(plan.watch.clickAt == previous.watch.clickAt);
+    if (plan.at.x != previous.at.x || plan.at.y != previous.at.y || otherTarget) {
+        cursor.reading.reset();
         cursor.movedAt = now;
         cursor.fingerUntil = Time::min();  // Il y a peut-être un bouton à la nouvelle place.
     }
@@ -267,14 +281,14 @@ void Planner::adapt(Progress& cursor, const CursorPlan& plan, bool leaderPresent
     }
 }
 
-void Planner::setColors(const std::vector<ColorSample>& samples, Time capturedAt) {
-    for (const ColorSample& sample : samples) {
+void Planner::setSamples(const std::vector<ScreenSample>& samples, Time capturedAt) {
+    for (const ScreenSample& sample : samples) {
         apply(sample.cursorId, [&](Progress& cursor) {
-            const bool newer = !cursor.color || capturedAt >= cursor.color->at;
+            const bool newer = !cursor.reading || capturedAt >= cursor.reading->at;
             if (newer && capturedAt >= cursor.movedAt) {
-                cursor.color = Reading{sample.rgb, capturedAt};
+                cursor.reading = Reading{sample, capturedAt};
                 // Une série interrompue ne se termine pas plus tard : la suivante sera entière.
-                if (cursor.plan.inRounds() && !colorFits(cursor.plan.color, sample.rgb)) {
+                if (cursor.plan.inRounds() && !fits(cursor.plan.watch, sample)) {
                     cursor.done = 0;
                 }
             }

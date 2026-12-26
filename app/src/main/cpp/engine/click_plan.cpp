@@ -38,7 +38,7 @@ ClickPlan makePlan(const Config& config, Size screen) {
         entry.after = cursor.trigger == Trigger::AfterCursor ? cursor.afterCursor : 0;
         std::tie(entry.afterDelay, entry.afterDelayUpTo) =
             bounds(cursor.afterDelay, cursor.delaySpread);
-        entry.color = cursor.color;
+        entry.watch = cursor.watch;
         entry.method = cursor.method;
         if (cursor.swipes()) {
             entry.method = ClickMethod::Finger;  // Un bouton ne sait pas glisser.

@@ -295,8 +295,15 @@ void watchCaptured(JNIEnv* env, jclass, jobject bitmap, jlong requestedAtNanos) 
     if (!locked.isRgba()) return;
     // System.nanoTime() et steady_clock lisent la même horloge : CLOCK_MONOTONIC.
     const std::chrono::nanoseconds requestedAt{requestedAtNanos};
+#ifndef NDEBUG
+    const auto start = std::chrono::steady_clock::now();
+#endif
     gApp->watchCaptured(screenImage(locked),
                         App::Time{std::chrono::duration_cast<App::Time::duration>(requestedAt)});
+#ifndef NDEBUG
+    const std::chrono::duration<double, std::milli> took = std::chrono::steady_clock::now() - start;
+    __android_log_print(ANDROID_LOG_DEBUG, "HelixCapture", "lue en %.1f ms", took.count());
+#endif
 }
 
 void pickCaptured(JNIEnv* env, jclass, jobject bitmap) {

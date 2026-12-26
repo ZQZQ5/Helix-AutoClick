@@ -25,6 +25,8 @@ private:
     void addTiming(std::vector<Row>& rows, const Cursor& cursor, const UiState& state);
     void addMotion(std::vector<Row>& rows, const Cursor& cursor, const UiState& state);
     void addMethod(std::vector<Row>& rows, const Cursor& cursor, const UiState& state);
+    void addWatch(std::vector<Row>& rows, const Cursor& cursor, const UiState& state);
+    void addImage(std::vector<Row>& rows, const Cursor& cursor, const UiState& state);
     void addColor(std::vector<Row>& rows, const Cursor& cursor, const UiState& state);
     void addAppearance(std::vector<Row>& rows, const Cursor& cursor, const UiState& state);
 

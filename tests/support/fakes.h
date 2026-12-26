@@ -41,6 +41,10 @@ struct NoActions : Actions {
     void takeScreenshot() override {}
     void toggleRecording() override {}
     void togglePause() override {}
+    void addImageCursor() override {}
+    void chooseImage(int) override {}
+    void closeImagePicker(std::optional<ImagePick>) override {}
+    void testImage(int) override {}
     void openMenu() override {}
     void openToolMenu(Tool) override {}
     void openCursorMenu(int) override {}

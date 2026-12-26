@@ -25,7 +25,7 @@ import java.io.IOException;
 @TargetApi(30)
 final class ScreenCapture {
     // Android refuse deux demandes trop proches : 1 s sous Android 11, 333 ms ensuite.
-    // kColorLifetime, dans planner.cpp, doit rester plus long.
+    // kReadingLifetime, dans planner.cpp, doit rester plus long.
     private static final long INTERVAL_MS = Build.VERSION.SDK_INT >= 31 ? 340 : 1010;
     private static final long TOO_SOON_RETRY_MS = 40;
     private static final long FAILURE_RETRY_MS = 1500;  // Écran qui tourne ou qui s'éteint.

@@ -18,7 +18,9 @@ std::string summary(const Cursor& cursor, const UiState& state) {
         const bool active = config.find(cursor.afterCursor)->enabled;
         return t(active ? Text::SummaryAfter : Text::SummaryLeaderOff, std::to_string(leader));
     }
-    if (cursor.color.rule != ColorRule::Off) return t(Text::SummaryColor);
+    if (cursor.watch.active()) {
+        return t(cursor.watch.seeksImage() ? Text::SummaryImage : Text::SummaryColor);
+    }
     const Timing& timing = config.timingOf(cursor);
     return t.wait(timing.interval, timing.intervalSpread);
 }
@@ -52,6 +54,11 @@ void ClickerPage::addCursors(std::vector<Row>& rows, const UiState& state) {
     Row add = button(t(Text::AddCursor), [this] { actions_.addCursor(); });
     add.enabled = config.cursors.size() < kMaxCursors;
     rows.push_back(std::move(add));
+    if (state.canCapture) {
+        Row image = button(t(Text::AddImage), [this] { actions_.addImageCursor(); });
+        image.enabled = config.cursors.size() < kMaxCursors;
+        rows.push_back(std::move(image));
+    }
 }
 
 void ClickerPage::addYourFinger(std::vector<Row>& rows, const UiState& state) {

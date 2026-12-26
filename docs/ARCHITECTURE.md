@@ -31,7 +31,7 @@ Un module ne dépend que de ceux qui sont au-dessus de lui dans ce tableau.
   suivante demande une image de l'écran d'après le dernier clic, et une série interrompue repart de
   zéro. Un tel curseur n'a donc jamais fini.
 - **Une image prise juste après un clic ment** : l'appli n'a pas encore réagi. `Planner::colorAllows()`
-  ne croit que celles demandées `ColorCondition::settle` après la fin du clic. `TargetActivity`, dans les
+  ne croit que celles demandées `ScreenCondition::settle` après la fin du clic. `TargetActivity`, dans les
   versions d'essai, mesure les clics en double sur un vrai téléphone.
 - **On sait quand l'utilisateur pose un doigt, jamais quand il le lève** : Android ne le dit pas.
   La pause au toucher se termine donc par un délai.
@@ -174,3 +174,20 @@ version installée. La même section devient le texte de la release.
 
 `App::announce()` montre un message dans `BannerView`, sa propre fenêtre (`kBannerSurface`), jamais
 touchable. Elle s'efface pendant une capture, et tant qu'un curseur en marche lit une couleur dessous.
+
+## Recherche d'image
+
+- `ScreenCondition` dit ce qu'un curseur attend à l'écran : une couleur (`ColorWatch`) ou une image
+  (`ImageWatch`). Les deux rendent un `ScreenSample` ; `Planner::screenAllows()` en décide, et
+  `Planner::spotOf()` dit où cliquer.
+- `engine/image_search` compare d'abord l'écran et l'image réduits, à la clarté seule et partout, puis
+  examine les meilleurs endroits en couleur, de plus en plus près. Même taille seulement. `tests/test_image`
+  mesure la vitesse et les images manquées : à relire avant de toucher aux constantes du début du fichier.
+- Un cadre dépasse presque toujours du bouton : `Pattern` compare l'image entière, et aussi son cœur sans
+  le bord, sauf si ce cœur est uni.
+- Un nouveau curseur n'est créé qu'une fois l'image validée : ajouter une fenêtre juste avant une capture
+  ferait reposer le menu, et l'ancien se verrait dessus (voir aussi `OverlayWindows.hideReplaced`).
+- `ui/crop_view` fait entourer l'image sur l'écran figé. `app/picture_store` la range dans un fichier à côté
+  des réglages, sous un numéro qui ne resservira pas, et supprime celles dont plus rien ne se sert.
+- Pendant la recherche, les curseurs s'effacent : ils couvriraient ce qu'on cherche. Un endroit sous le
+  panneau n'est jamais cliqué.

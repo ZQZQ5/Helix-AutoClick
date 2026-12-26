@@ -18,6 +18,7 @@ constexpr float kTrack = 4;
 constexpr float kKnob = 8;
 constexpr float kSwatch = 12;  // Rayon.
 constexpr float kPreview = 88;
+constexpr float kPictureHeight = 112;  // Au plus.
 constexpr float kButton = 46;
 constexpr float kSwitchZone = 72;  // Interrupteur d'un SwitchLink, marge comprise.
 constexpr float kMark = 36;  // Place d'une marque de curseur devant le libellé.
@@ -132,6 +133,16 @@ void place(TextEngine& text, const Column& card, PlacedRow& placed, float y) {
             placed.rect.h = kPreview * u;
             placed.control = {inner.x, y + 14 * u, inner.w, (kPreview - 28) * u};
             break;
+        case Kind::Picture: {
+            // Entière, sans jamais être agrandie : à l'écran, elle a cette taille-là.
+            const Size size{static_cast<float>(row.picture->width),
+                            static_cast<float>(row.picture->height)};
+            const float scale = std::min({1.f, inner.w / size.w, kPictureHeight * u / size.h});
+            const Size shown{size.w * scale, size.h * scale};
+            placed.control = {inner.x + (inner.w - shown.w) / 2, y + 14 * u, shown.w, shown.h};
+            placed.rect.h = shown.h + 28 * u;
+            break;
+        }
         case Kind::Button:
             placed.rect.h = (kButton + 18) * u;
             placed.control = {inner.x, y + 8 * u, inner.w, kButton * u};
@@ -305,6 +316,19 @@ void drawPreview(const Painter& p, const PlacedRow& placed) {
             Align::Right);
 }
 
+void drawPicture(const Painter& p, const PlacedRow& placed) {
+    const Row& row = placed.row;
+    const Rect& r = placed.control;
+    const float radius = std::min(theme::kRadiusMd * p.u, std::min(r.w, r.h) / 4);
+    p.canvas.picture(row.picture->pixels.data(), row.picture->width, row.picture->height, r, radius);
+    p.canvas.roundRectOutline(r, radius, hairline(p.u), theme::kWhite.fade(0.2f));
+    if (!row.showsClick) return;
+    const Point at{r.x + row.clickAt.x * r.w, r.y + row.clickAt.y * r.h};
+    p.canvas.ring(at, 9 * p.u, 4 * p.u, theme::kBackground.fade(0.7f));
+    p.canvas.ring(at, 9 * p.u, 2 * p.u, theme::kWhite);
+    p.canvas.circle(at, 2.8f * p.u, theme::kBlueHigh);
+}
+
 // Sans rouge dans la palette du site, le second appui passe au blanc : impossible à confondre.
 void drawButton(const Painter& p, const PlacedRow& placed, const RowLook& look) {
     const Row& row = placed.row;
@@ -368,6 +392,7 @@ void drawRow(const Painter& p, const PlacedRow& placed, const RowLook& look) {
         case Kind::Slider: drawSlider(p, placed, look.pressed >= 0); break;
         case Kind::Palette: drawPalette(p, placed, look.pressed); break;
         case Kind::Preview: drawPreview(p, placed); break;
+        case Kind::Picture: drawPicture(p, placed); break;
         case Kind::Button: drawButton(p, placed, look); break;
     }
 }

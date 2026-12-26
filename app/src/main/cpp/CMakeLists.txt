@@ -16,6 +16,7 @@ add_library(helix_core STATIC
     app/app.cpp
     app/click_feedback.cpp
     app/panel_dock.cpp
+    app/picture_store.cpp
     app/placement.cpp
     ${CMAKE_CURRENT_BINARY_DIR}/changelog_text.cpp
     core/changelog.cpp
@@ -23,6 +24,7 @@ add_library(helix_core STATIC
     core/config_store.cpp
     core/duration.cpp
     core/pauses.cpp
+    core/picture.cpp
     core/update_flow.cpp
     core/version.cpp
     core/video_plan.cpp
@@ -30,6 +32,8 @@ add_library(helix_core STATIC
     engine/click_plan.cpp
     engine/color_watch.cpp
     engine/gesture_batch.cpp
+    engine/image_search.cpp
+    engine/image_watch.cpp
     engine/planner.cpp
     engine/planner_direct.cpp
     engine/swipe_path.cpp
@@ -37,6 +41,7 @@ add_library(helix_core STATIC
     gfx/text.cpp
     i18n/strings.cpp
     ui/banner_view.cpp
+    ui/crop_view.cpp
     ui/cursor_mark.cpp
     ui/cursor_view.cpp
     ui/home_view.cpp

@@ -5,6 +5,7 @@
 
 #include "core/config.h"
 #include "core/geometry.h"
+#include "core/picture.h"
 #include "core/update_flow.h"
 #include "gfx/text.h"
 #include "i18n/strings.h"
@@ -49,6 +50,15 @@ struct RecorderState {
     bool paused() const { return stage == Stage::Paused; }
 };
 
+// Les images que cherchent les curseurs.
+class Pictures {
+public:
+    virtual const Picture* find(int id) const = 0;  // Nul si elle a disparu.
+
+protected:
+    ~Pictures() = default;
+};
+
 // Ce que les vues affichent. Elles ne modifient rien : elles passent par Actions.
 struct UiState {
     bool serviceReady = false;
@@ -67,6 +77,13 @@ struct UiState {
     const AppInfo* app = nullptr;
     bool canRecord = false;  // Filmer l'écran : Android 10 ou plus récent.
     RecorderState recorder{};
+    const Pictures* pictures = nullptr;
+};
+
+// Ce que l'utilisateur a entouré sur l'écran figé.
+struct ImagePick {
+    Rect area;    // En pixels d'écran, entiers.
+    Point click;  // Où cliquer, en fraction de cette zone.
 };
 
 // Le nom d'un outil, partout le même.
@@ -110,6 +127,11 @@ public:
     virtual void openColorPicker(int id) = 0;
     // Vide : annulé, la couleur ne change pas.
     virtual void closeColorPicker(std::optional<std::uint32_t> rgb) = 0;
+    // Un nouveau curseur, qui cliquera sur une image à entourer tout de suite.
+    virtual void addImageCursor() = 0;
+    virtual void chooseImage(int id) = 0;  // L'image d'un curseur, à entourer sur l'écran figé.
+    virtual void closeImagePicker(std::optional<ImagePick> pick) = 0;  // Vide : annulé.
+    virtual void testImage(int id) = 0;  // Cherche tout de suite son image, et dit si elle y est.
 
     // Capture et vidéo
     virtual void takeScreenshot() = 0;

@@ -68,7 +68,7 @@ void drawNumber(Canvas& canvas, TextEngine& text, Point center, float reach, flo
 CursorMark markOf(const Cursor& cursor, const Config& config) {
     CursorMark mark;
     mark.ring = cursor.tint != 0 ? Color::hex(cursor.tint) : theme::kWhite;
-    mark.dot = cursor.color.rule != ColorRule::Off ? Color::hex(cursor.color.rgb) : theme::kBlue;
+    mark.dot = cursor.watch.rule != ScreenRule::Off ? Color::hex(cursor.watch.rgb) : theme::kBlue;
     mark.segmented = cursor.customised();
     mark.faded = !cursor.enabled;
     mark.number = config.cursors.size() > 1 ? config.numberOf(cursor.id) : 0;

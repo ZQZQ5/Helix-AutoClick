@@ -8,20 +8,16 @@
 
 #include "core/config.h"
 #include "engine/click_plan.h"
+#include "engine/screen_image.h"
 
 namespace helix {
 
-// Une capture d'écran RGBA 8888, valable le temps de l'appel.
-struct ScreenImage {
-    const void* pixels = nullptr;
-    int width = 0;
-    int height = 0;
-    std::size_t stride = 0;  // En octets.
-};
-
-struct ColorSample {
+// Ce qu'une capture montre à un curseur : une couleur, ou la meilleure ressemblance avec son image.
+struct ScreenSample {
     int cursorId = 0;
     std::uint32_t rgb = 0;
+    float score = 0;  // De 0 à 1.
+    Point at{};       // Où cliquer sur cette image, en pixels d'écran.
 };
 
 // Écart maximal par composante, comparé à la tolérance.
@@ -37,7 +33,7 @@ public:
     // `screen` : l'écran pour lequel les positions du plan ont été calculées.
     void setPlan(const ClickPlan& plan, Size screen);
     // Vide si l'image n'a pas la taille de cet écran : elle date d'avant ou d'après une rotation.
-    std::vector<ColorSample> sample(const ScreenImage& image) const;
+    std::vector<ScreenSample> sample(const ScreenImage& image) const;
 
 private:
     struct Watched {
