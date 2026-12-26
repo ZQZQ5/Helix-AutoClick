@@ -60,11 +60,10 @@ namespace helix {
       "When off, the cursors are hidden and nothing clicks.")                                     \
     /* Sur les cartes de l'écran principal. */                                                    \
     X(InProgress, "En cours", "Running")                                                          \
-    X(FrameRateValue, "{} images/s", "{} fps")                                                    \
-    X(WithoutSound, "Sans son", "No sound")                                                       \
-    X(WithAppSound, "Son des applis", "App sound")                                                \
-    X(WithMicrophone, "Avec le micro", "With the mic")                                            \
-    X(Lossless, "Sans perte", "Lossless")                                                         \
+    X(CaptureShort, "Capture", "Capture")                                                         \
+    X(RecorderShort, "Vidéo", "Video")                                                            \
+    X(ToolOn, "Activé", "On")                                                                     \
+    X(ToolOff, "Éteint", "Off")                                                                   \
     X(NeedsAndroid, "Android {} ou plus", "Android {} or later")                                  \
     X(CaptureNote,                                                                                \
       "Chaque pixel de l'écran, sans perte ni Helix dessus. L'image va dans l'album Helix de "    \

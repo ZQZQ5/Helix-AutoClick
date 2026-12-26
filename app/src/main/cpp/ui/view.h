@@ -15,6 +15,8 @@ enum class TouchAction { Down, Move, Up, Cancel };
 
 // Au-delà, un appui devient un glissement. En dp d'écran, quelle que soit l'échelle de la vue.
 inline constexpr float kDragSlop = 8;
+// Au-delà, un appui est maintenu : il ouvre des réglages.
+inline constexpr float kHoldSeconds = 0.45f;
 
 struct TouchEvent {
     TouchAction action;

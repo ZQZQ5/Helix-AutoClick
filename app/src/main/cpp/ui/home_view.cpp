@@ -34,7 +34,6 @@ constexpr char kAppName[] = "Helix";
 // Tailles et interlignes du texte.
 constexpr float kTitle = 18;
 constexpr float kHeadline = 36;
-constexpr float kSmallHeadline = 27;  // Au-dessus des cartes, en hauteur.
 constexpr float kHeadlineLeading = 39.f / 36;  // En fraction de la taille.
 constexpr float kLead = 15.5f;
 constexpr float kLeadLeading = 24;
@@ -181,10 +180,9 @@ HomeView::Layout HomeView::layoutTools(const Metrics& metrics, const UiState& st
         wide ? clampSafe(room * 0.36f, 230 * u, 360 * u) : std::min(room, kMaxContent * u);
     const float columnX = wide ? padL : padL + (room - columnW) / 2;
 
-    float y = placeHeader(l, metrics, columnX, columnX + columnW) + 6 * u;
-    if (words > 0) {
-        y += placeHeadline(l, state, wide ? kHeadline : kSmallHeadline, y, columnW) + kGap * u;
-    }
+    // En hauteur, les cartes disent tout. À côté d'elles, en largeur, il reste de la place.
+    float y = placeHeader(l, metrics, columnX, columnX + columnW) + 10 * u;
+    if (words > 0 && wide) y += placeHeadline(l, state, kHeadline, y, columnW) + kGap * u;
     if (words > 1 && wide) {
         l.leadTop = y - 2 * u;
         y += placeLead(l, state, columnW) + kGap * u;
@@ -263,9 +261,7 @@ bool HomeView::draw(Canvas& canvas, const Metrics& metrics, const UiState& state
 
     bool moving = switch_.moving() || language_.moving();
     if (state.serviceReady) {
-        const ToolGrid::Target card =
-            pressed_.button == Button::Card ? pressed_.card : ToolGrid::Target{};
-        moving = grid_.draw(p, l.tools, card, state, dt) || moving;
+        moving = grid_.draw(p, l.tools, pressed_.tool, heldFor_ / kHoldSeconds, state, dt) || moving;
         drawBar(p, l, state);
     } else {
         drawAuthorize(canvas, l, state.strings);
@@ -276,7 +272,15 @@ bool HomeView::draw(Canvas& canvas, const Metrics& metrics, const UiState& state
         drawUpdate(p, l, state);
     }
     if (announced) moving = announce_.draw(canvas, metrics, insets_, state, dt) || moving;
-    return moving;
+    if (!pressed_.tool) return moving;
+
+    heldFor_ += dt;
+    if (heldFor_ >= kHoldSeconds) {
+        const Tool tool = *pressed_.tool;
+        pressed_ = {};  // Le doigt qui se lèvera ne doit plus rien basculer.
+        actions_.openToolMenu(tool);  // En dernier : peut modifier ce que `state` désigne.
+    }
+    return true;
 }
 
 void HomeView::drawWords(Canvas& canvas, const Layout& l, const UiState& state) {
@@ -432,9 +436,7 @@ HomeView::Target HomeView::hit(Point p, const Layout& l) const {
     if (l.help.contains(p)) return {Button::Help};
     if (l.gear.contains(p)) return {Button::Settings};
     if (l.bar.contains(p)) return {Button::Toggle};
-    if (const ToolGrid::Target card = ToolGrid::hit(l.tools, p); card.tool) {
-        return {Button::Card, card};
-    }
+    if (const std::optional<Tool> tool = ToolGrid::hit(l.tools, p)) return {Button::Card, tool};
     if (l.languagesTouch.contains(p)) {
         return {p.x < l.languages.center().x ? Button::French : Button::English};
     }
@@ -449,7 +451,10 @@ void HomeView::touch(const TouchEvent& event, const Metrics& metrics, const UiSt
     }
     const Target under = hit(event.local, layout(metrics, state));
     switch (event.action) {
-        case TouchAction::Down: pressed_ = under; break;
+        case TouchAction::Down:
+            pressed_ = under;
+            heldFor_ = 0;
+            break;
         case TouchAction::Move:
             if (under != pressed_) pressed_ = {};
             break;
@@ -475,9 +480,9 @@ void HomeView::act(const Target& target, const UiState& state) {
             if (!UpdateProgress::visible(*state.update)) actions_.installUpdate();
             break;
         case Button::Card: {
-            const Tool tool = *target.card.tool;
+            const Tool tool = *target.tool;
             // Sur un Android trop ancien, il n'y a rien à allumer : la page dit pourquoi.
-            if (target.card.settings || !ToolGrid::supports(state, tool)) {
+            if (!ToolGrid::supports(state, tool)) {
                 actions_.openToolMenu(tool);
                 break;
             }

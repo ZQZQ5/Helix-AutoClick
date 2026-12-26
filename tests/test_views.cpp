@@ -716,10 +716,8 @@ TEST(homeButtonsOnEveryScreen) {
             HomeFixture f(screen, language);
             f.drawn();
             const auto ready = f.zones();
-            CHECK_EQ(ready.size(), 9u);
-            for (const std::string tool : {"clicker", "capture", "recorder"}) {
-                CHECK(ready.contains(tool) && ready.contains("réglages " + tool));
-            }
+            CHECK_EQ(ready.size(), 6u);
+            for (const char* tool : {"clicker", "capture", "recorder"}) CHECK(ready.contains(tool));
             CHECK(ready.contains("overlay"));
             CHECK(ready.contains("menu"));
             CHECK(ready.contains(other(language)));
@@ -753,6 +751,32 @@ TEST(homeChoosesTheTools) {
     CHECK_EQ(f.tap(zones.at("capture").center()), "réglages capture");
     CHECK_EQ(f.tap(zones.at("recorder").center()), "réglages recorder");
     CHECK_EQ(f.tap(zones.at("clicker").center()), "clicker");
+}
+
+TEST(holdingACardOpensItsSettings) {
+    HomeFixture f(kScreens[0], Language::French);
+    const Point card = f.zones().at("recorder").center();
+    Image image(f.screen.size);
+    f.touch(TouchAction::Down, card);
+    int frames = 0;
+    while (f.actions.calls.empty() && frames < 200) {
+        CHECK(f.draw(image));  // Il faut redessiner tant que le doigt attend.
+        ++frames;
+    }
+    CHECK_EQ(f.actions.take(), "réglages recorder");
+    const float seconds = static_cast<float>(frames) * kFrame;
+    CHECK(seconds > 0.35f && seconds < 0.6f);
+    f.touch(TouchAction::Up, card);
+    CHECK_EQ(f.actions.take(), "");  // Sans l'éteindre au passage.
+    CHECK(!f.draw(image));
+
+    // Un doigt qui glisse ailleurs n'ouvre rien.
+    f.touch(TouchAction::Down, card);
+    f.draw(image);
+    f.touch(TouchAction::Move, {2, 2});
+    for (int i = 0; i < 60; ++i) f.draw(image);
+    f.touch(TouchAction::Up, {2, 2});
+    CHECK_EQ(f.actions.take(), "");
 }
 
 // En haut à gauche l'autoclick, en haut à droite la vidéo, en cartes plus hautes que larges.
@@ -928,7 +952,7 @@ TEST(updateLineReplacesTheClosedAnnouncement) {
             f.dismissed();
             f.drawn();
             Names ready{"install", "menu", other(language), "overlay", "clicker", "capture",
-                        "recorder", "réglages clicker", "réglages capture", "réglages recorder"};
+                        "recorder"};
             std::sort(ready.begin(), ready.end());
             CHECK(names(f.zones()) == ready);
             f.service = false;

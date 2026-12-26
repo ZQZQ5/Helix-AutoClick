@@ -9,7 +9,6 @@ namespace {
 constexpr float kWindow = 48;  // Le curseur visible est plus petit, cette zone sert à l'attraper.
 constexpr float kHoldRadius = 21;
 
-constexpr float kHoldSeconds = 0.45f;
 constexpr float kHoldShownAfter = 0.1f;  // Un appui bref ne fait pas clignoter l'anneau.
 
 void drawPulse(Canvas& canvas, Point center, float u, float strength) {

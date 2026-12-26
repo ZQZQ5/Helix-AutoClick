@@ -1,5 +1,11 @@
 # Journal des modifications
 
+## 0.0.8 — 26 décembre 2026
+
+### Changé
+- **Écran principal plus sobre** : tout en noir et blanc, une grande icône par outil, son nom et son
+  état. Un appui sur une carte l'allume ou l'éteint, un appui long ouvre ses réglages.
+
 ## 0.0.7 — 26 décembre 2026
 
 ### Nouveau

@@ -9,8 +9,6 @@ void gear(Canvas& canvas, Point center, float s, Color c);
 void cross(Canvas& canvas, Point center, float s, Color c);
 void check(Canvas& canvas, Point center, float s, Color c);
 void camera(Canvas& canvas, Point center, float s, Color c);
-// Un curseur d'autoclick, en petit.
-void clicker(Canvas& canvas, Point center, float s, Color c);
 void record(Canvas& canvas, Point center, float s, Color ring, Color dot);
 void arrowDown(Canvas& canvas, Point center, float s, Color c);
 void backspace(Canvas& canvas, Point center, float s, Color c);

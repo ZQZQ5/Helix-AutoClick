@@ -2,8 +2,6 @@
 
 #include <span>
 
-#include "ui/icons.h"
-
 namespace helix {
 namespace {
 
@@ -12,14 +10,22 @@ constexpr float kGap = 12;
 constexpr float kShortest = 124;    // En dessous, mieux vaut moins de lignes.
 constexpr float kWidest = 220;
 constexpr float kTallest = 1.35f;   // En fraction de la largeur.
-constexpr float kFullWidth = 140;   // Une carte plus petite réduit son contenu.
-constexpr float kFullHeight = 118;
-constexpr float kSmallestScale = 0.62f;
-constexpr float kPad = 14;
-constexpr float kIconBox = 40;
+constexpr float kFullWidth = 132;   // Une carte plus petite réduit son contenu.
+constexpr float kFullHeight = 146;
+constexpr float kSmallestScale = 0.6f;
+
+// Le contenu, empilé et centré.
+constexpr float kIcon = 52;
+constexpr float kIconGap = 17;
 constexpr float kName = 22;    // Hauteur de ligne.
-constexpr float kDetail = 18;  // Idem.
-constexpr float kGearTouch = 46;
+constexpr float kStatus = 20;  // Idem.
+constexpr float kDot = 3;      // Rayon.
+constexpr float kDotGap = 7;
+constexpr float kStroke = 2.4f;
+
+constexpr Color kLitLine = Color::hex(0x3A3A40);
+constexpr Color kAsleep = Color::hex(0x85858E);  // Éteint, mais encore lisible sur le noir.
+constexpr Color kAsleepDot = Color::hex(0x52525B);
 
 struct Shape {
     int columns;
@@ -28,6 +34,13 @@ struct Shape {
 // Du plus complet au plus serré.
 constexpr Shape kTall[] = {{2, 3}, {2, 2}, {3, 1}};
 constexpr Shape kWide[] = {{3, 2}, {3, 1}};
+
+// En un mot : les cartes sont étroites.
+Text shortName(Tool tool) {
+    return tool == Tool::Capture    ? Text::CaptureShort
+           : tool == Tool::Recorder ? Text::RecorderShort
+                                    : Text::Clicker;
+}
 
 }  // namespace
 
@@ -54,21 +67,17 @@ ToolGrid::Layout ToolGrid::place(Rect area, float u, bool wide) {
                      area.y + static_cast<float>(i / shape.columns) * (card.h + gap), card.w,
                      card.h};
         const auto index = static_cast<std::size_t>(i);
-        if (index < kTools.size()) {
-            next.tool = kTools[index];
-            const float touch = std::min({kGearTouch * u, card.w / 2, card.h / 2});
-            next.settings = {next.rect.right() - touch, next.rect.bottom() - touch, touch, touch};
-        }
+        if (index < kTools.size()) next.tool = kTools[index];
         l.cards.push_back(next);
     }
     return l;
 }
 
-ToolGrid::Target ToolGrid::hit(const Layout& layout, Point p) {
+std::optional<Tool> ToolGrid::hit(const Layout& layout, Point p) {
     for (const Card& card : layout.cards) {
-        if (card.tool && card.rect.contains(p)) return {card.tool, card.settings.contains(p)};
+        if (card.rect.contains(p)) return card.tool;
     }
-    return {};
+    return std::nullopt;
 }
 
 bool ToolGrid::supports(const UiState& state, Tool tool) {
@@ -80,7 +89,7 @@ bool ToolGrid::supports(const UiState& state, Tool tool) {
     return true;
 }
 
-bool ToolGrid::draw(const Painter& p, const Layout& layout, const Target& pressed,
+bool ToolGrid::draw(const Painter& p, const Layout& layout, std::optional<Tool> pressed, float held,
                     const UiState& state, float dt) {
     bool moving = false;
     for (std::size_t i = 0; i < kTools.size(); ++i) {
@@ -97,101 +106,93 @@ bool ToolGrid::draw(const Painter& p, const Layout& layout, const Target& presse
     const Painter inside{p.canvas, p.text, p.u * layout.scale, p.su * layout.scale};
     for (const Card& card : layout.cards) {
         if (card.tool) {
-            drawCard(inside, card, pressed, state);
+            const float glow = card.tool == pressed ? 0.35f + 0.65f * std::min(held, 1.f) : 0.f;
+            drawCard(inside, card, glow, state);
         } else {
-            drawEmpty(p, card.rect);
+            p.canvas.roundRectOutline(card.rect, theme::kRadiusXl * p.u, hairline(p.u),
+                                      theme::kSurface2);
         }
     }
     return moving;
 }
 
-// Une trame de points, comme sur le site : la place est prise, mais rien n'y est encore.
-void ToolGrid::drawEmpty(const Painter& p, Rect card) {
-    p.canvas.dotGrid(card.inset(8 * p.u), 12 * p.u, p.u, theme::kWhite.fade(0.07f));
-    p.canvas.roundRectOutline(card, theme::kRadiusXl * p.u, hairline(p.u), theme::kLine);
-}
-
-std::array<ToolGrid::Detail, 2> ToolGrid::details(Tool tool, const UiState& state) {
+ToolGrid::Status ToolGrid::statusOf(Tool tool, const UiState& state) {
     const Strings& t = state.strings;
-    const Config& config = state.config;
     if (!supports(state, tool)) {
-        return {Detail{t(Text::NeedsAndroid, tool == Tool::Capture ? "11" : "10")}, Detail{}};
+        return {t(Text::NeedsAndroid, tool == Tool::Capture ? "11" : "10"), kAsleepDot};
     }
-    switch (tool) {
-        case Tool::Capture: return {Detail{"PNG"}, Detail{t(Text::Lossless)}};
-        case Tool::Recorder: {
-            const Text sound = config.recording.sound == Sound::Apps         ? Text::WithAppSound
-                               : config.recording.sound == Sound::Microphone ? Text::WithMicrophone
-                                                                             : Text::WithoutSound;
-            const Detail rate = state.recorder.recording()
-                                    ? Detail{t(Text::InProgress), theme::kRed}
-                                    : Detail{t(Text::FrameRateValue,
-                                               config.recording.smooth ? "60" : "30")};
-            return {rate, Detail{t(sound)}};
-        }
-        case Tool::Clicker: break;
+    if (!state.config.tools.uses(tool)) return {t(Text::ToolOff), kAsleepDot};
+    if (tool == Tool::Clicker && state.running) return {t(Text::InProgress), theme::kBlueHigh};
+    if (tool == Tool::Recorder && state.recorder.recording()) {
+        return {t(Text::InProgress), theme::kRed};
     }
-    const std::size_t cursors = config.cursors.size();
-    const Detail count = state.running
-                             ? Detail{t(Text::InProgress), theme::kBlueHigh}
-                             : Detail{cursors == 1 ? std::string(t(Text::OneCursor))
-                                                   : t(Text::ManyCursors, std::to_string(cursors))};
-    return {count, Detail{t.wait(config.timing.interval, config.timing.intervalSpread)}};
+    return {t(Text::ToolOn), theme::kGreen};
 }
 
-void ToolGrid::drawCard(const Painter& p, const Card& card, const Target& pressed,
+// Au trait, dans un carré de kIcon. `s` : pixels par dp.
+void ToolGrid::drawIcon(Canvas& canvas, Tool tool, Point center, float s, Color ink, float on) {
+    const float half = kIcon / 2 - kStroke / 2;
+    switch (tool) {
+        case Tool::Clicker:
+            canvas.ring(center, half * s, kStroke * s, ink);
+            canvas.circle(center, 7 * s, ink);
+            break;
+        case Tool::Recorder:
+            canvas.ring(center, half * s, kStroke * s, ink);
+            canvas.circle(center, 13 * s, mix(mix(kAsleep, theme::kRed, 0.55f), theme::kRed, on));
+            break;
+        case Tool::Capture: {
+            // Les quatre coins d'un viseur.
+            const float side = half - 1;
+            constexpr float kArm = 11;
+            for (const float x : {-1.f, 1.f}) {
+                for (const float y : {-1.f, 1.f}) {
+                    const Point corner = center + Point{x * side, y * side} * s;
+                    canvas.line(corner, corner - Point{x * kArm, 0} * s, kStroke * s, ink);
+                    canvas.line(corner, corner - Point{0, y * kArm} * s, kStroke * s, ink);
+                }
+            }
+            canvas.ring(center, 9 * s, kStroke * s, ink);
+            break;
+        }
+    }
+}
+
+void ToolGrid::drawCard(const Painter& p, const Card& card, float glow,
                         const UiState& state) const {
     const Tool tool = *card.tool;
     const auto index = static_cast<std::size_t>(
         std::find(kTools.begin(), kTools.end(), tool) - kTools.begin());
     const float on = on_[index].value();
-    const float ink = supports(state, tool) ? 1.f : 0.45f;
     const float u = p.u;
     const Rect& r = card.rect;
-    const bool held = pressed.tool == tool && !pressed.settings;
 
-    const Color rest = held ? theme::kSurface2 : theme::kSurface;
-    p.framed(r, theme::kRadiusXl, mix(rest, mix(rest, theme::kBlue, 0.13f), on),
-             mix(theme::kLineStrong, theme::kBlue, on));
+    const Color fill = mix(theme::kBackground, theme::kSurface, on);
+    p.framed(r, theme::kRadiusXl, mix(fill, theme::kSurface3, glow),
+             mix(mix(theme::kLine, kLitLine, on), theme::kTextDim, glow * 0.4f));
 
-    // En haut : l'icône, et l'interrupteur en face.
-    const Rect box{r.x + kPad * u, r.y + kPad * u, kIconBox * u, kIconBox * u};
-    p.canvas.roundRect(box, theme::kRadiusLg * u, mix(theme::kSurface3, theme::kBlue, on));
-    const Color icon = mix(theme::kTextDim, theme::kWhite, on).fade(ink);
-    switch (tool) {
-        case Tool::Clicker: icons::clicker(p.canvas, box.center(), 1.1f * u, icon); break;
-        case Tool::Capture: icons::camera(p.canvas, box.center(), 1.1f * u, icon); break;
-        case Tool::Recorder:
-            // Sur le bleu, le point rouge se perdrait : tout blanc, comme les autres.
-            icons::record(p.canvas, box.center(), 1.1f * u, icon,
-                          mix(theme::kRed, theme::kWhite, on).fade(ink));
-            break;
-    }
-    p.toggle(switchTrack(r.right() - kPad * u, box.center().y, u), on);
-
-    // En bas : le nom, puis ce qui est réglé, tant qu'il y a la place.
     const float name = kName * p.su;
-    const float detail = kDetail * p.su;
-    const float room = r.bottom() - 11 * u - (box.bottom() + 8 * u);
-    const int lines = std::clamp(static_cast<int>((room - name) / detail), 0, 2);
-    Rect line{box.x, r.bottom() - 11 * u - name - static_cast<float>(lines) * detail,
-              r.w - 2 * kPad * u, name};
-    if (lines == 0) line.w -= 26 * u;  // La roue crantée est à côté.
-    p.label(state.strings(nameOf(tool)), theme::strong(15.5f * p.su), line,
-            mix(theme::kTextDim, theme::kText, std::max(on, 0.6f)).fade(ink));
-    line.y += name;
-    line.h = detail;
-    line.w = r.right() - (kPad + 26) * u - line.x;
-    const std::array<Detail, 2> about = details(tool, state);
-    for (int i = 0; i < lines; ++i) {
-        const Detail& next = about[static_cast<std::size_t>(i)];
-        p.label(next.text, theme::body(13 * p.su), line, next.color);
-        line.y += detail;
-    }
+    const float status = kStatus * p.su;
+    const float height = (kIcon + kIconGap) * u + name + status;
+    float y = r.center().y - height / 2;
+    const Color ink = mix(kAsleep, theme::kText, on);
+    drawIcon(p.canvas, tool, {r.center().x, y + kIcon / 2 * u}, u, ink, on);
+    y += (kIcon + kIconGap) * u;
+    const float margin = 8 * u;
+    p.label(state.strings(shortName(tool)), theme::strong(16 * p.su),
+            {r.x + margin, y, r.w - 2 * margin, name}, ink, Align::Center);
+    y += name;
 
-    const Point gear{r.right() - (kPad + 8) * u, r.bottom() - (kPad + 8) * u};
-    const bool opening = pressed.tool == tool && pressed.settings;
-    icons::gear(p.canvas, gear, u, opening ? theme::kText : theme::kTextDim);
+    // Le point et l'état sont centrés ensemble.
+    const Status now = statusOf(tool, state);
+    const float lead = (2 * kDot + kDotGap) * u;
+    const float room = r.w - 2 * margin - lead;
+    const TextStyle style = fitted(p.text, now.text, theme::body(13 * p.su), room,
+                                   Painter::kSmallest * 13 * p.su);
+    const float width = std::min(room, p.text.mask(now.text, style).advance);
+    const float left = r.center().x - (lead + width) / 2;
+    p.canvas.circle({left + kDot * u, y + status / 2}, kDot * u, now.dot);
+    p.label(now.text, style, {left + lead, y, width + 1, status}, theme::kTextDim);
 }
 
 }  // namespace helix

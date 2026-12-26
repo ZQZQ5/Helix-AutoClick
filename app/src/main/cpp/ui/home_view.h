@@ -1,5 +1,6 @@
 #pragma once
 
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -28,7 +29,7 @@ private:
     enum class Button { None, Update, Card, Toggle, Settings, Authorize, Help, French, English };
     struct Target {
         Button button = Button::None;
-        ToolGrid::Target card{};
+        std::optional<Tool> tool{};  // La carte, pour Button::Card.
         friend bool operator==(const Target&, const Target&) = default;
     };
 
@@ -61,7 +62,7 @@ private:
 
     Layout layout(const Metrics& metrics, const UiState& state);
     Layout layoutLocked(const Metrics& metrics, const UiState& state, float shrink, bool withLead);
-    // `words` : 0 = ni titre ni explication, 1 = le titre, 2 = les deux si la place est en largeur.
+    // `words`, en largeur seulement : 0 = ni titre ni explication, 1 = le titre, 2 = les deux.
     Layout layoutTools(const Metrics& metrics, const UiState& state, float shrink, int words);
     static bool isWide(Size size, float u);
     Layout withScale(const Metrics& metrics, float shrink) const;
@@ -103,6 +104,7 @@ private:
     UpdateProgress progress_;
 
     Target pressed_;
+    float heldFor_ = 0;  // Depuis combien de secondes une carte est tenue.
 };
 
 }  // namespace helix
