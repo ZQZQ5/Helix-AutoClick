@@ -1,9 +1,8 @@
 #include "ui/menu/general_page.h"
 
-#include "ui/menu/cursor_page.h"
+#include "ui/menu/clicker_page.h"
 #include "ui/menu/notes_page.h"
-#include "ui/menu/number_page.h"
-#include "ui/menu/profiles_page.h"
+#include "ui/menu/tool_pages.h"
 
 namespace helix::menu {
 namespace {
@@ -12,37 +11,12 @@ const std::vector<std::string> kSizes{"S", "M", "L"};
 // Chaque langue dans sa langue, dans l'ordre de l'énumération Language.
 const std::vector<std::string> kLanguages{"Français", "English"};
 
-// Ce qu'un curseur a de particulier, en deux mots.
-std::string summary(const Cursor& cursor, const UiState& state) {
-    const Config& config = state.config;
-    const Strings& t = state.strings;
-    if (!cursor.enabled) return t(Text::SummaryOff);
-    const int leader =
-        cursor.trigger == Trigger::AfterCursor ? config.numberOf(cursor.afterCursor) : 0;
-    if (leader > 0) {
-        const bool active = config.find(cursor.afterCursor)->enabled;
-        return t(active ? Text::SummaryAfter : Text::SummaryLeaderOff, std::to_string(leader));
-    }
-    if (cursor.color.rule != ColorRule::Off) return t(Text::SummaryColor);
-    const Timing& timing = config.timingOf(cursor);
-    return t.wait(timing.interval, timing.intervalSpread);
-}
-
 }  // namespace
 
 std::vector<Row> GeneralPage::rows(const UiState& state) {
     std::vector<Row> rows;
     if (state.update) addVersion(rows, state);
-    rows.push_back(link(state.strings(Text::Configuration),
-                        nameOf(*state.config.findProfile(state.config.activeProfile), state),
-                        [this] {
-                            navigator_.push(std::make_unique<ProfilesPage>(navigator_, actions_));
-                        }));
-    rows.push_back(section(state.strings(Text::AllCursors)));
-    addTimingRows(rows, state, navigator_, state.config.timing, true, true,
-                  [](Config& next) { return &next.timing; });
-    addCursors(rows, state);
-    addYourFinger(rows, state);
+    addTools(rows, state);
     addDisplay(rows, state);
     if (state.update) addUpdates(rows, state);
     return rows;
@@ -66,28 +40,22 @@ void GeneralPage::addVersion(std::vector<Row>& rows, const UiState& state) {
                         [this] { actions_.showUpdate(); }));
 }
 
-void GeneralPage::addCursors(std::vector<Row>& rows, const UiState& state) {
-    const Config& config = state.config;
+void GeneralPage::addTools(std::vector<Row>& rows, const UiState& state) {
     const Strings& t = state.strings;
-    rows.push_back(section(t(Text::Cursors)));
-    for (const Cursor& cursor : config.cursors) rows.push_back(cursorRow(cursor, state));
-    Row add = button(t(Text::AddCursor), [this] { actions_.addCursor(); });
-    add.enabled = config.cursors.size() < kMaxCursors;
-    rows.push_back(std::move(add));
-}
-
-void GeneralPage::addYourFinger(std::vector<Row>& rows, const UiState& state) {
-    const Config& config = state.config;
-    const Strings& t = state.strings;
-    rows.push_back(section(t(Text::YourFinger)));
-    rows.push_back(toggle(t(Text::PauseOnTouch), config.pauseOnTouch,
-                          [](Config& next, int on) { next.pauseOnTouch = on != 0; }));
-    if (!config.pauseOnTouch) return;
-    rows.push_back(numberRow(
-        state, navigator_, t.duration(config.resumeAfter),
-        {Text::ResumeAfter, Text::HintResume, kAllUnits, config.resumeAfter, kMaxDurationMs,
-         [](Config& next, Duration delay) { next.resumeAfter = delay; }}));
-    rows.push_back(note(t(Text::PauseNote)));
+    const Tools& tools = state.config.tools;
+    const auto add = [&](Text name, bool shown, std::string summary, auto open) {
+        rows.push_back(link(t(name), shown ? std::move(summary) : t(Text::SummaryOff), open));
+    };
+    const std::size_t cursors = state.config.cursors.size();
+    rows.push_back(section(t(Text::Tools)));
+    add(Text::Clicker, tools.clicker,
+        cursors == 1 ? std::string(t(Text::OneCursor))
+                     : t(Text::ManyCursors, std::to_string(cursors)),
+        [this] { navigator_.push(std::make_unique<ClickerPage>(navigator_, actions_)); });
+    add(Text::Capture, tools.capture, "PNG",
+        [this] { navigator_.push(std::make_unique<CapturePage>()); });
+    add(Text::Recorder, tools.recorder, "MP4",
+        [this] { navigator_.push(std::make_unique<RecorderPage>()); });
 }
 
 void GeneralPage::addDisplay(std::vector<Row>& rows, const UiState& state) {
@@ -115,16 +83,6 @@ void GeneralPage::addUpdates(std::vector<Row>& rows, const UiState& state) {
     rows.push_back(toggle(t(Text::CheckUpdates), state.config.checkUpdates,
                           [](Config& next, int on) { next.checkUpdates = on != 0; }));
     rows.push_back(note(t(Text::CheckUpdatesNote)));
-}
-
-Row GeneralPage::cursorRow(const Cursor& cursor, const UiState& state) {
-    const std::string number = std::to_string(state.config.numberOf(cursor.id));
-    Row row = link(state.strings(Text::CursorNumber, number), summary(cursor, state),
-                   [this, id = cursor.id] {
-                       navigator_.push(std::make_unique<CursorPage>(navigator_, actions_, id));
-                   });
-    row.mark = markOf(cursor, state.config);
-    return row;
 }
 
 }  // namespace helix::menu

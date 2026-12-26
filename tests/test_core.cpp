@@ -7,6 +7,7 @@
 #include <string>
 
 #include "core/config_store.h"
+#include "core/video_plan.h"
 #include "i18n/strings.h"
 #include "support/check.h"
 
@@ -73,6 +74,8 @@ Config richConfig() {
     config.overlayVisible = true;
     config.compact = true;
     config.keepAwake = true;
+    config.tools = {false, false, false};
+    config.recording = {2, false, Sound::Microphone};
 
     Cursor& cursor = config.cursors[1];
     cursor.position = {0.25f, 0.75f};
@@ -566,6 +569,40 @@ TEST(waitsReadWellInBothLanguages) {
     CHECK_EQ(french.wait({800, Unit::Milliseconds}, {true, {1'500, Unit::Seconds}}),
              "800 ms – 1,5 s");
     CHECK_EQ(english.wait({1'500, Unit::Seconds}, {true, {3'000, Unit::Seconds}}), "1.5–3 s");
+}
+
+// --- Vidéo -----------------------------------------------------------------------------------------
+
+TEST(videoFormatsGoFromBestToModest) {
+    const Size phone{1080, 2460};
+    const auto best = [&](int quality, bool smooth) {
+        return videoFormats(phone, {quality, smooth, Sound::None}).front();
+    };
+    CHECK(best(2, true).width == 1080 && best(2, true).height == 2460 && best(2, true).fps == 60);
+    CHECK(best(1, false).width == 1080 && best(1, false).fps == 30);
+    CHECK(best(0, true).width == 720 && best(0, true).height == 1640);
+    CHECK(best(0, true).bitrate < best(1, true).bitrate);
+    CHECK(best(1, true).bitrate < best(2, true).bitrate);
+
+    for (const Size screen : {phone, Size{2460, 1080}, Size{1440, 3120}, Size{2560, 1600},
+                              Size{601, 963}, Size{320, 480}}) {
+        for (int quality = 0; quality < 3; ++quality) {
+            for (const bool smooth : {false, true}) {
+                const auto formats = videoFormats(screen, {quality, smooth, Sound::None});
+                CHECK(!formats.empty());
+                for (const VideoFormat& f : formats) {
+                    CHECK(f.width >= 2 && f.height >= 2 && f.width % 2 == 0 && f.height % 2 == 0);
+                    CHECK(f.fps == 30 || (smooth && f.fps == 60));
+                    CHECK(f.bitrate >= 2'000'000 && f.bitrate <= 50'000'000);
+                }
+                for (std::size_t i = 1; i < formats.size(); ++i) {
+                    CHECK(formats[i].width <= formats[0].width);
+                    CHECK(!(formats[i] == formats[i - 1]));
+                }
+            }
+        }
+    }
+    CHECK(videoFormats({0, 0}, {}).empty());
 }
 
 HELIX_TEST_MAIN()

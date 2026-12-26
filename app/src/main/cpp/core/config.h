@@ -46,6 +46,31 @@ enum class Motion {
 };
 inline constexpr Motion kLastMotion = Motion::Swipe;
 
+// Les outils de Helix. Chacun a son bouton dans le panneau, qu'on peut retirer.
+struct Tools {
+    bool clicker = true;
+    bool capture = true;
+    bool recorder = true;
+
+    friend bool operator==(const Tools&, const Tools&) = default;
+};
+
+// Le son d'une vidéo de l'écran.
+enum class Sound {
+    None = 0,
+    Apps = 1,        // Ce que jouent les applis, sans passer par le micro.
+    Microphone = 2,
+};
+inline constexpr Sound kLastSound = Sound::Microphone;
+
+struct Recording {
+    int quality = 1;  // 0 légère, 1 normale, 2 haute : voir core/video_plan.h.
+    bool smooth = true;  // 60 images par seconde au lieu de 30.
+    Sound sound = Sound::None;
+
+    friend bool operator==(const Recording&, const Recording&) = default;
+};
+
 // Condition sur la couleur affichée sous le curseur.
 struct ColorCondition {
     ColorRule rule = ColorRule::Off;
@@ -203,6 +228,9 @@ struct Config : Setup {
     Language language = Language::French;
     bool checkUpdates = true;    // À l'ouverture de l'écran principal, et en touchant le panneau.
     Version dismissedUpdate{};   // Dernière version annoncée et fermée par la croix.
+
+    Tools tools;
+    Recording recording;
 
     int panelSize = 1;  // 0 petit, 1 moyen, 2 grand.
     int cursorSize = 1;

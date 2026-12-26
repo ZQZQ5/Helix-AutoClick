@@ -1,8 +1,8 @@
-# Architecture de Helix AutoClick
+# Architecture de Helix
 
 Tout ce qui décide, calcule ou dessine est en C++ (`app/src/main/cpp`). Le Java
-(`app/src/main/java`) se limite à ce qu'Android impose : l'activité, le service d'accessibilité
-et une vue vide que le C++ remplit.
+(`app/src/main/java`) se limite à ce qu'Android impose : les activités, les services, l'accès à la
+galerie, et une vue vide que le C++ remplit.
 
 ## Modules
 
@@ -16,7 +16,7 @@ Un module ne dépend que de ceux qui sont au-dessus de lui dans ce tableau.
 | `engine/` | Quand et où cliquer : `Planner` décide, `ClickEngine` exécute, `ColorWatch` lit l'écran | `core` |
 | `ui/` | Les vues : accueil, panneau, curseurs ; `ui/menu/` pour les pages de réglages | `core`, `i18n`, `gfx` |
 | `app/` | `App` relie le tout ; `Platform` décrit ce qu'Android doit fournir | tous |
-| `android/` | Pont JNI, sans aucune logique | `app` |
+| `android/` | Pont JNI, sans aucune logique ; écriture des images et des vidéos avec le NDK | `app` |
 
 ## Règles
 
@@ -72,6 +72,14 @@ en dessous, et le numéro ne change plus jamais, il est écrit dans les fichiers
 3. Son nom dans `ui/menu/general_page.cpp`, et le sélecteur de `ui/home_view.cpp`, prévu pour deux.
 4. Un dossier `res/values-xx` avec sa clé `language`, lue dans `init()` de `jni_bridge.cpp`.
 
+**Ajouter un outil**
+
+1. Son interrupteur dans `Tools` (`core/config.h`) et `config_store.cpp`.
+2. Son bouton dans `PanelView::slots()`, `draw()` et `touch()`, et son action dans `Actions`.
+3. Sa page dans `ui/menu/`, et sa ligne dans `GeneralPage::addTools()`.
+4. S'il reste actif après l'appui : `App` l'arrête quand le panneau est masqué, quand le service se
+   coupe et quand son bouton est retiré. Rien ne tourne sans un bouton visible pour l'arrêter.
+
 **Ajouter une fenêtre flottante.** Un `SurfaceId` dans `app/platform.h`, puis `App::windows()`,
 `App::draw()`, `App::touch()` et `App::refresh()`. Rien à changer côté Java.
 
@@ -118,3 +126,27 @@ version installée. La même section devient le texte de la release.
   dans `Config` sinon.
 - `App::followApp()` charge la bonne config et arrête les clics quand elle change. `AppWatcher.java`
   dit quelle appli est affichée ; Android ne le prévient que si une config en dépend.
+
+## Capture d'écran
+
+- Android ne laisse aucune appli lire l'affichage directement, même en C++ : la mémoire de l'écran et
+  SurfaceFlinger sont réservés au système. `AccessibilityService.takeScreenshot` est la seule porte qui
+  ne demande pas d'accord à chaque image. `ScreenCapture.java` s'arrête là : il reçoit la mémoire
+  graphique et la passe au C++.
+- `android/png_file` lit les pixels sur place et écrit le PNG. Si le téléphone réserve cette mémoire à
+  la puce graphique, Java en fait d'abord une copie, et le C++ écrit celle-ci.
+- `App::takeScreenshot()` efface les fenêtres de Helix, et suspend les clics, jusqu'à
+  `screenshotTaken()` ; `screenshotDone()` vient après, une fois le fichier écrit.
+- Les fenêtres protégées (`FLAG_SECURE`) restent noires. C'est voulu.
+
+## Vidéo de l'écran
+
+- `RecordActivity` obtient l'accord de l'utilisateur, exigé par Android pour chaque vidéo. Pendant la
+  demande, `App::helixInTheWay()` suspend les clics : Helix ne doit jamais accepter à sa place.
+- `RecordService` ouvre l'écran et le son, puis tout passe au C++ : `android/screen_recorder` encode,
+  `android/mp4_file` écrit, `android/sound_source` lit le son. Un thread par encodeur.
+- `core/video_plan` donne les formats à essayer, du meilleur au plus modeste.
+- L'écran n'envoie d'image que s'il change : le chronomètre du panneau, redessiné chaque seconde, évite
+  qu'une vidéo d'un écran immobile soit plus courte que prévu.
+- Les fonctions du NDK plus récentes que `minSdk` sont liées faiblement (`ANDROID_WEAK_API_DEFS`) et
+  appelées derrière `__builtin_available` : la bibliothèque se charge encore sous Android 7.

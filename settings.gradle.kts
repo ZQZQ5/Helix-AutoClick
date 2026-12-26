@@ -13,5 +13,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "Helix-AutoClick"
+rootProject.name = "Helix"
 include(":app")

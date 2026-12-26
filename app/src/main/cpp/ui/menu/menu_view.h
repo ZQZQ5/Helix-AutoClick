@@ -17,8 +17,9 @@ public:
     MenuView(TextEngine& text, Actions& actions);
     ~MenuView();
 
-    void open();               // Sur la page générale.
-    void openCursor(int id);   // Sur la page d'un curseur ; « retour » mène à la page générale.
+    void open();              // Sur la page générale.
+    void openClicker();       // Sur celle de l'autoclick ; « retour » mène à la page générale.
+    void openCursor(int id);  // Sur la page d'un curseur ; « retour » mène à l'autoclick.
 
     // Renvoie true tant qu'une animation est en cours.
     bool draw(Canvas& canvas, const Metrics& metrics, const UiState& state, float dt);

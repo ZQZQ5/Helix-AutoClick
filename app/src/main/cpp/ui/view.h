@@ -29,12 +29,27 @@ struct Metrics {
     float fontScale = 1;
 };
 
+// L'enregistrement de l'écran, vu par les vues.
+struct RecorderState {
+    enum class Stage {
+        Idle,
+        Asking,  // Android demande son accord à l'utilisateur.
+        Recording,
+        Saving,
+    };
+    Stage stage = Stage::Idle;
+    int seconds = 0;  // Depuis le début de la vidéo.
+
+    bool idle() const { return stage == Stage::Idle; }
+    bool recording() const { return stage == Stage::Recording; }
+};
+
 // Ce que les vues affichent. Elles ne modifient rien : elles passent par Actions.
 struct UiState {
     bool serviceReady = false;
     bool running = false;
     bool animate = true;
-    bool canReadColors = false;  // Android 11 ou plus récent.
+    bool canCapture = false;  // Lire l'écran : Android 11 ou plus récent.
     const Config& config;
     const Strings& strings;
     // Jamais nul dans l'appli ; les vues qui n'en parlent pas l'ignorent.
@@ -45,6 +60,8 @@ struct UiState {
     bool mayBlockAccess = false;
     // L'appli affichée ; nul à l'accueil du téléphone, dans Helix, ou si on ne le sait pas.
     const AppInfo* app = nullptr;
+    bool canRecord = false;  // Filmer l'écran : Android 10 ou plus récent.
+    RecorderState recorder{};
 };
 
 // Tout ce qu'une vue peut demander.
@@ -75,14 +92,19 @@ public:
     virtual void moveSwipeEnd(int id, Point end) = 0;   // Idem.
     virtual void dropCursor(int id) = 0;
     // Ouvre la pipette sur l'écran figé, à partir de la couleur sous le curseur, pour sa
-    // condition de couleur. Sans effet si UiState::canReadColors est faux.
+    // condition de couleur. Sans effet si UiState::canCapture est faux.
     virtual void takeColorUnder(int id) = 0;  // Celle que le curseur recouvre en ce moment.
     virtual void openColorPicker(int id) = 0;
     // Vide : annulé, la couleur ne change pas.
     virtual void closeColorPicker(std::optional<std::uint32_t> rgb) = 0;
 
+    // Capture et vidéo
+    virtual void takeScreenshot() = 0;
+    virtual void toggleRecording() = 0;
+
     // Menu
     virtual void openMenu() = 0;
+    virtual void openClickerMenu() = 0;  // Directement sur la page de l'autoclick.
     virtual void openCursorMenu(int id) = 0;
     virtual void closeMenu() = 0;
     // `final` : false pendant un glissement, pour n'enregistrer qu'au lever du doigt.

@@ -63,6 +63,13 @@ public:
     void watchCaptured(const ScreenImage& image, Time requestedAt);  // Tout thread.
     void pickCaptured(const ScreenImage* image);  // Thread principal ; nullptr = échec.
 
+    // Capture et vidéo. Thread principal.
+    void screenshotTaken();  // L'image est prise : Helix peut réapparaître.
+    void screenshotDone(bool saved);
+    void recordingStarted();
+    enum class RecordingEnd { Saved, Cancelled, Failed };
+    void recordingStopped(RecordingEnd end);
+
     // Une appli s'affiche ; `package` vide à l'accueil du téléphone et dans Helix.
     void appInFront(const AppInfo& app);
 
@@ -99,14 +106,19 @@ private:
     void takeColorUnder(int id) override;
     void openColorPicker(int id) override;
     void closeColorPicker(std::optional<std::uint32_t> rgb) override;
+    void takeScreenshot() override;
+    void toggleRecording() override;
     void openMenu() override;
+    void openClickerMenu() override;
     void openCursorMenu(int id) override;
     void closeMenu() override;
     void applyConfig(const Config& config, bool final) override;
 
     UiState state() const;
     bool overlayShown() const { return serviceConnected_ && config_.overlayVisible; }
-    bool cursorsShown() const { return overlayShown() && !config_.compact; }
+    bool cursorsShown() const {
+        return overlayShown() && config_.tools.clicker && !config_.compact;
+    }
     std::vector<Point> cursorPoints() const;  // Arrivées des glissements comprises.
     CursorView& cursorView(SurfaceId surface);
     void requestCursorFrames(int id);  // Tout thread.
@@ -118,7 +130,13 @@ private:
     void stopPicking();
     // Prend la couleur sous un curseur qui en surveille une sans qu'elle ait été choisie.
     void pickMissingColor();
-    bool helixInTheWay() const { return !fingers_.empty() || menuOpen_ || picking_ != Picking::None; }
+    // Pendant ce temps, aucun clic ne part : il tomberait sur Helix, ou accepterait à la place de
+    // l'utilisateur la demande d'Android de filmer l'écran.
+    bool helixInTheWay() const {
+        return !fingers_.empty() || menuOpen_ || picking_ != Picking::None || shooting_ ||
+               recorder_ == RecorderState::Stage::Asking;
+    }
+    void stopRecording();
     void updateHold();
     void trackFinger(SurfaceId surface, const TouchEvent& event);
     bool cancelledByUs(SurfaceId surface, const TouchEvent& event) const;
@@ -159,6 +177,11 @@ private:
     bool pillWindow_ = false;  // La fenêtre du panneau est réduite à la pastille.
     Picking picking_ = Picking::None;
     int pickingFor_ = 0;  // Identifiant du curseur.
+
+    bool shooting_ = false;     // Helix s'efface le temps d'une capture.
+    bool savingShot_ = false;   // L'image n'est pas encore dans la galerie.
+    RecorderState::Stage recorder_ = RecorderState::Stage::Idle;
+    Time recordingSince_{};
 
     // Les doigts posés sur Helix, un par fenêtre : plusieurs peuvent l'être à la fois.
     struct Finger {

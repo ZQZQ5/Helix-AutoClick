@@ -30,14 +30,15 @@ android {
         applicationId = "com.helix.autoclick"
         minSdk = 24  // Android 7 : première version qui permet d'envoyer des gestes.
         targetSdk = 36
-        versionCode = 6
-        versionName = "0.0.6"
+        versionCode = 7
+        versionName = "0.0.7"
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
         }
         externalNativeBuild {
             cmake {
-                arguments += "-DANDROID_STL=c++_static"
+                // Les fonctions plus récentes que minSdk se chargent si le téléphone les a.
+                arguments += listOf("-DANDROID_STL=c++_static", "-DANDROID_WEAK_API_DEFS=ON")
             }
         }
     }

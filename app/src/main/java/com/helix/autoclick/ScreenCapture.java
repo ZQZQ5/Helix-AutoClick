@@ -3,17 +3,23 @@ package com.helix.autoclick;
 import android.accessibilityservice.AccessibilityService;
 import android.annotation.TargetApi;
 import android.graphics.Bitmap;
+import android.graphics.ColorSpace;
 import android.hardware.HardwareBuffer;
 import android.os.Build;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.Looper;
+import android.os.ParcelFileDescriptor;
 import android.os.SystemClock;
 import android.util.Log;
 import android.view.Display;
 
+import java.io.IOException;
+
 /**
- * Captures d'écran pour les conditions de couleur, une à la fois, au rythme qu'Android accepte.
+ * Captures d'écran, une à la fois, au rythme qu'Android accepte : pour les conditions de couleur, et
+ * pour la galerie. Android n'a pas d'autre porte pour lire l'écran d'une autre appli : même en C++,
+ * une appli n'accède pas à la mémoire de l'affichage.
  * Créée seulement à partir d'Android 11 : avant, les classes qu'elle utilise n'existent pas.
  */
 @TargetApi(30)
@@ -26,6 +32,9 @@ final class ScreenCapture {
     private static final long ANSWER_TIMEOUT_MS = 3000;
     // Le temps que les fenêtres de Helix, devenues transparentes, quittent vraiment l'écran.
     private static final long HIDE_DELAY_MS = 150;
+    // android.hardware.DataSpace, à partir d'Android 13 seulement.
+    private static final int DATA_SPACE_SRGB = 142671872;
+    private static final int DATA_SPACE_DISPLAY_P3 = 143261696;
 
     private final AccessibilityService service;
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -37,9 +46,12 @@ final class ScreenCapture {
     // Le reste n'est touché que par le thread des captures.
     private Request current;
     private long earliest;  // Comme les autres instants : SystemClock.uptimeMillis().
-    private boolean pickWanted;
-    private long pickFrom;
+    private Purpose wanted = Purpose.WATCH;  // WATCH : rien de plus que la surveillance.
+    private long wantedFrom;
     private boolean stopped;
+
+    /** WATCH : couleurs surveillées ; PICK : la pipette ; SAVE : une image pour la galerie. */
+    private enum Purpose { WATCH, PICK, SAVE }
 
     ScreenCapture(AccessibilityService service) {
         this.service = service;
@@ -56,9 +68,18 @@ final class ScreenCapture {
 
     /** Tout thread. Une capture, sans Helix dessus. Rappelle toujours pickCaptured(). */
     void pick() {
+        ask(Purpose.PICK);
+    }
+
+    /** Tout thread. Une capture, sans Helix dessus, pour la galerie. Rappelle screenshotDone(). */
+    void save() {
+        ask(Purpose.SAVE);
+    }
+
+    private void ask(Purpose purpose) {
         // Par la boucle principale : les fenêtres y passent à l'opacité 0 juste avant.
         main.post(() -> {
-            if (!handler.post(this::startPick)) NativeBridge.pickCaptured(null);
+            if (!handler.post(() -> start(purpose))) giveUp(purpose);
         });
     }
 
@@ -66,16 +87,17 @@ final class ScreenCapture {
         watching = false;
         handler.post(() -> {
             stopped = true;
-            if (pickWanted) finishPick(null);
+            answer(null);
             thread.quitSafely();
         });
     }
 
-    private void startPick() {
-        pickWanted = true;
-        pickFrom = SystemClock.uptimeMillis() + HIDE_DELAY_MS;
+    private void start(Purpose purpose) {
+        answer(null);  // Le C++ n'en demande qu'une à la fois.
+        wanted = purpose;
+        wantedFrom = SystemClock.uptimeMillis() + HIDE_DELAY_MS;
         if (stopped) {
-            finishPick(null);
+            answer(null);
         } else {
             schedule();
         }
@@ -83,14 +105,19 @@ final class ScreenCapture {
 
     private void schedule() {
         handler.removeCallbacks(request);
-        if (current != null || !(watching || pickWanted)) return;
-        handler.postAtTime(request, pickWanted ? Math.max(earliest, pickFrom) : earliest);
+        if (current != null || !needed()) return;
+        handler.postAtTime(request,
+                wanted != Purpose.WATCH ? Math.max(earliest, wantedFrom) : earliest);
+    }
+
+    private boolean needed() {
+        return watching || wanted != Purpose.WATCH;
     }
 
     private void request() {
-        if (!(watching || pickWanted)) return;
+        if (!needed()) return;
         earliest = SystemClock.uptimeMillis() + INTERVAL_MS;
-        current = new Request(pickWanted);
+        current = new Request(wanted);
         handler.postDelayed(current.timeout, ANSWER_TIMEOUT_MS);
         try {
             service.takeScreenshot(Display.DEFAULT_DISPLAY, handler::post, current);
@@ -109,9 +136,9 @@ final class ScreenCapture {
         handler.removeCallbacks(done.timeout);
         long now = SystemClock.uptimeMillis();
         if (image == null) earliest = now + (tooSoon ? TOO_SOON_RETRY_MS : FAILURE_RETRY_MS);
-        if (done.pick) {
-            boolean retry = tooSoon && now < pickFrom + ANSWER_TIMEOUT_MS;
-            if (!retry) finishPick(image);
+        if (done.purpose != Purpose.WATCH) {
+            boolean retry = tooSoon && now < wantedFrom + ANSWER_TIMEOUT_MS;
+            if (!retry && done.purpose == wanted) answer(image);
         } else if (image != null) {
             if (watching) NativeBridge.watchCaptured(image, done.requestedAtNanos);
             image.recycle();
@@ -119,12 +146,67 @@ final class ScreenCapture {
         schedule();
     }
 
-    private void finishPick(Bitmap image) {
-        pickWanted = false;
-        main.post(() -> {
-            NativeBridge.pickCaptured(image);
-            if (image != null) image.recycle();
-        });
+    /** Répond à la demande en cours, s'il y en a une. image vaut null en cas d'échec. */
+    private void answer(Bitmap image) {
+        Purpose purpose = wanted;
+        wanted = Purpose.WATCH;
+        if (image == null) {
+            main.post(() -> giveUp(purpose));
+        } else {
+            main.post(() -> {
+                NativeBridge.pickCaptured(image);
+                image.recycle();
+            });
+        }
+    }
+
+    /** Thread principal. */
+    private static void giveUp(Purpose purpose) {
+        if (purpose == Purpose.PICK) NativeBridge.pickCaptured(null);
+        if (purpose == Purpose.SAVE) NativeBridge.screenshotDone(false);
+    }
+
+    /** L'image pour la galerie. Écrite sur un autre thread : les couleurs restent surveillées. */
+    private void save(AccessibilityService.ScreenshotResult result) {
+        wanted = Purpose.WATCH;
+        main.post(NativeBridge::screenshotTaken);
+        new Thread(() -> {
+            boolean saved = write(result);
+            main.post(() -> NativeBridge.screenshotDone(saved));
+        }, "helix-image").start();
+    }
+
+    private boolean write(AccessibilityService.ScreenshotResult result) {
+        GalleryFile file = null;
+        try (HardwareBuffer screen = result.getHardwareBuffer()) {
+            file = GalleryFile.image(service);
+            boolean written;
+            try (ParcelFileDescriptor out = file.open()) {
+                int dataSpace = dataSpaceOf(result.getColorSpace());
+                // Le C++ lit chaque pixel là où Android l'a posé. Certains téléphones réservent
+                // cette mémoire à la puce graphique : il en lit alors une copie.
+                written = NativeBridge.writePng(screen, dataSpace, out.getFd());
+                if (!written && out.getStatSize() == 0) {
+                    Bitmap copy = readable(result);
+                    written = copy != null && NativeBridge.writePng(copy, dataSpace, out.getFd());
+                    if (copy != null) copy.recycle();
+                }
+            }
+            if (written) {
+                file.keep();
+                return true;
+            }
+        } catch (IOException | RuntimeException refused) {
+            Log.w("Helix", "Image non enregistrée", refused);
+        }
+        if (file != null) file.discard();
+        return false;
+    }
+
+    private static int dataSpaceOf(ColorSpace colors) {
+        if (Build.VERSION.SDK_INT >= 33) return colors.getDataSpace();
+        return colors.equals(ColorSpace.get(ColorSpace.Named.DISPLAY_P3))
+                ? DATA_SPACE_DISPLAY_P3 : DATA_SPACE_SRGB;
     }
 
     /**
@@ -146,17 +228,24 @@ final class ScreenCapture {
     }
 
     private final class Request implements AccessibilityService.TakeScreenshotCallback {
-        final boolean pick;
+        final Purpose purpose;
         final long requestedAtNanos = System.nanoTime();
         final Runnable timeout = () -> finish(this, null, false);
 
-        Request(boolean pick) {
-            this.pick = pick;
+        Request(Purpose purpose) {
+            this.purpose = purpose;
         }
 
         @Override
         public void onSuccess(AccessibilityService.ScreenshotResult result) {
-            finish(this, readable(result), false);
+            if (purpose == Purpose.SAVE && this == current && purpose == wanted) {
+                current = null;
+                handler.removeCallbacks(timeout);
+                save(result);
+                schedule();
+            } else {
+                finish(this, readable(result), false);
+            }
         }
 
         @Override

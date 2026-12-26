@@ -155,6 +155,27 @@ public:
         app_->releaseFound(release);
         settle();
     }
+    // Android a donné son accord il y a `seconds` secondes.
+    void record(int seconds) {
+        tapPanel(kRecord);
+        app_->recordingStarted();
+        Sleep(static_cast<DWORD>(seconds) * 1000);
+        settle();
+    }
+    void shoot(bool saved) {
+        const Rect b = bounds(kPanelSurface);
+        const Point at = kCapture * screen_.density;
+        for (const TouchAction action : {TouchAction::Down, TouchAction::Up}) {
+            app_->touch(kPanelSurface, {action, at, Point{b.x, b.y} + at});
+        }
+        app_->screenshotDone(saved);
+    }
+    // Les outils, en haut de la première page du menu.
+    enum class Tool { Clicker = 213, Capture = 267, Recorder = 320 };  // Hauteur, en dp.
+    void openTool(Tool tool) {
+        tapPanel(kSettings);
+        tap(kMenuSurface, Point{180, static_cast<float>(tool)} * screen_.density);
+    }
     void tapPanel(Point button) { tap(kPanelSurface, button * screen_.density); }
     void tap(SurfaceId surface, Point local) {
         const Rect b = bounds(surface);
@@ -282,7 +303,7 @@ int main(int argc, char** argv) {
             c.pauseOnTouch = true;
             c.cursors.front().method = ClickMethod::Direct;
             Stage stage(kPhone, c, config);
-            if (cursor == 0) stage.tapPanel(kSettings); else stage.hold(cursor);
+            if (cursor == 0) stage.openTool(Stage::Tool::Clicker); else stage.hold(cursor);
             stage.scrollMenu(scroll);
             stage.save(file);
         };
@@ -368,7 +389,7 @@ int main(int argc, char** argv) {
             c.enableApp(game);
             Stage stage(screen, c, config);
             stage.show(game);
-            stage.tapPanel(kSettings);
+            stage.openTool(Stage::Tool::Clicker);
             if (back == 0) stage.tap(kMenuSurface, Point{180, 172} * screen.density);
             stage.save(file);
         };
@@ -414,7 +435,41 @@ int main(int argc, char** argv) {
             stage.save(file);
         };
     };
+    const auto tool = [](Language language, Stage::Tool page, Sound sound) {
+        return [=](const std::string& file, const std::string& config) {
+            Config c = sample(language);
+            c.recording.sound = sound;
+            Stage stage(kPhone, c, config);
+            stage.openTool(page);
+            stage.save(file);
+        };
+    };
+    const auto recording = [](const Screen& screen, bool compact, int seconds) {
+        return [=](const std::string& file, const std::string& config) {
+            Config c = sample(Language::French);
+            Stage stage(screen, c, config);
+            stage.record(seconds);
+            if (compact) stage.tapPanel(kLogo);
+            stage.save(file);
+        };
+    };
+    const auto shot = [](bool saved) {
+        return [=](const std::string& file, const std::string& config) {
+            Stage stage(kPhone, sample(Language::French), config);
+            stage.shoot(saved);
+            stage.save(file);
+        };
+    };
     const Scene scenes[] = {
+        {"outil_autoclick", tool(Language::French, Stage::Tool::Clicker, Sound::None)},
+        {"outil_capture", tool(Language::French, Stage::Tool::Capture, Sound::None)},
+        {"outil_video", tool(Language::French, Stage::Tool::Recorder, Sound::Apps)},
+        {"outil_video_en", tool(Language::English, Stage::Tool::Recorder, Sound::Apps)},
+        {"video", recording(kPhone, false, 7)},
+        {"video_mini", recording(kPhone, true, 1)},
+        {"video_paysage", recording(kLandscape, false, 2)},
+        {"capture_ok", shot(true)},
+        {"capture_ratee", shot(false)},
         {"autorisation", plain(kPhone, Language::French, false, false)},
         {"autorisation_en", plain(kPhone, Language::English, false, false)},
         {"masque_en", plain(kPhone, Language::English, false)},

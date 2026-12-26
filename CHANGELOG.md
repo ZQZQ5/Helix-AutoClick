@@ -1,5 +1,20 @@
 # Journal des modifications
 
+## 0.0.7 — 26 décembre 2026
+
+### Nouveau
+- L'appli s'appelle maintenant **Helix**. Vos réglages sont conservés.
+- **Capture d'écran** : un bouton dans le panneau. Chaque pixel est enregistré sans perte, en PNG,
+  dans l'album Helix de la galerie. Helix n'apparaît pas sur l'image.
+- **Vidéo de l'écran** : trois qualités, 30 ou 60 images par seconde, sans son, avec celui des applis
+  ou avec le micro. Android demande votre accord avant chaque vidéo.
+- Chaque outil a sa page dans les réglages, et son bouton peut être retiré du panneau.
+
+### Changé
+- Les réglages de l'autoclick, configs comprises, sont dans la page « Autoclick ».
+- Masquer le panneau arrête aussi la vidéo en cours, et l'enregistre.
+- Helix demande l'accès au micro seulement si vous choisissez une vidéo avec du son.
+
 ## 0.0.6 — 24 décembre 2026
 
 ### Nouveau

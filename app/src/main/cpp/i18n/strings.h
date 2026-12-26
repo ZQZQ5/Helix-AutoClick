@@ -12,23 +12,23 @@ namespace helix {
 // Ajouter un texte = une ligne ici. « {} » est remplacé par une valeur.
 #define HELIX_TEXTS(X)                                                                            \
     /* Écran principal : titre, mot en bleu, explication */                                       \
-    X(UnauthorizedTitle, "Autorisez Helix à cliquer.", "Allow Helix to click.")                   \
-    X(UnauthorizedAccent, "cliquer", "click")                                                     \
+    X(UnauthorizedTitle, "Autorisez Helix.", "Allow Helix.")                                      \
+    X(UnauthorizedAccent, "Autorisez", "Allow")                                                   \
     X(UnauthorizedLead,                                                                           \
-      "Activez Helix dans les réglages d'accessibilité : Android l'exige pour toucher l'écran à " \
-      "votre place.",                                                                             \
-      "Turn Helix on in the accessibility settings: Android requires it to touch the screen for " \
-      "you.")                                                                                     \
+      "Activez Helix dans les réglages d'accessibilité : Android l'exige pour lire et toucher "   \
+      "l'écran à votre place.",                                                                   \
+      "Turn Helix on in the accessibility settings: Android requires it to read and touch the "   \
+      "screen for you.")                                                                          \
     X(HiddenTitle, "Panneau masqué.", "Panel hidden.")                                            \
     X(HiddenAccent, "masqué", "hidden")                                                           \
     X(HiddenLead, "Affichez-le par-dessus vos autres applis.", "Show it over your other apps.")   \
-    X(ReadyTitle, "Prêt à cliquer.", "Ready to click.")                                           \
-    X(ReadyAccent, "cliquer", "click")                                                            \
-    X(ReadyLead, "Placez les curseurs, puis lancez les clics.", "Place the cursors, then start.") \
+    X(ReadyTitle, "Helix est prêt.", "Helix is ready.")                                           \
+    X(ReadyAccent, "prêt", "ready")                                                               \
+    X(ReadyLead, "Cliquez, capturez ou filmez l'écran depuis le panneau.",                        \
+      "Click, capture or record the screen from the panel.")                                      \
     X(RunningTitle, "Clic en cours.", "Now clicking.")                                            \
     X(RunningAccent, "cours", "clicking")                                                         \
-    X(RunningLead, "Masquer le panneau arrête aussi les clics.",                                  \
-      "Hiding the panel also stops the clicks.")                                                  \
+    X(RunningLead, "Masquer le panneau arrête tout.", "Hiding the panel stops everything.")       \
     X(OpenServiceSettings, "Ouvrir les réglages", "Open settings")                                \
     X(AccessDenied, "Accès refusé ?", "Access denied?")                                           \
     X(BlockedTitle, "Débloquez l'accès.", "Unblock access.")                                      \
@@ -49,6 +49,45 @@ namespace helix {
     X(ShowPanel, "Afficher le panneau", "Show panel")                                             \
     /* Menu : page générale */                                                                    \
     X(Settings, "Réglages", "Settings")                                                           \
+    /* Outils */                                                                                  \
+    X(Tools, "Outils", "Tools")                                                                   \
+    X(Clicker, "Autoclick", "Autoclicker")                                                        \
+    X(Capture, "Capture d'écran", "Screenshot")                                                   \
+    X(Recorder, "Vidéo de l'écran", "Screen recording")                                           \
+    X(InPanel, "Bouton dans le panneau", "Button in the panel")                                   \
+    X(ClickerOffNote, "Sans ce bouton, les curseurs sont cachés et rien ne clique.",              \
+      "Without it, the cursors are hidden and nothing clicks.")                                   \
+    X(CaptureNote,                                                                                \
+      "Chaque pixel de l'écran, sans perte ni Helix dessus. L'image va dans l'album Helix de "    \
+      "votre galerie.",                                                                           \
+      "Every pixel of the screen, lossless and without Helix on top. The picture goes to the "    \
+      "Helix album of your gallery.")                                                             \
+    X(ProtectedNote, "Ce qu'une appli protège, comme celle d'une banque, reste noir.",            \
+      "Whatever an app protects, such as a banking app, stays black.")                            \
+    X(CaptureNeedsNewerAndroid, "La capture demande Android 11 ou plus récent.",                  \
+      "Screenshots need Android 11 or later.")                                                    \
+    X(Quality, "Qualité", "Quality")                                                              \
+    X(QualityLight, "Légère", "Light")                                                            \
+    X(QualityNormal, "Normale", "Normal")                                                         \
+    X(QualityHigh, "Haute", "High")                                                               \
+    X(FrameRate, "Images par seconde", "Frames per second")                                       \
+    X(SoundLabel, "Son", "Sound")                                                                 \
+    X(SoundNone, "Aucun", "None")                                                                 \
+    X(SoundApps, "Applis", "Apps")                                                                \
+    X(SoundMicrophone, "Micro", "Mic")                                                            \
+    X(SoundAppsNote,                                                                              \
+      "Le son que jouent les applis, si elles le permettent. Android le range avec le micro, et " \
+      "en demandera l'accès.",                                                                    \
+      "What the apps play, if they allow it. Android files it under the microphone and will ask " \
+      "for that access.")                                                                         \
+    X(RecorderNote,                                                                               \
+      "Android demande votre accord avant chaque vidéo. Elle va dans l'album Helix de votre "     \
+      "galerie. Masquer le panneau l'arrête.",                                                    \
+      "Android asks for your consent before each recording. It goes to the Helix album of your "  \
+      "gallery. Hiding the panel stops it.")                                                      \
+    X(RecorderNeedsNewerAndroid, "La vidéo demande Android 10 ou plus récent.",                   \
+      "Recording needs Android 10 or later.")                                                     \
+    /* Autoclick */                                                                               \
     X(AllCursors, "Rythme commun", "Shared timing")                                               \
     X(Interval, "Intervalle", "Interval")                                                         \
     X(Random, "Au hasard entre deux valeurs", "Random between two values")                        \

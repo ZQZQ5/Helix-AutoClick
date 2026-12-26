@@ -1,5 +1,8 @@
 #include "ui/panel_view.h"
 
+#include <cstdio>
+#include <string>
+
 #include "ui/icons.h"
 #include "ui/logo.h"
 #include "ui/painter.h"
@@ -11,15 +14,10 @@ namespace {
 constexpr float kMargin = 8;  // Place pour l'ombre et le halo.
 constexpr float kBodyWidth = 56;
 constexpr float kWindowWidth = kBodyWidth + 2 * kMargin;
-constexpr float kLogoTop = kMargin;
 constexpr float kLogoHeight = 48;
-constexpr float kRunTop = kLogoTop + kLogoHeight;
 constexpr float kRunHeight = 56;
-constexpr float kSettingsTop = kRunTop + kRunHeight;
-constexpr float kSettingsHeight = 46;
-constexpr float kHideTop = kSettingsTop + kSettingsHeight;
+constexpr float kIconHeight = 46;
 constexpr float kHideHeight = 44;
-constexpr float kWindowHeight = kHideTop + kHideHeight + kMargin;
 
 constexpr float kBadge = 7.5f;  // Rayon de la pastille « nouvelle version ».
 constexpr float kPill = 36;  // Côté de la pastille du mode mini.
@@ -30,38 +28,63 @@ Rect lerp(Rect a, Rect b, float t) {
     return {lerp(a.x, b.x, t), lerp(a.y, b.y, t), lerp(a.w, b.w, t), lerp(a.h, b.h, t)};
 }
 
+// « 0:07 », « 12:34 », « 1:02:03 ».
+std::string clock(int seconds) {
+    char text[40];
+    const int hours = seconds / 3600;
+    if (hours > 0) {
+        std::snprintf(text, sizeof text, "%d:%02d:%02d", hours, seconds / 60 % 60, seconds % 60);
+    } else {
+        std::snprintf(text, sizeof text, "%d:%02d", seconds / 60, seconds % 60);
+    }
+    return text;
+}
+
 }  // namespace
 
-float PanelView::unit(Size screen, float density, int size) {
+std::vector<PanelView::Slot> PanelView::slots(const Config& config) {
+    std::vector<Slot> all;
+    float top = kMargin;
+    const auto add = [&](Button button, float height) {
+        all.push_back({button, top, height});
+        top += height;
+    };
+    add(Button::Logo, kLogoHeight);
+    if (config.tools.clicker) add(Button::Run, kRunHeight);
+    if (config.tools.capture) add(Button::Capture, kIconHeight);
+    if (config.tools.recorder) add(Button::Record, kIconHeight);
+    add(Button::Settings, kIconHeight);
+    add(Button::Hide, kHideHeight);
+    return all;
+}
+
+float PanelView::windowHeight(const Config& config) {
+    const Slot last = slots(config).back();
+    return last.top + last.height + kMargin;
+}
+
+float PanelView::unit(Size screen, float density, const Config& config) {
     constexpr float kScale[] = {0.82f, 1.f, 1.25f};
     const float shortSideDp = std::min(screen.w, screen.h) / density;
     const float large = shortSideDp >= 600 ? 1.15f : 1.f;  // Tablettes et pliables ouverts.
-    return std::min(density * kScale[size] * large, screen.h * 0.92f / kWindowHeight);
+    return std::min(density * kScale[config.panelSize] * large,
+                    screen.h * 0.92f / windowHeight(config));
 }
 
-Size PanelView::windowSize(float u, bool compact) {
+Size PanelView::windowSize(float u, const Config& config, bool compact) {
     const float pill = kPill + 2 * kMargin;
     return {std::round((compact ? pill : kWindowWidth) * u),
-            std::round((compact ? pill : kWindowHeight) * u)};
+            std::round((compact ? pill : windowHeight(config)) * u)};
 }
 
-Rect PanelView::area(Button button, float u) {
-    float top = 0;
-    float height = 0;
-    switch (button) {
-        case Button::Logo: top = kLogoTop, height = kLogoHeight; break;
-        case Button::Run: top = kRunTop, height = kRunHeight; break;
-        case Button::Settings: top = kSettingsTop, height = kSettingsHeight; break;
-        case Button::Hide: top = kHideTop, height = kHideHeight; break;
-        case Button::None: break;
-    }
-    return {kMargin * u, top * u, kBodyWidth * u, height * u};
+Rect PanelView::area(const Slot& slot, float u) {
+    return {kMargin * u, slot.top * u, kBodyWidth * u, slot.height * u};
 }
 
-PanelView::Button PanelView::hit(Point p, float u, bool compact) {
-    if (compact) return Button::Logo;
-    for (const Button b : {Button::Logo, Button::Run, Button::Settings, Button::Hide}) {
-        if (area(b, u).contains(p)) return b;
+PanelView::Button PanelView::hit(Point p, float u, const Config& config) {
+    if (config.compact) return Button::Logo;
+    for (const Slot& slot : slots(config)) {
+        if (area(slot, u).contains(p)) return slot.button;
     }
     return Button::None;
 }
@@ -81,15 +104,16 @@ bool PanelView::draw(Canvas& canvas, const Metrics& metrics, const UiState& stat
         folded_.step(dt, 0.01f);
         badge_.step(dt);
     }
+    for (Notice* notice : {&captured_, &recorded_}) notice->left = std::max(0.f, notice->left - dt);
     const float active = active_.value();
     // La fenêtre déjà réduite à la pastille ne contient plus la place du panneau ouvert.
-    const bool small = metrics.size.h < windowSize(u, false).h * 0.8f;
+    const bool small = metrics.size.h < windowSize(u, state.config, false).h * 0.8f;
     const float folded = small ? 1.f : folded_.value();
 
     // La pastille reste contre le bord de l'écran où le panneau est rangé.
     const float pillX =
         !small && state.panelOnRight ? kMargin + kBodyWidth - kPill : kMargin;
-    const Rect open{kMargin * u, kMargin * u, kBodyWidth * u, (kWindowHeight - 2 * kMargin) * u};
+    const Rect open{kMargin * u, kMargin * u, kBodyWidth * u, (windowHeight(state.config) - 2 * kMargin) * u};
     const Rect pill{pillX * u, kMargin * u, kPill * u, kPill * u};
     const Rect body = lerp(open, pill, folded);
     const float radius = lerp(theme::kRadiusXl, 11, folded) * u;
@@ -105,52 +129,52 @@ bool PanelView::draw(Canvas& canvas, const Metrics& metrics, const UiState& stat
 
     // Les commandes s'effacent dans la première moitié du repli.
     const float shown = std::max(0.f, 1 - folded * 2.5f);
+    const std::vector<Slot> all = slots(state.config);
     if (shown > 0) {
-        const auto divider = [&](float y) {
-            canvas.roundRect({body.x + line, std::round(y * u), body.w - 2 * line, line}, 0,
+        for (const Slot& slot : all) {
+            if (slot.button == Button::Logo) continue;
+            canvas.roundRect({body.x + line, std::round(slot.top * u), body.w - 2 * line, line}, 0,
                              theme::kLine.fade(shown));
-        };
-        const auto icon = [&](Button b) {
-            const bool pressed = pressed_ == b && !dragging_;
-            const Point c = area(b, u).center();
-            if (pressed) {
+            const Point c = area(slot, u).center();
+            const bool pressed = pressed_ == slot.button && !dragging_;
+            if (pressed && slot.button != Button::Run) {
                 canvas.roundRect(Rect::around(c, 42 * u, 36 * u), theme::kRadiusMd * u,
                                  theme::kSurface3.fade(shown));
             }
-            return (pressed ? theme::kText : theme::kTextDim).fade(shown);
-        };
-
-        // Démarrer : le bouton bleu du site. Arrêter : blanc, impossible à confondre.
-        divider(kRunTop);
-        const Point run = area(Button::Run, u).center();
-        const bool pushed = pressed_ == Button::Run && !dragging_;
-        canvas.roundRect(
-            Rect::around(run, 40 * u, 40 * u), theme::kRadiusLg * u,
-            mix(pushed ? theme::kBlueLow : theme::kBlue, theme::kText, active).fade(shown));
-        if (state.running) {
-            canvas.roundRect(Rect::around(run, 13 * u, 13 * u), 2.5f * u,
-                             theme::kBackground.fade(shown));
-        } else {
-            // Décalé vers la droite : le centre optique d'un triangle n'est pas celui de sa boîte.
-            canvas.triangle(run + Point{-3.6f, -5.4f} * u, run + Point{-3.6f, 5.4f} * u,
-                            run + Point{5.8f, 0} * u, 1.8f * u, theme::kWhite.fade(shown));
+            const Color icon = (pressed ? theme::kText : theme::kTextDim).fade(shown);
+            switch (slot.button) {
+                case Button::Run: drawRun(canvas, c, state.running, u, shown); break;
+                case Button::Capture:
+                    if (captured_.left > 0) {
+                        drawNotice(canvas, c, captured_, u, shown);
+                    } else {
+                        icons::camera(canvas, c, u, state.canCapture ? icon : icon.fade(0.4f));
+                    }
+                    break;
+                case Button::Record:
+                    if (recorded_.left > 0 && state.recorder.idle()) {
+                        drawNotice(canvas, c, recorded_, u, shown);
+                    } else {
+                        drawRecord(canvas, c, state.recorder, u, shown,
+                                   state.canRecord ? icon : icon.fade(0.4f));
+                    }
+                    break;
+                case Button::Settings: {
+                    icons::gear(canvas, c, 1.08f * u, icon);
+                    if (badge_.value() <= 0) break;
+                    const Point dot = c + Point{9.5f, -9.5f} * u;
+                    canvas.circle(dot, 5 * u * badge_.value(), theme::kSurface.fade(shown));
+                    canvas.circle(dot, 3.2f * u * badge_.value(), theme::kBlueHigh.fade(shown));
+                    break;
+                }
+                case Button::Hide: icons::cross(canvas, c, u, icon); break;
+                case Button::Logo:
+                case Button::None: break;
+            }
         }
-
-        divider(kSettingsTop);
-        const Color gear = icon(Button::Settings);
-        const Point wheel = area(Button::Settings, u).center();
-        icons::gear(canvas, wheel, 1.08f * u, gear);
-        if (badge_.value() > 0) {
-            const Point dot = wheel + Point{9.5f, -9.5f} * u;
-            canvas.circle(dot, 5 * u * badge_.value(), theme::kSurface.fade(shown));
-            canvas.circle(dot, 3.2f * u * badge_.value(), theme::kBlueHigh.fade(shown));
-        }
-        divider(kHideTop);
-        const Color cross = icon(Button::Hide);
-        icons::cross(canvas, area(Button::Hide, u).center(), u, cross);
     }
 
-    const Point logoOpen = area(Button::Logo, u).center() + Point{0, u};
+    const Point logoOpen = area(all.front(), u).center() + Point{0, u};
     const Point logo = logoOpen + (pill.center() - logoOpen) * folded;
     const float push = pressed_ == Button::Logo && !dragging_ ? 0.9f : 1.f;
     drawLogo(canvas, Rect::around(logo, lerp(26, 21, folded) * u * push,
@@ -165,24 +189,77 @@ bool PanelView::draw(Canvas& canvas, const Metrics& metrics, const UiState& stat
         icons::arrowDown(canvas, corner, 0.95f * s, theme::kWhite);
     }
 
-    return active_.moving() || folded_.moving() || badge_.moving();
+    // Replié, le chronomètre n'est plus visible : un point rouge dit que l'écran est filmé.
+    if (folded > 0 && state.recorder.recording()) {
+        const Point corner{body.right() - 6 * u, body.bottom() - 6 * u};
+        canvas.circle(corner, 6 * u * folded, theme::kSurface);
+        canvas.circle(corner, 4 * u * folded, theme::kRed);
+    }
+
+    return active_.moving() || folded_.moving() || badge_.moving() || captured_.left > 0 ||
+           recorded_.left > 0;
+}
+
+void PanelView::drawRun(Canvas& canvas, Point center, bool running, float u, float shown) const {
+    // Démarrer : le bouton bleu du site. Arrêter : blanc, impossible à confondre.
+    const bool pushed = pressed_ == Button::Run && !dragging_;
+    canvas.roundRect(
+        Rect::around(center, 40 * u, 40 * u), theme::kRadiusLg * u,
+        mix(pushed ? theme::kBlueLow : theme::kBlue, theme::kText, active_.value()).fade(shown));
+    if (running) {
+        canvas.roundRect(Rect::around(center, 13 * u, 13 * u), 2.5f * u,
+                         theme::kBackground.fade(shown));
+    } else {
+        // Décalé vers la droite : le centre optique d'un triangle n'est pas celui de sa boîte.
+        canvas.triangle(center + Point{-3.6f, -5.4f} * u, center + Point{-3.6f, 5.4f} * u,
+                        center + Point{5.8f, 0} * u, 1.8f * u, theme::kWhite.fade(shown));
+    }
+}
+
+void PanelView::drawRecord(Canvas& canvas, Point center, const RecorderState& recorder, float u,
+                           float shown, Color idle) {
+    if (!recorder.recording()) {
+        // Android demande l'accord, ou le fichier se termine : le bouton attend.
+        const float wait = recorder.idle() ? 1.f : 0.4f;
+        canvas.ring(center, 8.4f * u, 1.7f * u, idle.fade(wait));
+        canvas.circle(center, 4.4f * u, theme::kRed.fade(shown * wait * (idle.a > 0.5f ? 1 : 0.4f)));
+        return;
+    }
+    canvas.roundRect(Rect::around(center - Point{0, 7 * u}, 13 * u, 13 * u), 3 * u,
+                     theme::kRed.fade(shown));
+    const std::string time = clock(recorder.seconds);
+    const TextStyle style = fitted(text_, time, theme::tag(11 * u), (kBodyWidth - 8) * u, 7 * u);
+    text_.draw(canvas, time, style, center + Point{0, 14.5f * u}, theme::kText.fade(shown),
+               Align::Center);
+}
+
+void PanelView::drawNotice(Canvas& canvas, Point center, const Notice& notice, float u,
+                           float shown) {
+    const float visible = shown * std::min(1.f, notice.left / 0.25f);  // S'efface à la fin.
+    if (notice.good) {
+        icons::check(canvas, center, u, theme::kBlueHigh.fade(visible));
+    } else {
+        icons::cross(canvas, center, u, theme::kRed.fade(visible));
+    }
 }
 
 void PanelView::touch(const TouchEvent& event, const Metrics& metrics, const UiState& state,
                       Point windowOrigin, float u) {
-    const bool compact = state.config.compact;
     switch (event.action) {
         case TouchAction::Down:
             touching_ = true;
             dragging_ = false;
             grabScreen_ = event.screen;
             grabOrigin_ = windowOrigin;
-            pressed_ = hit(event.local, u, compact);
+            pressed_ = hit(event.local, u, state.config);
             // L'arrêt agit dès l'appui : un geste injecté au même moment pourrait annuler
             // le toucher avant que le doigt se lève.
             if (pressed_ == Button::Run && state.running) {
                 pressed_ = Button::None;
                 actions_.toggleRunning();
+            } else if (pressed_ == Button::Record && state.recorder.recording()) {
+                pressed_ = Button::None;
+                actions_.toggleRecording();
             }
             break;
 
@@ -204,10 +281,12 @@ void PanelView::touch(const TouchEvent& event, const Metrics& metrics, const UiS
             pressed_ = Button::None;
             if (dragged) {
                 actions_.dropPanel();
-            } else if (event.action == TouchAction::Up && button == hit(event.local, u, compact)) {
+            } else if (event.action == TouchAction::Up && button == hit(event.local, u, state.config)) {
                 switch (button) {
                     case Button::Logo: actions_.toggleCompact(); break;
                     case Button::Run: actions_.toggleRunning(); break;
+                    case Button::Capture: actions_.takeScreenshot(); break;
+                    case Button::Record: actions_.toggleRecording(); break;
                     case Button::Settings: actions_.openMenu(); break;
                     case Button::Hide: actions_.toggleOverlay(); break;
                     case Button::None: break;

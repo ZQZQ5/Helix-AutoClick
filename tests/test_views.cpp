@@ -55,7 +55,10 @@ struct Recorder final : Actions {
     void closeColorPicker(std::optional<std::uint32_t> rgb) override {
         calls.push_back(rgb ? "couleur " + std::to_string(*rgb) : "annuler");
     }
+    void takeScreenshot() override { calls.push_back("capture"); }
+    void toggleRecording() override { calls.push_back("record"); }
     void openMenu() override { calls.push_back("menu"); }
+    void openClickerMenu() override { calls.push_back("clickerMenu"); }
     void openCursorMenu(int id) override { calls.push_back("cursorMenu " + std::to_string(id)); }
     void closeMenu() override { calls.push_back("closeMenu"); }
     void applyConfig(const Config& config, bool final) override {
@@ -147,7 +150,9 @@ struct PanelFixture {
     bool running = false;
     bool animate = false;
     Recorder actions;
-    PanelView view{actions};
+    TextEngine text{std::make_unique<testing::BlockText>()};
+    PanelView view{text, actions};
+    RecorderState recorder;
     float u = 3;
     UpdateFlow update{Version{0, 0, 1}};
 
@@ -155,18 +160,23 @@ struct PanelFixture {
         const Strings strings(config.language);
         Canvas canvas = image.canvas();
         return view.draw(canvas, {{static_cast<float>(image.w), static_cast<float>(image.h)}, 3, 1},
-                         {true, running, animate, true, config, strings, &update}, dt, u);
+                         {true, running, animate, true, config, strings, &update, true, false,
+                          nullptr, true, recorder},
+                         dt, u);
     }
     Image drawn() {
-        Image image(PanelView::windowSize(u, view.collapsed(config)));
+        Image image(PanelView::windowSize(u, config, view.collapsed(config)));
         draw(image);
         return image;
     }
     void touch(TouchAction action, Point dp, Point screenShift = {}) {
         const Strings strings(config.language);
         const Point local = dp * u;
-        view.touch({action, local, local + screenShift}, {PanelView::windowSize(u, false), 3, 1},
-                   {true, running, animate, true, config, strings}, {100, 200}, u);
+        view.touch({action, local, local + screenShift},
+                   {PanelView::windowSize(u, config, false), 3, 1},
+                   {true, running, animate, true, config, strings, nullptr, true, false, nullptr,
+                    true, recorder},
+                   {100, 200}, u);
     }
     std::string tap(Point dp) {
         touch(TouchAction::Down, dp);
@@ -545,6 +555,8 @@ TEST(panelButtons) {
     f.drawn();
     CHECK_EQ(f.tap(kLogo), "compact");
     CHECK_EQ(f.tap(kRun), "run");
+    CHECK_EQ(f.tap(kCapture), "capture");
+    CHECK_EQ(f.tap(kRecord), "record");
     CHECK_EQ(f.tap(kSettings), "menu");
     CHECK_EQ(f.tap(kHide), "overlay");
     f.touch(TouchAction::Down, kRun);
@@ -560,6 +572,57 @@ TEST(panelStopsOnPress) {
     f.running = false;
     f.touch(TouchAction::Up, kRun);
     CHECK_EQ(f.actions.take(), "");
+}
+
+TEST(panelShowsOnlyTheChosenTools) {
+    PanelFixture f;
+    const float full = PanelView::windowSize(f.u, f.config, false).h;
+    f.config.tools = {false, true, false};
+    CHECK_EQ(f.tap(kRun - Point{0, 5}), "capture");  // Les boutons restants se resserrent.
+    CHECK(PanelView::windowSize(f.u, f.config, false).h < full - 90 * f.u);
+    f.config.tools = {false, false, false};
+    CHECK_EQ(f.tap(kRun), "menu");
+    CHECK_EQ(f.tap(kLogo), "compact");
+}
+
+TEST(panelRecords) {
+    using Stage = RecorderState::Stage;
+    PanelFixture f;
+    const Image idle = f.drawn();
+    f.recorder = {Stage::Recording, 7};
+    const Image seven = f.drawn();
+    CHECK(seven.pixels != idle.pixels);
+    f.recorder.seconds = 3 * 3600 + 25 * 60 + 9;  // Le plus long temps affiché tient aussi.
+    CHECK(f.drawn().pixels != seven.pixels);
+    // L'arrêt agit dès l'appui, comme celui des clics.
+    f.touch(TouchAction::Down, kRecord);
+    CHECK_EQ(f.actions.take(), "record");
+    f.recorder = {Stage::Saving};
+    f.touch(TouchAction::Up, kRecord);
+    CHECK_EQ(f.actions.take(), "");
+
+    // Le panneau replié garde un témoin.
+    f.recorder = {};
+    f.config.compact = true;
+    f.drawn();
+    const Image pill = f.drawn();
+    f.recorder = {Stage::Recording, 7};
+    CHECK(f.drawn().pixels != pill.pixels);
+}
+
+TEST(panelTellsWhenItIsSaved) {
+    PanelFixture f;
+    const Image before = f.drawn();
+    f.view.showCaptured(true);
+    Image image = f.drawn();
+    CHECK(image.pixels != before.pixels);
+    f.view.showCaptured(false);
+    const Image failed = f.drawn();
+    CHECK(failed.pixels != image.pixels);
+    int frames = 0;
+    while (f.draw(image) && frames < 300) ++frames;  // Puis l'icône revient, et rien ne tourne.
+    CHECK(frames > 30 && frames < 150);
+    CHECK(f.drawn().pixels == before.pixels);
 }
 
 TEST(panelDrag) {
@@ -580,13 +643,13 @@ TEST(panelFolds) {
     f.animate = true;
     f.drawn();
     f.config.compact = true;
-    Image image(PanelView::windowSize(f.u, false));
+    Image image(PanelView::windowSize(f.u, f.config, false));
     CHECK(f.draw(image));
     CHECK(!f.view.collapsed(f.config));
     for (int i = 0; i < 120; ++i) f.draw(image);
     CHECK(f.view.collapsed(f.config));
-    const Size pill = PanelView::windowSize(f.u, true);
-    CHECK(pill.h < PanelView::windowSize(f.u, false).h / 4);
+    const Size pill = PanelView::windowSize(f.u, f.config, true);
+    CHECK(pill.h < PanelView::windowSize(f.u, f.config, false).h / 4);
     CHECK_EQ(f.tap({pill.w / 2 / f.u, pill.h / 2 / f.u}), "compact");
 }
 
@@ -624,8 +687,10 @@ TEST(panelFitsShortScreens) {
     for (const float density : {1.f, 2.f, 3.f}) {
         const Size screen{640 * density, 320 * density};
         for (int size = 0; size < 3; ++size) {
-            const float u = PanelView::unit(screen, density, size);
-            CHECK(PanelView::windowSize(u, false).h <= screen.h);
+            Config config;
+            config.panelSize = size;
+            const float u = PanelView::unit(screen, density, config);
+            CHECK(PanelView::windowSize(u, config, false).h <= screen.h);
             CHECK(u >= 0.8f * density);
         }
     }
@@ -641,7 +706,7 @@ TEST(homeButtonsOnEveryScreen) {
             const auto ready = f.zones();
             CHECK_EQ(ready.size(), 3u);
             CHECK(ready.contains("overlay"));
-            CHECK(ready.contains("menu"));
+            CHECK(ready.contains("clickerMenu"));
             CHECK(ready.contains(other(language)));
 
             f.service = false;
@@ -806,7 +871,7 @@ TEST(updateLineReplacesTheClosedAnnouncement) {
             CHECK_EQ(f.tap({2, 2}), "dismiss");
             f.dismissed();
             f.drawn();
-            Names ready{"install", "menu", other(language), "overlay"};
+            Names ready{"install", "clickerMenu", other(language), "overlay"};
             std::sort(ready.begin(), ready.end());
             CHECK(names(f.zones()) == ready);
             f.service = false;

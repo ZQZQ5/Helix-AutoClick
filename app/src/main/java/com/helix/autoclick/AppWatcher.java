@@ -6,6 +6,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
+import android.os.Build;
 import android.os.Handler;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
@@ -29,7 +30,7 @@ final class AppWatcher {
     void onWindowOpened(AccessibilityEvent event) {
         CharSequence name = event.getPackageName();
         CharSequence screen = event.getClassName();
-        if (name == null || screen == null) return;
+        if (name == null || screen == null || isRecordingRequest(name, screen)) return;
         // Clavier, volet des notifications, volume, bulle : l'appli dessous n'a pas changé.
         if (!isScreen(name.toString(), screen.toString())) return;
         report(name.toString());
@@ -65,6 +66,15 @@ final class AppWatcher {
             label = name;
         }
         NativeBridge.appInFront(name, label);
+    }
+
+    /** Demander à filmer une appli ne la fait pas quitter. */
+    private boolean isRecordingRequest(CharSequence name, CharSequence screen) {
+        if (RecordActivity.class.getName().contentEquals(screen)) return true;
+        // Les questions d'Android viennent d'applis à lui, sans icône dans l'accueil.
+        return Build.VERSION.SDK_INT >= 29 && RecordActivity.isAsking()
+                && packages.getLaunchIntentForPackage(name.toString()) == null
+                && !isHome(name.toString());
     }
 
     private boolean isScreen(String name, String screen) {

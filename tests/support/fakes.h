@@ -37,7 +37,10 @@ struct NoActions : Actions {
     void takeColorUnder(int) override {}
     void openColorPicker(int) override {}
     void closeColorPicker(std::optional<std::uint32_t>) override {}
+    void takeScreenshot() override {}
+    void toggleRecording() override {}
     void openMenu() override {}
+    void openClickerMenu() override {}
     void openCursorMenu(int) override {}
     void closeMenu() override {}
     void applyConfig(const Config&, bool) override {}
@@ -54,6 +57,10 @@ struct NoPlatform : Platform {
     bool canCaptureScreen() const override { return true; }
     void watchScreen(bool) override {}
     void captureForPick() override {}
+    void takeScreenshot() override {}
+    bool canRecordScreen() const override { return true; }
+    void startRecording(const Recording&) override {}
+    void stopRecording() override {}
     void openServiceSettings() override {}
     bool mayBlockAccess() const override { return true; }
     void openAppInfo() override {}
@@ -82,12 +89,14 @@ class BlockText final : public TextRasterizer {
     }
 };
 
-// Centres des boutons du panneau, en dp depuis le coin de sa fenêtre.
+// Centres des boutons du panneau, tous les outils présents, en dp depuis le coin de sa fenêtre.
 namespace panel {
 inline constexpr Point kLogo{36, 32};
 inline constexpr Point kRun{36, 84};
-inline constexpr Point kSettings{36, 135};
-inline constexpr Point kHide{36, 180};
+inline constexpr Point kCapture{36, 135};
+inline constexpr Point kRecord{36, 181};
+inline constexpr Point kSettings{36, 227};
+inline constexpr Point kHide{36, 272};
 }  // namespace panel
 
 // Où toucher l'écran principal quand `release` est proposée, en pixels. De seconds écrans, dans

@@ -160,7 +160,7 @@ void CursorPage::addColor(std::vector<Row>& rows, const Cursor& cursor, const Ui
     const Strings& t = state.strings;
     const ColorCondition& color = cursor.color;
     rows.push_back(section(t(Text::ColorCondition)));
-    if (!state.canReadColors) {
+    if (!state.canCapture) {
         rows.push_back(note(t(Text::ColorNeedsNewerAndroid)));
         return;
     }

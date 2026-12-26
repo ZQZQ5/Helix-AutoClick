@@ -9,12 +9,14 @@
 #include <string>
 #include <vector>
 
+#include "ui/menu/clicker_page.h"
 #include "ui/menu/color_page.h"
 #include "ui/menu/cursor_page.h"
 #include "ui/menu/general_page.h"
 #include "ui/menu/host.h"
 #include "ui/menu/menu_view.h"
 #include "ui/menu/number_page.h"
+#include "ui/menu/tool_pages.h"
 
 using namespace helix;
 using menu::Host;
@@ -56,14 +58,15 @@ struct Fixture {
     Metrics metrics{{1080, 2408}, 3, 1};
     Strings strings;
     bool animate = false;
-    bool canReadColors = true;
+    bool canCapture = true;
+    bool canRecord = true;
     std::optional<UpdateFlow> update{Version{0, 3, 0}};
     std::optional<AppInfo> app;
 
     explicit Fixture(int cursors = 1, Language language = Language::French) {
         actions.config.language = language;
         while (static_cast<int>(config().cursors.size()) < cursors) config().addCursor({});
-        openGeneral();
+        openClicker();
     }
 
     Config& config() { return actions.config; }
@@ -71,9 +74,10 @@ struct Fixture {
 
     UiState state() {
         strings = Strings(config().language);
-        return {true,     false,   animate, canReadColors,
+        return {true,     false,   animate, canCapture,
                 config(), strings, update ? &*update : nullptr,
-                true,     false,   app ? &*app : nullptr};
+                true,     false,   app ? &*app : nullptr,
+                canRecord};
     }
     std::string t(Text id) { return Strings(config().language)(id); }
     std::string title() {
@@ -88,8 +92,12 @@ struct Fixture {
     void openGeneral() {
         host.open(std::make_unique<menu::GeneralPage>(host, actions));
     }
-    void openCursor(int id) {
+    void openClicker() {
         openGeneral();
+        host.push(std::make_unique<menu::ClickerPage>(host, actions));
+    }
+    void openCursor(int id) {
+        openClicker();
         host.push(std::make_unique<menu::CursorPage>(host, actions, id));
     }
 
@@ -176,14 +184,75 @@ constexpr Language kBoth[] = {Language::French, Language::English};
 
 // --- Page générale ----------------------------------------------------------------------------
 
-TEST(general_lists_everything_in_both_languages) {
+TEST(general_lists_the_tools_in_both_languages) {
     for (const Language language : kBoth) {
         Fixture f(3, language);
+        f.openGeneral();
         CHECK_EQ(f.title(), f.t(Text::Settings));
+        CHECK(f.layout().back.w == 0);
         for (const Text label :
-             {Text::AllCursors, Text::Interval, Text::PressDuration, Text::ClickCount,
-              Text::Cursors, Text::AddCursor, Text::YourFinger, Text::PauseOnTouch, Text::Display,
+             {Text::Tools, Text::Clicker, Text::Capture, Text::Recorder, Text::Display,
               Text::PanelSize, Text::CursorSize, Text::PanelOpacity, Text::LanguageLabel}) {
+            CHECK(f.has(label));
+        }
+        CHECK_EQ(f.row(Text::Clicker).value, Strings(language)(Text::ManyCursors, "3"));
+        for (const Text tool : {Text::Clicker, Text::Capture, Text::Recorder}) {
+            f.openGeneral();
+            f.tap(tool);
+            CHECK_EQ(f.title(), f.t(tool));
+            // Retirer son bouton du panneau se voit dans la liste, et se défait.
+            f.tap(Text::InPanel);
+            f.tapAt(f.layout().back.center());
+            CHECK_EQ(f.title(), f.t(Text::Settings));
+            CHECK_EQ(f.row(tool).value, f.t(Text::SummaryOff));
+        }
+        CHECK(f.config().tools == (Tools{false, false, false}));
+        f.openClicker();
+        CHECK(f.has(Text::ClickerOffNote));
+        f.tap(Text::InPanel);
+        CHECK(f.config().tools == (Tools{true, false, false}));
+        CHECK(!f.has(Text::ClickerOffNote));
+    }
+}
+
+TEST(recorder_options) {
+    for (const Language language : kBoth) {
+        Fixture f(1, language);
+        f.openGeneral();
+        f.tap(Text::Recorder);
+        CHECK(f.has(Text::RecorderNote));
+        CHECK_EQ(f.row(Text::Quality).current, 1);
+        f.tap(Text::Quality, 2);
+        f.tap(Text::FrameRate, 0);
+        CHECK(!f.has(Text::SoundAppsNote));
+        f.tap(Text::SoundLabel, 1);
+        CHECK(f.has(Text::SoundAppsNote));
+        CHECK(f.config().recording == (Recording{2, false, Sound::Apps}));
+        f.tap(Text::SoundLabel, 2);
+        CHECK(f.config().recording.sound == Sound::Microphone);
+        CHECK(!f.has(Text::SoundAppsNote));
+    }
+}
+
+TEST(tools_say_which_android_they_need) {
+    Fixture f;
+    f.canCapture = f.canRecord = false;
+    f.openGeneral();
+    f.tap(Text::Capture);
+    CHECK(f.has(Text::CaptureNeedsNewerAndroid) && !f.has(Text::InPanel));
+    f.openGeneral();
+    f.tap(Text::Recorder);
+    CHECK(f.has(Text::RecorderNeedsNewerAndroid) && !f.has(Text::Quality));
+}
+
+TEST(clicker_lists_everything_in_both_languages) {
+    for (const Language language : kBoth) {
+        Fixture f(3, language);
+        CHECK_EQ(f.title(), f.t(Text::Clicker));
+        for (const Text label :
+             {Text::InPanel, Text::Configuration, Text::AllCursors, Text::Interval,
+              Text::PressDuration, Text::ClickCount, Text::Cursors, Text::AddCursor,
+              Text::YourFinger, Text::PauseOnTouch}) {
             CHECK(f.has(label));
         }
         CHECK_EQ(f.row(Text::Interval).value, std::string("100 ms"));
@@ -192,7 +261,7 @@ TEST(general_lists_everything_in_both_languages) {
     }
 }
 
-TEST(general_summarises_each_cursor) {
+TEST(clicker_summarises_each_cursor) {
     Fixture f(5);
     f.cursor(2).trigger = Trigger::AfterCursor;
     f.cursor(2).afterCursor = 1;
@@ -215,6 +284,7 @@ TEST(general_summarises_each_cursor) {
 
 TEST(general_choices_apply) {
     Fixture f;
+    f.openGeneral();
     f.tap(Text::PanelSize, 2);
     f.tap(Text::CursorSize, 0);
     CHECK_EQ(f.config().panelSize, 2);
@@ -226,7 +296,7 @@ TEST(general_choices_apply) {
     CHECK(f.has(Text::PanelOpacity));
 }
 
-TEST(general_adds_cursors_up_to_the_limit) {
+TEST(clicker_adds_cursors_up_to_the_limit) {
     Fixture f;
     f.tap(Text::AddCursor);
     CHECK_EQ(f.config().cursors.size(), std::size_t{2});
@@ -241,6 +311,7 @@ TEST(general_adds_cursors_up_to_the_limit) {
 TEST(update_check) {
     for (const Language language : kBoth) {
         Fixture f(1, language);
+        f.openGeneral();
         CHECK(f.row(Text::CheckUpdates).current == 1);
         const Host::Layout l = f.layout();
         CHECK(l.rows.back().row.kind == Row::Kind::Note);  // Tout en bas de la page.
@@ -276,12 +347,13 @@ TEST(installed_version_shows_its_notes) {
 TEST(new_version_comes_first) {
     for (const Language language : kBoth) {
         Fixture f(2, language);
+        f.openGeneral();
         CHECK(!f.has(Text::NewVersion));
         CHECK_EQ(f.layout().rows.front().row.label, std::string("Helix 0.3.0"));
         f.update->found({{0, 4, 0}, "", "https://exemple/helix.apk", 100});
         CHECK_EQ(f.row(Text::NewVersion).value, std::string("0.4.0"));
         const auto y = [&](Text label) { return f.layout().find(f.t(label))->rect.y; };
-        CHECK(y(Text::NewVersion) < y(Text::AllCursors));
+        CHECK(y(Text::NewVersion) < y(Text::Tools));
         CHECK_EQ(f.layout().rows.front().row.label, f.t(Text::NewVersion));  // À la même place.
         f.tap(Text::NewVersion);
         CHECK_EQ(f.actions.shown, 1);
@@ -356,6 +428,7 @@ TEST(app_configs) {
 
 TEST(keeping_the_screen_on) {
     Fixture f(1);
+    f.openGeneral();
     CHECK(!f.has(Text::KeepAwakeNote));
     f.tap(Text::KeepAwake);
     CHECK(f.config().keepAwake);
@@ -365,10 +438,9 @@ TEST(keeping_the_screen_on) {
 TEST(pause_on_touch) {
     for (const Language language : kBoth) {
         Fixture f(2, language);
-        // Entre les curseurs et l'affichage.
+        // Après les curseurs.
         const auto y = [&](Text label) { return f.layout().find(f.t(label))->rect.y; };
         CHECK(y(Text::AddCursor) < y(Text::YourFinger));
-        CHECK(y(Text::PauseOnTouch) < y(Text::Display));
 
         CHECK(!f.has(Text::ResumeAfter));
         CHECK(!f.has(Text::PauseNote));
@@ -396,6 +468,7 @@ TEST(pause_on_touch) {
 
 TEST(opacity_moves_by_five_and_saves_once) {
     Fixture f;
+    f.openGeneral();
     const Point knob = f.reveal(f.t(Text::PanelOpacity));
     const Rect track = f.layout().find(f.t(Text::PanelOpacity))->control;
     f.touch(TouchAction::Down, {track.right(), knob.y});
@@ -416,6 +489,7 @@ TEST(opacity_moves_by_five_and_saves_once) {
 
 TEST(interrupted_slide_is_still_saved) {
     Fixture f;
+    f.openGeneral();
     const Point knob = f.reveal(f.t(Text::PanelOpacity));
     const Rect track = f.layout().find(f.t(Text::PanelOpacity))->control;
     f.drag({track.right(), knob.y}, {track.x, knob.y}, TouchAction::Cancel);
@@ -434,7 +508,7 @@ TEST(keypad_edits_the_interval_in_both_languages) {
         f.type("2,5");
         f.confirm();
         CHECK(f.config().timing.interval == (Duration{9'000'000, Unit::Hours}));
-        CHECK_EQ(f.title(), f.t(Text::Settings));
+        CHECK_EQ(f.title(), f.t(Text::Clicker));
         CHECK_EQ(f.row(Text::Interval).value,
                  std::string(language == Language::French ? "2,5 h" : "2.5 h"));
         // Rouvert, il reprend la valeur, et valider sans rien toucher ne la change pas.
@@ -519,7 +593,7 @@ TEST(back_leaves_the_value_alone) {
     f.tap(Text::Interval);
     f.type("7");
     f.tapAt(f.layout().back.center());
-    CHECK_EQ(f.title(), f.t(Text::Settings));
+    CHECK_EQ(f.title(), f.t(Text::Clicker));
     CHECK_EQ(f.config().timing.interval.ms, std::int64_t{100});
     CHECK_EQ(f.actions.applied, 0);
 }
@@ -536,7 +610,7 @@ TEST(cursor_page_opens_from_the_list) {
         CHECK(!f.cursor(2).enabled);
         CHECK(f.cursor(1).enabled && f.cursor(3).enabled);
         f.tapAt(f.layout().back.center());
-        CHECK_EQ(f.title(), f.t(Text::Settings));
+        CHECK_EQ(f.title(), f.t(Text::Clicker));
     }
 }
 
@@ -778,7 +852,7 @@ TEST(color_condition) {
 
 TEST(color_condition_needs_a_recent_android) {
     Fixture f(2);
-    f.canReadColors = false;
+    f.canCapture = false;
     f.cursor(2).color.rule = ColorRule::Is;
     f.openCursor(2);
     CHECK(f.has(Text::ColorNeedsNewerAndroid));
@@ -799,8 +873,7 @@ TEST(deleting_takes_two_taps) {
     f.tap(Text::DeleteCursor);
     CHECK_EQ(f.config().cursors.size(), std::size_t{2});
     CHECK(f.config().find(2) == nullptr);
-    CHECK_EQ(f.title(), f.t(Text::Settings));
-    CHECK(f.layout().back.w == 0);
+    CHECK_EQ(f.title(), f.t(Text::Clicker));
 }
 
 TEST(pages_close_with_their_cursor) {
@@ -810,20 +883,20 @@ TEST(pages_close_with_their_cursor) {
     f.tap(Text::Interval);
     f.config().removeCursor(2);
     f.draw();
-    CHECK_EQ(f.title(), f.t(Text::Settings));
+    CHECK_EQ(f.title(), f.t(Text::Clicker));
 
     f.config().addCursor({});  // Un nouvel identifiant : la page ne revient pas.
-    CHECK_EQ(f.title(), f.t(Text::Settings));
+    CHECK_EQ(f.title(), f.t(Text::Clicker));
 
     f.openCursor(3);
     f.tap(Text::CustomColor);
     CHECK_EQ(f.title(), f.t(Text::CursorTint));
     f.config().removeCursor(3);
-    f.tapAt(f.layout().header.center());
-    CHECK_EQ(f.title(), f.t(Text::Settings));
+    f.tapAt({f.layout().close.x - 5, f.layout().header.center().y});
+    CHECK_EQ(f.title(), f.t(Text::Clicker));
 
     f.openCursor(99);
-    CHECK_EQ(f.title(), f.t(Text::Settings));
+    CHECK_EQ(f.title(), f.t(Text::Clicker));
 }
 
 // --- Couleurs ---------------------------------------------------------------------------------
@@ -952,7 +1025,7 @@ TEST(scrolling_stays_in_bounds_and_never_taps) {
     const Host::Layout l = f.layout();
     CHECK_EQ(l.rows.front().rect.y, top - l.maxScroll);
     CHECK(l.rows.back().rect.bottom() <= l.viewport.bottom() + 1);
-    CHECK_EQ(f.title(), f.t(Text::Settings));
+    CHECK_EQ(f.title(), f.t(Text::Clicker));
     CHECK_EQ(f.actions.applied, 0);
     // Moins de lignes : le défilement revient dans ses bornes.
     f.config().cursors.resize(1);
@@ -971,6 +1044,8 @@ TEST(scroll_is_kept_when_coming_back) {
 
 TEST(vertical_drag_on_a_slider_scrolls) {
     Fixture f(8);
+    f.metrics = {{1080, 1300}, 3, 1};  // Trop court pour toute la page.
+    f.openGeneral();
     const Point at = f.reveal(f.t(Text::PanelOpacity));
     const float before = f.layout().rows.front().rect.y;
     f.drag(at, at + Point{10, 400});
@@ -984,9 +1059,9 @@ TEST(sliding_off_a_row_cancels_the_tap) {
     const Point at = f.reveal(f.t(Text::Interval));
     f.touch(TouchAction::Down, at);
     f.touch(TouchAction::Cancel, at);
-    CHECK_EQ(f.title(), f.t(Text::Settings));
+    CHECK_EQ(f.title(), f.t(Text::Clicker));
     f.drag(at, at + Point{0, 200});
-    CHECK_EQ(f.title(), f.t(Text::Settings));
+    CHECK_EQ(f.title(), f.t(Text::Clicker));
 }
 
 TEST(only_animations_ask_for_another_frame) {
@@ -1139,15 +1214,26 @@ TEST(every_page_fits_every_screen) {
                 const std::string where = std::string(screen.name) + " x" +
                                           std::to_string(fontScale).substr(0, 4) + " " +
                                           (language == Language::French ? "fr " : "en ");
-                checkScreen(f, where + "générale");
+                f.config().recording.sound = Sound::Apps;
+                checkScreen(f, where + "autoclick");
                 f.reveal(f.t(Text::ResumeAfter));
                 checkScreen(f, where + "votre doigt");
+                f.openGeneral();
+                checkScreen(f, where + "générale");
                 f.reveal(f.t(Text::CheckUpdates));
                 checkScreen(f, where + "mises à jour");
                 f.openGeneral();
+                f.tap(Text::Capture);
+                checkScreen(f, where + "capture");
+                f.openGeneral();
+                f.tap(Text::Recorder);
+                checkScreen(f, where + "vidéo");
+                f.reveal(f.t(Text::SoundLabel), 2);
+                checkScreen(f, where + "vidéo, son");
+                f.openClicker();
                 f.tap(Text::Interval);
                 checkScreen(f, where + "clavier");
-                f.openGeneral();
+                f.openClicker();
                 f.tap(Text::ClickCount);
                 checkScreen(f, where + "nombre");
                 f.openCursor(1);
@@ -1161,7 +1247,7 @@ TEST(every_page_fits_every_screen) {
                 f.app = AppInfo{"com.jeu", "Un jeu au nom vraiment très long, comme il y en a"};
                 f.config().addGeneral();
                 f.config().enableApp(*f.app);
-                f.openGeneral();
+                f.openClicker();
                 f.tap(Text::Configuration);
                 checkScreen(f, where + "configs");
                 f.tap(f.app->label);
@@ -1207,6 +1293,11 @@ TEST(menu_view_opens_on_the_right_page) {
     f.openCursor(2);
     tap(f.reveal(f.t(Text::CursorEnabled)));
     CHECK(!f.cursor(2).enabled);
+
+    view.openClicker();
+    f.openClicker();
+    tap(f.reveal(f.t(Text::PauseOnTouch)));
+    CHECK(f.config().pauseOnTouch);
 
     view.open();
     f.openGeneral();

@@ -8,12 +8,15 @@ import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Typeface;
+import android.hardware.HardwareBuffer;
+import android.media.AudioRecord;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
 import android.util.SparseArray;
 import android.view.HapticFeedbackConstants;
+import android.view.Surface;
 
 import java.io.File;
 
@@ -31,6 +34,11 @@ final class NativeBridge {
     static final int TOUCH_MOVE = 1;
     static final int TOUCH_UP = 2;
     static final int TOUCH_CANCEL = 3;
+
+    // Mêmes valeurs que helix::App::RecordingEnd.
+    static final int RECORDING_SAVED = 0;
+    static final int RECORDING_CANCELLED = 1;
+    static final int RECORDING_FAILED = 2;
 
     private static final SparseArray<NativeView> views = new SparseArray<>();
     // Mêmes valeurs que helix::Font.
@@ -124,6 +132,38 @@ final class NativeBridge {
     /** Thread principal. image vaut null si la capture a échoué. */
     static native void pickCaptured(Bitmap image);
 
+    // Capture : les deux premières sur le thread principal, les deux autres sur n'importe lequel.
+
+    /** L'image est prise, Helix peut réapparaître. */
+    static native void screenshotTaken();
+
+    static native void screenshotDone(boolean saved);
+
+    /**
+     * Écrit l'image en PNG. dataSpace : une constante de DataSpace. Renvoie false si cette mémoire
+     * graphique n'est pas lisible par le processeur : passer alors par une copie.
+     */
+    static native boolean writePng(HardwareBuffer screen, int dataSpace, int fd);
+
+    static native boolean writePng(Bitmap copy, int dataSpace, int fd);
+
+    // Vidéo : thread principal, sauf finishRecorder().
+
+    /**
+     * Prend fd et le ferme. sound peut être null. Renvoie la surface où dessiner l'écran, et sa
+     * taille dans size ; null si aucun encodeur ne convient.
+     */
+    static native Surface startRecorder(int fd, int width, int height, AudioRecord sound,
+            int[] size);
+
+    /** Bloque jusqu'à la fin du fichier. Renvoie false s'il n'est pas lisible. */
+    static native boolean finishRecorder();
+
+    static native void recordingStarted();
+
+    /** end : RECORDING_SAVED, RECORDING_CANCELLED ou RECORDING_FAILED. */
+    static native void recordingStopped(int end);
+
     /** L'écran principal vient au premier plan. */
     static native void homeOpened();
 
@@ -170,6 +210,24 @@ final class NativeBridge {
         } else {
             main.post(() -> pickCaptured(null));
         }
+    }
+
+    static void takeScreenshot() {
+        ClickService service = ClickService.instance();
+        if (service != null) {
+            service.saveScreenshot();
+        } else {
+            main.post(() -> screenshotDone(false));
+        }
+    }
+
+    /** sound : une des constantes de RecordService. */
+    static void startRecording(int sound) {
+        main.post(() -> RecordActivity.open(context, sound));
+    }
+
+    static void stopRecording() {
+        main.post(RecordService::stop);
     }
 
     static void directClick(int cursor, float x, float y, int delayMs) {

@@ -16,6 +16,7 @@
 #include "support/check.h"
 #include "support/fakes.h"
 #include "ui/menu/cursor_page.h"
+#include "ui/menu/clicker_page.h"
 #include "ui/menu/general_page.h"
 #include "ui/menu/host.h"
 #include "ui/menu/menu_view.h"
@@ -62,6 +63,10 @@ public:
         for (std::thread& answer : pending) answer.join();
     }
     void captureForPick() override { ++picks; }
+    void takeScreenshot() override { ++shots; }
+    bool canRecordScreen() const override { return canRecord; }
+    void startRecording(const Recording& options) override { recordings.push_back(options); }
+    void stopRecording() override { ++recordingStops; }
     void checkForUpdate() override { ++updateChecks; }
     void openHome() override { ++homeOpenings; }
     void watchApps(bool on) override { watchingApps = on; }
@@ -79,6 +84,10 @@ public:
     std::atomic<int> directClicks{0};
     std::atomic<DirectResult> directResult{DirectResult::Clicked};
     int picks = 0;
+    int shots = 0;
+    bool canRecord = true;
+    std::vector<Recording> recordings;
+    int recordingStops = 0;
     int updateChecks = 0;
     int homeOpenings = 0;
     bool watchingApps = false;
@@ -186,14 +195,15 @@ struct Fixture {
         CHECK(window(kPanelSurface) != nullptr);
         tap(kPanelSurface, button * kDensity);
     }
-    // Où toucher une ligne du menu ouvert, sur la page générale ou celle d'un curseur : un second
-    // hôte dans le même état le dit.
-    Point menuRow(Text label, int cursor = 0, const Release* release = nullptr) {
+    enum class Page { General, Clicker, Cursor };
+    // Où toucher une ligne du menu ouvert sur cette page : un second hôte dans le même état le dit.
+    Point menuRow(Page page, Text label, int cursor = 0, const Release* release = nullptr) {
         paint(kMenuSurface, screen, kMenuDensity);
         testing::NoActions silent;
         TextEngine text(std::make_unique<testing::BlockText>());
         menu::Host twin(text, silent);
         twin.open(std::make_unique<menu::GeneralPage>(twin, silent));
+        if (page != Page::General) twin.push(std::make_unique<menu::ClickerPage>(twin, silent));
         if (cursor > 0) twin.push(std::make_unique<menu::CursorPage>(twin, silent, cursor));
         const Config config = saved();
         const Strings strings(config.language);
@@ -213,6 +223,7 @@ struct Fixture {
         TextEngine text(std::make_unique<testing::BlockText>());
         menu::Host twin(text, silent);
         twin.open(std::make_unique<menu::GeneralPage>(twin, silent));
+        twin.push(std::make_unique<menu::ClickerPage>(twin, silent));
         twin.push(std::make_unique<menu::ProfilesPage>(twin, silent));
         const Config config = saved();
         const Strings words(config.language);
@@ -238,10 +249,14 @@ struct Fixture {
         touch(cursor, TouchAction::Up, middle);
         paint(kMenuSurface, screen, kMenuDensity);
     }
-    // Comme l'utilisateur : l'engrenage, « Ajouter un curseur », puis un appui à côté du menu.
-    void addCursor() {
+    void openClicker() {
         press(kPanelSurface, kSettings * kDensity);
-        press(kMenuSurface, menuRow(Text::AddCursor));
+        press(kMenuSurface, menuRow(Page::General, Text::Clicker));
+    }
+    // Comme l'utilisateur : l'engrenage, « Autoclick », « Ajouter un curseur », puis un appui à côté du menu.
+    void addCursor() {
+        openClicker();
+        press(kMenuSurface, menuRow(Page::Clicker, Text::AddCursor));
         press(kMenuSurface, {5, 5});
         CHECK(window(kMenuSurface) == nullptr);
         redraw();
@@ -563,7 +578,7 @@ TEST(colorUnderTheCursorIsTakenByDefault) {
     CHECK_EQ(f.platform->picks, 2);
 
     // … mais se reprend sous le curseur quand on le demande, sans quitter le menu.
-    f.press(kMenuSurface, f.menuRow(Text::TakeColor, 1));
+    f.press(kMenuSurface, f.menuRow(Fixture::Page::Cursor, Text::TakeColor, 1));
     CHECK_EQ(f.platform->picks, 3);
     for (const WindowSpec& w : f.app->windows()) CHECK_EQ(w.opacity, 0);
     const ScreenImage again = solid(pixels, f.screen, 0x778899);
@@ -580,7 +595,7 @@ TEST(colorPickerFromTheMenu) {
     std::vector<std::uint32_t> pixels;
     const auto open = [&](std::uint32_t shown) {
         f.holdCursor();
-        f.press(kMenuSurface, f.menuRow(Text::PickColor, 1));
+        f.press(kMenuSurface, f.menuRow(Fixture::Page::Cursor, Text::PickColor, 1));
         const ScreenImage shot = solid(pixels, f.screen, shown);
         f.app->pickCaptured(&shot);
         CHECK(f.window(kPickerSurface) != nullptr);
@@ -906,7 +921,7 @@ TEST(newVersionOpensFromTheMenu) {
     f.tapPanel(kRun);
     CHECK(f.running());
     f.press(kPanelSurface, kSettings * kDensity);
-    f.press(kMenuSurface, f.menuRow(Text::NewVersion, 0, &release));
+    f.press(kMenuSurface, f.menuRow(Fixture::Page::General, Text::NewVersion, 0, &release));
     CHECK_EQ(f.platform->homeOpenings, 1);
     CHECK(f.window(kMenuSurface) == nullptr);
     CHECK(!f.running());
@@ -934,6 +949,107 @@ TEST(closedAnnouncementLeavesTheButton) {
     CHECK_EQ(f.platform->installed.size(), 1u);
 }
 
+TEST(aScreenshotNeverShowsHelix) {
+    Fixture f;
+    f.tapPanel(kRun);
+    f.tapPanel(kCapture);
+    CHECK_EQ(f.platform->shots, 1);
+    for (const WindowSpec& w : f.app->windows()) CHECK_EQ(w.opacity, 0);
+    CHECK(f.running());  // Les clics attendent, sans s'arrêter.
+    std::this_thread::sleep_for(120ms);
+    const std::size_t before = f.platform->strokes().size();
+    std::this_thread::sleep_for(300ms);
+    CHECK_EQ(f.platform->strokes().size(), before);
+    f.tapPanel(kCapture);  // Une seule à la fois.
+    CHECK_EQ(f.platform->shots, 1);
+
+    f.app->screenshotTaken();
+    for (const WindowSpec& w : f.app->windows()) CHECK_EQ(w.opacity, 100);
+    std::this_thread::sleep_for(300ms);
+    CHECK(f.platform->strokes().size() > before);
+    f.tapPanel(kCapture);  // L'image précédente n'est pas encore enregistrée.
+    CHECK_EQ(f.platform->shots, 1);
+    f.app->screenshotDone(true);
+    f.tapPanel(kCapture);
+    CHECK_EQ(f.platform->shots, 2);
+    f.app->screenshotDone(false);  // Échec avant même l'image : Helix réapparaît aussi.
+    for (const WindowSpec& w : f.app->windows()) CHECK_EQ(w.opacity, 100);
+}
+
+TEST(recordingTheScreen) {
+    Config config = Fixture::visible();
+    config.recording = {2, false, Sound::Microphone};
+    Fixture f(config);
+    f.tapPanel(kRun);
+    f.tapPanel(kRecord);
+    CHECK_EQ(f.platform->recordings.size(), 1u);
+    CHECK(f.platform->recordings.front() == config.recording);
+
+    // Tant qu'Android demande son accord à l'utilisateur, aucun clic ne peut répondre à sa place.
+    std::this_thread::sleep_for(120ms);
+    const std::size_t before = f.platform->strokes().size();
+    std::this_thread::sleep_for(300ms);
+    CHECK_EQ(f.platform->strokes().size(), before);
+    f.tapPanel(kRecord);
+    CHECK_EQ(f.platform->recordings.size(), 1u);
+    f.app->recordingStarted();
+    std::this_thread::sleep_for(300ms);
+    CHECK(f.platform->strokes().size() > before);  // On peut filmer ses clics.
+
+    f.tapPanel(kRecord);
+    CHECK_EQ(f.platform->recordingStops, 1);
+    f.tapPanel(kRecord);  // Le fichier se termine : rien d'autre ne démarre.
+    CHECK_EQ(f.platform->recordings.size(), 1u);
+    CHECK_EQ(f.platform->recordingStops, 1);
+    f.app->recordingStopped(App::RecordingEnd::Saved);
+    f.tapPanel(kRecord);
+    CHECK_EQ(f.platform->recordings.size(), 2u);
+    f.app->recordingStopped(App::RecordingEnd::Cancelled);  // Refusé.
+    f.tapPanel(kRecord);
+    CHECK_EQ(f.platform->recordings.size(), 3u);
+}
+
+TEST(nothingRecordsWithoutThePanel) {
+    Fixture f;
+    f.tapPanel(kRecord);
+    f.app->recordingStarted();
+    f.tapPanel(kHide);
+    CHECK_EQ(f.platform->recordingStops, 1);
+    f.app->recordingStopped(App::RecordingEnd::Saved);
+
+    // Masqué pendant la demande d'Android : la vidéo s'arrête aussitôt commencée.
+    f.tapShowPanel();
+    f.tapPanel(kRecord);
+    f.tapPanel(kHide);
+    CHECK_EQ(f.platform->recordingStops, 1);
+    f.app->recordingStarted();
+    CHECK_EQ(f.platform->recordingStops, 2);
+    f.app->recordingStopped(App::RecordingEnd::Saved);
+
+    // Service coupé.
+    f.tapShowPanel();
+    f.tapPanel(kRecord);
+    f.app->recordingStarted();
+    f.app->setServiceConnected(false);
+    CHECK_EQ(f.platform->recordingStops, 3);
+}
+
+TEST(removingAToolStopsIt) {
+    Fixture f;
+    f.tapPanel(kRun);
+    CHECK(f.running());
+    f.openClicker();
+    f.press(kMenuSurface, f.menuRow(Fixture::Page::Clicker, Text::InPanel));
+    f.press(kMenuSurface, {5, 5});
+    CHECK(!f.saved().tools.clicker);
+    CHECK(f.cursorWindows().empty());
+    std::this_thread::sleep_for(120ms);
+    const std::size_t before = f.platform->strokes().size();
+    std::this_thread::sleep_for(250ms);
+    CHECK_EQ(f.platform->strokes().size(), before);
+    CHECK(f.window(kPanelSurface)->bounds.h < 260 * kDensity);
+}
+
 TEST(eachAppLoadsItsOwnConfig) {
     const AppInfo game{"com.jeu", "Mon jeu"};
     const AppInfo other{"com.autre", "Autre"};
@@ -944,9 +1060,9 @@ TEST(eachAppLoadsItsOwnConfig) {
 
     // Dans le jeu, l'interrupteur du menu lui donne une copie de la config du moment.
     f.app->appInFront(game);
-    f.press(kPanelSurface, kSettings * kDensity);
+    f.openClicker();
     CHECK_EQ(f.platform->appQuestions, 1);
-    f.press(kMenuSurface, f.menuRow(Text::Configuration));
+    f.press(kMenuSurface, f.menuRow(Fixture::Page::Clicker, Text::Configuration));
     f.press(kMenuSurface, f.profilesRow(f.strings()(Text::OwnConfig, game.label), game));
     f.press(kMenuSurface, {5, 5});
     f.redraw();
@@ -984,8 +1100,8 @@ TEST(eachAppLoadsItsOwnConfig) {
     CHECK(length(cursorAt(f) - Point{200, 1800}) < 3);
 
     // Sans plus aucune config d'appli, il n'écoute plus.
-    f.press(kPanelSurface, kSettings * kDensity);
-    f.press(kMenuSurface, f.menuRow(Text::Configuration));
+    f.openClicker();
+    f.press(kMenuSurface, f.menuRow(Fixture::Page::Clicker, Text::Configuration));
     f.press(kMenuSurface, f.profilesRow(f.strings()(Text::OwnConfig, game.label), game));
     CHECK(!f.platform->watchingApps);
     CHECK(length(cursorAt(f) - general) < 3);

@@ -30,7 +30,7 @@ constexpr float kOptionInset = 4;  // Bordure comprise.
 constexpr float kOptionRadius = 6;
 constexpr float kMinTouch = 44;
 
-constexpr char kAppName[] = "Helix AutoClick";
+constexpr char kAppName[] = "Helix";
 
 // Tailles et interlignes du texte.
 constexpr float kTitle = 18;
@@ -358,12 +358,13 @@ void HomeView::drawCard(Canvas& canvas, const Layout& l, const UiState& state) {
     const Strings& strings = state.strings;
     const Timing& timing = state.config.timing;
     const float gap = 12 * l.u;
+    const bool clicker = state.config.tools.clicker;
     // Un débit unique n'a de sens que si tous les curseurs suivent le rythme commun.
     const bool shared = state.config.sharedTimingOnly();
     const std::int64_t beat = std::max(timing.averageInterval(), timing.press.ms);
     drawPair(canvas, left, right, l.cardHeader.center().y, gap,
              {strings(Text::QuickSettings), theme::strong(14.5f * l.su), theme::kText},
-             {shared ? strings.clickRate(beat) : std::string(), theme::tag(12 * l.su),
+             {clicker && shared ? strings.clickRate(beat) : std::string(), theme::tag(12 * l.su),
               mix(theme::kTextDim, theme::kBlueHigh, active_.value())});
 
     drawPair(canvas, left, l.switchTrack.x, l.toggleRow.center().y, gap,
@@ -373,11 +374,11 @@ void HomeView::drawCard(Canvas& canvas, const Layout& l, const UiState& state) {
     const bool pressed = pressed_ == Button::Interval;
     p.framed(l.gear, theme::kRadiusMd, pressed ? theme::kSurface3 : theme::kSurface2);
     icons::gear(canvas, l.gear.center(), l.u, pressed ? theme::kText : theme::kTextDim);
+    const Text label = !clicker ? Text::Settings : shared ? Text::Interval : Text::AllCursors;
     drawPair(canvas, left, l.gear.x - 14 * l.u, l.intervalRow.center().y, gap,
-             {strings(shared ? Text::Interval : Text::AllCursors), theme::body(15 * l.su),
-              theme::kText},
-             {strings.wait(timing.interval, timing.intervalSpread), theme::mono(14 * l.su),
-              theme::kText});
+             {strings(label), theme::body(15 * l.su), theme::kText},
+             {clicker ? strings.wait(timing.interval, timing.intervalSpread) : std::string(),
+              theme::mono(14 * l.su), theme::kText});
 }
 
 void HomeView::drawUpdate(const Painter& p, const Layout& l, const UiState& state) {
@@ -458,7 +459,10 @@ void HomeView::touch(const TouchEvent& event, const Metrics& metrics, const UiSt
                     if (!UpdateProgress::visible(*state.update)) actions_.installUpdate();
                     break;
                 case Button::Toggle: actions_.toggleOverlay(); break;
-                case Button::Interval: actions_.openMenu(); break;
+                case Button::Interval:
+                    if (state.config.tools.clicker) actions_.openClickerMenu();
+                    else actions_.openMenu();
+                    break;
                 case Button::Authorize:
                     if (helping_) actions_.openAppInfo(); else actions_.openServiceSettings();
                     break;

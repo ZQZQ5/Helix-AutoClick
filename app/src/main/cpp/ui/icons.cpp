@@ -22,6 +22,21 @@ void cross(Canvas& canvas, Point center, float s, Color c) {
     canvas.line(center + Point{-d, d}, center + Point{d, -d}, kStroke * s, c);
 }
 
+void check(Canvas& canvas, Point center, float s, Color c) {
+    const Point corner = center + Point{-1.6f, 4.2f} * s;
+    canvas.line(center + Point{-5.6f, 0.2f} * s, corner, 2.f * s, c);
+    canvas.line(corner, center + Point{5.8f, -4.4f} * s, 2.f * s, c);
+}
+
+void camera(Canvas& canvas, Point center, float s, Color c) {
+    const Rect body = Rect::around(center + Point{0, 1.1f * s}, 18.4f * s, 13.2f * s);
+    canvas.roundRectOutline(body, 3.6f * s, kStroke * s, c);
+    canvas.ring(center + Point{0, 1.1f * s}, 3.4f * s, kStroke * s, c);
+    // Le viseur, posé sur le bord du boîtier.
+    canvas.line({center.x - 3 * s, body.y - 1.7f * s}, {center.x + 3 * s, body.y - 1.7f * s},
+                kStroke * s, c);
+}
+
 void arrowDown(Canvas& canvas, Point center, float s, Color c) {
     const Point tip = center + Point{0, 3.3f * s};
     canvas.line(center - Point{0, 3.3f * s}, tip, kStroke * s, c);

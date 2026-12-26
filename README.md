@@ -1,9 +1,14 @@
-# Helix-AutoClick
+# Helix
 
-Un autoclicker Android à plusieurs curseurs, dans le style de [helix.kim](https://helix.kim).
-Le moteur, l'interface et le rendu sont écrits en C++ ; le Java se limite à ce qu'Android impose.
+Des outils pour Android dans un panneau flottant, dans le style de [helix.kim](https://helix.kim) :
+autoclick, capture et vidéo de l'écran. Le moteur, l'interface, les images et les vidéos sont traités en
+C++ ; le Java se limite à ce qu'Android impose.
 
-## Ce qu'il fait
+## Les outils
+
+Chacun a son bouton dans le panneau, qu'on peut retirer.
+
+### Autoclick
 
 - **Plusieurs curseurs** en même temps, y compris dans deux applis en écran scindé.
 - **Chaque curseur se règle à part** : maintenez-le pour ouvrir ses réglages.
@@ -15,25 +20,41 @@ Le moteur, l'interface et le rendu sont écrits en C++ ; le Java se limite à ce
 - **Une config par appli**, chargée dès qu'elle s'ouvre, et jusqu'à neuf configs générales.
 - **Clic direct**, au choix : active le bouton de l'appli sans toucher l'écran, quand elle le permet.
 - **Pause au toucher** : les clics s'arrêtent quand vous touchez l'écran, puis reprennent.
+
+### Capture d'écran
+
+- **Chaque pixel de l'écran**, sans perte, en PNG, sans le panneau ni les curseurs.
+- L'image va dans l'album Helix de la galerie.
+
+### Vidéo de l'écran
+
+- **MP4**, en trois qualités, à 30 ou 60 images par seconde.
+- Sans son, avec celui des applis, ou avec le micro.
+- Android demande votre accord avant chaque vidéo.
+
+### Partout
+
 - **Mises à jour depuis l'appli**, avec les nouveautés de chaque version.
 - **Panneau flottant** par-dessus les autres applis, repliable en une petite pastille.
 - **Français et anglais.** Tous les réglages sont conservés après un redémarrage.
 
 ## Installer
 
-Android 7 ou plus récent ; Android 11 pour les conditions de couleur.
+Android 7 ou plus récent ; Android 10 pour la vidéo, Android 11 pour la capture et les conditions de
+couleur.
 
 1. Installez l'APK de la [dernière version](https://github.com/ZQZQ5/Helix-AutoClick/releases/latest),
    ouvrez Helix, puis touchez « Ouvrir les réglages ».
-2. Activez **Helix AutoClick** dans l'accessibilité : Android l'exige pour toucher l'écran à votre
-   place. Si Android répond que l'accès est refusé, touchez « Accès refusé ? » dans Helix : c'est
+2. Activez **Helix** dans l'accessibilité : Android l'exige pour lire et toucher l'écran à
+   votre place. Si Android répond que l'accès est refusé, touchez « Accès refusé ? » dans Helix : c'est
    courant sous Android 13 et plus pour une appli installée hors du Play Store.
 3. Activez « Afficher le panneau », placez les curseurs, et démarrez.
 
-Helix ne lit l'écran que pour les curseurs réglés sur une couleur, et les boutons des autres applis
-que pour les curseurs en clic direct. Il ne suit le nom de l'appli ouverte que si au moins une appli a
-sa config. Il n'enregistre aucune image et n'envoie rien : Internet ne sert qu'à consulter les versions
-publiées ici.
+Helix ne lit l'écran que pour vos captures, vos vidéos et les curseurs réglés sur une couleur, et les
+boutons des autres applis que pour les curseurs en clic direct. Il ne suit le nom de l'appli ouverte que
+si au moins une appli a sa config. Images et vidéos restent sur votre téléphone, rien n'est envoyé :
+Internet ne sert qu'à consulter les versions publiées ici. Ce qu'une appli protège, comme celle d'une
+banque, reste noir : Helix ne contourne pas cette protection.
 
 ## Compiler
 

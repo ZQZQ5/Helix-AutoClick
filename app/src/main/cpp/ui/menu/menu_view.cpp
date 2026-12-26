@@ -1,5 +1,6 @@
 #include "ui/menu/menu_view.h"
 
+#include "ui/menu/clicker_page.h"
 #include "ui/menu/cursor_page.h"
 #include "ui/menu/general_page.h"
 #include "ui/menu/host.h"
@@ -15,8 +16,13 @@ MenuView::~MenuView() = default;
 
 void MenuView::open() { host_->open(std::make_unique<menu::GeneralPage>(*host_, actions_)); }
 
-void MenuView::openCursor(int id) {
+void MenuView::openClicker() {
     open();
+    host_->push(std::make_unique<menu::ClickerPage>(*host_, actions_));
+}
+
+void MenuView::openCursor(int id) {
+    openClicker();
     host_->push(std::make_unique<menu::CursorPage>(*host_, actions_, id));
 }
 

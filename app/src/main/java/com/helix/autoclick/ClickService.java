@@ -247,6 +247,14 @@ public final class ClickService extends AccessibilityService {
         if (captures != null) captures.watch(on);
     }
 
+    void saveScreenshot() {
+        if (captures != null) {
+            captures.save();
+        } else {
+            main.post(() -> NativeBridge.screenshotDone(false));
+        }
+    }
+
     void captureForPick() {
         if (captures != null) {
             captures.pick();

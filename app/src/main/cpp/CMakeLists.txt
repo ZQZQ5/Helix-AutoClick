@@ -24,6 +24,7 @@ add_library(helix_core STATIC
     core/duration.cpp
     core/update_flow.cpp
     core/version.cpp
+    core/video_plan.cpp
     engine/click_engine.cpp
     engine/click_plan.cpp
     engine/color_watch.cpp
@@ -45,6 +46,7 @@ add_library(helix_core STATIC
     ui/scroller.cpp
     ui/trajectory.cpp
     ui/update_dialog.cpp
+    ui/menu/clicker_page.cpp
     ui/menu/color_page.cpp
     ui/menu/cursor_page.cpp
     ui/menu/general_page.cpp
@@ -54,7 +56,8 @@ add_library(helix_core STATIC
     ui/menu/number_page.cpp
     ui/menu/profiles_page.cpp
     ui/menu/row_view.cpp
-    ui/menu/segments.cpp)
+    ui/menu/segments.cpp
+    ui/menu/tool_pages.cpp)
 target_compile_features(helix_core PUBLIC cxx_std_20)
 target_include_directories(helix_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_options(helix_core PRIVATE -Wall -Wextra -Wpedantic -Wshadow)
@@ -64,10 +67,16 @@ if(ANDROID)
     target_compile_options(helix_core PRIVATE -O3)
     set_target_properties(helix_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
-    add_library(helix SHARED android/jni_bridge.cpp)
+    add_library(helix SHARED
+        android/jni_bridge.cpp
+        android/jvm.cpp
+        android/mp4_file.cpp
+        android/png_file.cpp
+        android/screen_recorder.cpp
+        android/sound_source.cpp)
     target_compile_options(helix PRIVATE -Wall -Wextra -Wpedantic -Wshadow -fvisibility=hidden)
     # Pages mémoire de 16 Ko : exigé par les appareils récents sous Android 15 et plus.
     target_link_options(helix PRIVATE
         -Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384)
-    target_link_libraries(helix PRIVATE helix_core jnigraphics log)
+    target_link_libraries(helix PRIVATE helix_core android jnigraphics log mediandk)
 endif()

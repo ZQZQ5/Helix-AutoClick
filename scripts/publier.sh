@@ -51,7 +51,7 @@ work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 stage=$work/fichiers
 mkdir -p "$stage/.github/workflows"
 cp .github/workflows/publier.yml "$stage/.github/workflows/"
-cp "$apk" "$stage/Helix-AutoClick-$version.apk"
+cp "$apk" "$stage/Helix-$version.apk"
 echo "$version" > "$stage/version"; git rev-parse HEAD > "$stage/commit"; echo "$notes" > "$stage/notes.md"
 export GIT_INDEX_FILE="$work/index"
 git --work-tree="$stage" add -f -A

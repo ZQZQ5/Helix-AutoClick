@@ -3,6 +3,7 @@
 #include <android/api-level.h>
 #include <android/bitmap.h>
 #include <android/log.h>
+#include <android/native_window_jni.h>
 #include <jni.h>
 
 #include <chrono>
@@ -12,6 +13,9 @@
 #include <string>
 #include <vector>
 
+#include "android/jvm.h"
+#include "android/png_file.h"
+#include "android/screen_recorder.h"
 #include "app/app.h"
 #include "engine/swipe_path.h"
 
@@ -19,9 +23,10 @@ namespace {
 
 using namespace helix;
 
-JavaVM* gVm = nullptr;
 jclass gBridge = nullptr;
 App* gApp = nullptr;  // Vit autant que le processus.
+Recording gRecording;  // Ce qui a été demandé, le temps qu'Android obtienne l'accord.
+std::unique_ptr<ScreenRecorder> gRecorder;
 
 struct Methods {
     jmethodID dispatchGesture;
@@ -31,6 +36,9 @@ struct Methods {
     jmethodID requestFrame;
     jmethodID watchScreen;
     jmethodID captureForPick;
+    jmethodID takeScreenshot;
+    jmethodID startRecording;
+    jmethodID stopRecording;
     jmethodID openServiceSettings;
     jmethodID openAppInfo;
     jmethodID openHome;
@@ -42,43 +50,6 @@ struct Methods {
     jmethodID installUpdate;
     jmethodID renderText;
 } gMethods;
-
-// Rattache le thread du moteur à la JVM au premier appel, et le détache à sa fin.
-JNIEnv* currentEnv() {
-    JNIEnv* env = nullptr;
-    if (gVm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) == JNI_OK) return env;
-    struct Attachment {
-        JNIEnv* env = nullptr;
-        Attachment() { gVm->AttachCurrentThread(&env, nullptr); }
-        ~Attachment() { gVm->DetachCurrentThread(); }
-    };
-    thread_local Attachment attachment;
-    return attachment.env;
-}
-
-bool clearException(JNIEnv* env) {
-    if (!env->ExceptionCheck()) return false;
-    env->ExceptionDescribe();
-    env->ExceptionClear();
-    return true;
-}
-
-// Référence libérée en fin de portée. Le thread du moteur ne rend jamais la main à Java : sans
-// cela, chaque geste en laisserait derrière lui.
-template <class T>
-class LocalRef {
-public:
-    LocalRef(JNIEnv* env, T ref) : env_(env), ref_(ref) {}
-    ~LocalRef() { env_->DeleteLocalRef(ref_); }
-    LocalRef(const LocalRef&) = delete;
-    LocalRef& operator=(const LocalRef&) = delete;
-
-    T get() const { return ref_; }
-
-private:
-    JNIEnv* env_;
-    T ref_;
-};
 
 std::string toString(JNIEnv* env, jstring text) {
     const char* chars = env->GetStringUTFChars(text, nullptr);
@@ -135,16 +106,16 @@ public:
         }
         const auto pointCount = static_cast<jsize>(points.size());
         const auto strokeCount = static_cast<jsize>(strokes.size());
-        JNIEnv* env = currentEnv();
-        const LocalRef javaPoints(env, env->NewFloatArray(pointCount));
-        const LocalRef javaStrokes(env, env->NewIntArray(strokeCount));
-        if (clearException(env)) return false;
+        JNIEnv* env = jvm::env();
+        const jvm::LocalRef javaPoints(env, env->NewFloatArray(pointCount));
+        const jvm::LocalRef javaStrokes(env, env->NewIntArray(strokeCount));
+        if (jvm::failed(env)) return false;
         env->SetFloatArrayRegion(javaPoints.get(), 0, pointCount, points.data());
         env->SetIntArrayRegion(javaStrokes.get(), 0, strokeCount, strokes.data());
         const jboolean accepted = env->CallStaticBooleanMethod(
             gBridge, gMethods.dispatchGesture, static_cast<jlong>(gesture.id), javaPoints.get(),
             javaStrokes.get());
-        return !clearException(env) && accepted;
+        return !jvm::failed(env) && accepted;
     }
     std::size_t maxStrokes() const override {
         return android_get_device_api_level() >= 30 ? kMaxStrokes : 10;
@@ -168,6 +139,16 @@ public:
         call(gMethods.watchScreen, static_cast<jboolean>(on));
     }
     void captureForPick() override { call(gMethods.captureForPick); }
+    void takeScreenshot() override { call(gMethods.takeScreenshot); }
+    bool canRecordScreen() const override {
+        static const bool supported = android_get_device_api_level() >= 29;
+        return supported;
+    }
+    void startRecording(const Recording& options) override {
+        gRecording = options;
+        call(gMethods.startRecording, static_cast<jint>(options.sound));
+    }
+    void stopRecording() override { call(gMethods.stopRecording); }
     void openServiceSettings() override { call(gMethods.openServiceSettings); }
     bool mayBlockAccess() const override {
         static const bool restricted = android_get_device_api_level() >= 33;
@@ -179,25 +160,25 @@ public:
     void askAppInFront() override { call(gMethods.askAppInFront); }
     void hapticTick() override { call(gMethods.hapticTick); }
     Version appVersion() const override {
-        JNIEnv* env = currentEnv();
-        const LocalRef name(env, static_cast<jstring>(env->CallStaticObjectMethod(
+        JNIEnv* env = jvm::env();
+        const jvm::LocalRef name(env, static_cast<jstring>(env->CallStaticObjectMethod(
                                      gBridge, gMethods.appVersion)));
-        if (clearException(env) || name.get() == nullptr) return {};
+        if (jvm::failed(env) || name.get() == nullptr) return {};
         return parseVersion(toString(env, name.get())).value_or(Version{});
     }
     void checkForUpdate() override { call(gMethods.checkForUpdate); }
     void installUpdate(const Release& release) override {
-        JNIEnv* env = currentEnv();
-        const LocalRef url(env, env->NewStringUTF(release.url.c_str()));
+        JNIEnv* env = jvm::env();
+        const jvm::LocalRef url(env, env->NewStringUTF(release.url.c_str()));
         call(gMethods.installUpdate, url.get(), static_cast<jlong>(release.size));
     }
 
 private:
     template <class... Args>
     void call(jmethodID method, Args... args) {
-        JNIEnv* env = currentEnv();
+        JNIEnv* env = jvm::env();
         env->CallStaticVoidMethod(gBridge, method, args...);
-        clearException(env);
+        jvm::failed(env);
     }
 };
 
@@ -205,14 +186,14 @@ class AndroidTextRasterizer final : public TextRasterizer {
 public:
     TextMask rasterize(const std::string& utf8, TextStyle style) override {
         TextMask mask;
-        JNIEnv* env = currentEnv();
-        const LocalRef text(env, env->NewStringUTF(utf8.c_str()));
-        const LocalRef metrics(env, env->NewFloatArray(2));
-        const LocalRef bitmap(
+        JNIEnv* env = jvm::env();
+        const jvm::LocalRef text(env, env->NewStringUTF(utf8.c_str()));
+        const jvm::LocalRef metrics(env, env->NewFloatArray(2));
+        const jvm::LocalRef bitmap(
             env, env->CallStaticObjectMethod(gBridge, gMethods.renderText, text.get(), style.size,
                                              static_cast<jint>(style.font), style.tracking,
                                              metrics.get()));
-        if (clearException(env)) return mask;
+        if (jvm::failed(env)) return mask;
         jfloat values[2] = {};
         env->GetFloatArrayRegion(metrics.get(), 0, 2, values);
         mask.advance = values[0];
@@ -316,6 +297,49 @@ void pickCaptured(JNIEnv* env, jclass, jobject bitmap) {
     gApp->pickCaptured(locked.isRgba() ? &image : nullptr);
 }
 
+void screenshotTaken(JNIEnv*, jclass) { gApp->screenshotTaken(); }
+
+void screenshotDone(JNIEnv*, jclass, jboolean saved) { gApp->screenshotDone(saved); }
+
+jboolean writePngFrom(JNIEnv* env, jclass, jobject screen, jint dataSpace, jint fd) {
+    return writePng(env, screen, dataSpace, fd);
+}
+
+jboolean writePngCopy(JNIEnv* env, jclass, jobject bitmap, jint dataSpace, jint fd) {
+    const LockedBitmap locked(env, bitmap);
+    if (!locked.pixels()) return JNI_FALSE;
+    AndroidBitmapInfo info = locked.info();
+    info.flags = ANDROID_BITMAP_FLAGS_ALPHA_OPAQUE;
+    return writePng(info, locked.pixels(), dataSpace, fd);
+}
+
+jobject startRecorder(JNIEnv* env, jclass, jint fd, jint width, jint height, jobject sound,
+                      jintArray size) {
+    std::unique_ptr<SoundSource> source;
+    if (sound) source = std::make_unique<SoundSource>(env, sound);
+    gRecorder = ScreenRecorder::start(fd, {static_cast<float>(width), static_cast<float>(height)},
+                                      gRecording, std::move(source));
+    if (!gRecorder) return nullptr;
+    const jint chosen[] = {gRecorder->format().width, gRecorder->format().height};
+    env->SetIntArrayRegion(size, 0, 2, chosen);
+    if (__builtin_available(android 26, *)) {
+        return ANativeWindow_toSurface(env, gRecorder->surface());
+    }
+    return nullptr;
+}
+
+jboolean finishRecorder(JNIEnv*, jclass) {
+    const bool saved = gRecorder && gRecorder->finish();
+    gRecorder.reset();
+    return saved;
+}
+
+void recordingStarted(JNIEnv*, jclass) { gApp->recordingStarted(); }
+
+void recordingStopped(JNIEnv*, jclass, jint end) {
+    gApp->recordingStopped(static_cast<App::RecordingEnd>(end));
+}
+
 void homeOpened(JNIEnv*, jclass) { gApp->homeOpened(); }
 
 void appInFront(JNIEnv* env, jclass, jstring package, jstring label) {
@@ -342,7 +366,7 @@ JNINativeMethod native(const char* name, const char* signature, F* function) {
 }  // namespace
 
 extern "C" JNIEXPORT jint JNI_OnLoad(JavaVM* vm, void*) {
-    gVm = vm;
+    jvm::init(vm);
     JNIEnv* env = nullptr;
     if (vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK) return JNI_ERR;
 
@@ -365,6 +389,15 @@ extern "C" JNIEXPORT jint JNI_OnLoad(JavaVM* vm, void*) {
         native("userTouched", "()V", userTouched),
         native("watchCaptured", "(Landroid/graphics/Bitmap;J)V", watchCaptured),
         native("pickCaptured", "(Landroid/graphics/Bitmap;)V", pickCaptured),
+        native("screenshotTaken", "()V", screenshotTaken),
+        native("screenshotDone", "(Z)V", screenshotDone),
+        native("writePng", "(Landroid/hardware/HardwareBuffer;II)Z", writePngFrom),
+        native("writePng", "(Landroid/graphics/Bitmap;II)Z", writePngCopy),
+        native("startRecorder", "(IIILandroid/media/AudioRecord;[I)Landroid/view/Surface;",
+               startRecorder),
+        native("finishRecorder", "()Z", finishRecorder),
+        native("recordingStarted", "()V", recordingStarted),
+        native("recordingStopped", "(I)V", recordingStopped),
         native("homeOpened", "()V", homeOpened),
         native("appInFront", "(Ljava/lang/String;Ljava/lang/String;)V", appInFront),
         native("releaseFound", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;J)V",
@@ -382,6 +415,9 @@ extern "C" JNIEXPORT jint JNI_OnLoad(JavaVM* vm, void*) {
     gMethods.requestFrame = env->GetStaticMethodID(gBridge, "requestFrame", "(I)V");
     gMethods.watchScreen = env->GetStaticMethodID(gBridge, "watchScreen", "(Z)V");
     gMethods.captureForPick = env->GetStaticMethodID(gBridge, "captureForPick", "()V");
+    gMethods.takeScreenshot = env->GetStaticMethodID(gBridge, "takeScreenshot", "()V");
+    gMethods.startRecording = env->GetStaticMethodID(gBridge, "startRecording", "(I)V");
+    gMethods.stopRecording = env->GetStaticMethodID(gBridge, "stopRecording", "()V");
     gMethods.openServiceSettings = env->GetStaticMethodID(gBridge, "openServiceSettings", "()V");
     gMethods.openAppInfo = env->GetStaticMethodID(gBridge, "openAppInfo", "()V");
     gMethods.watchApps = env->GetStaticMethodID(gBridge, "watchApps", "(Z)V");

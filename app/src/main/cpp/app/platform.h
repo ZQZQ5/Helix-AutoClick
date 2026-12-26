@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/config.h"
 #include "core/update_flow.h"
 #include "engine/gesture.h"
 
@@ -43,6 +44,16 @@ public:
     virtual void watchScreen(bool on) = 0;
     // Une seule, une fois les fenêtres de Helix effacées : App::pickCaptured().
     virtual void captureForPick() = 0;
+    // Une image de l'écran sans Helix dessus, dans la galerie : App::screenshotTaken() quand elle
+    // est prise, puis App::screenshotDone() quand elle est enregistrée ou perdue. Toujours les deux.
+    virtual void takeScreenshot() = 0;
+
+    // Vidéo de l'écran (Android 10 ou plus récent).
+    virtual bool canRecordScreen() const = 0;
+    // Android demande d'abord son accord à l'utilisateur, à chaque fois : App::recordingStarted(),
+    // puis App::recordingStopped() à la fin. La seconde seule s'il refuse.
+    virtual void startRecording(const Recording& options) = 0;
+    virtual void stopRecording() = 0;
 
     virtual void openServiceSettings() = 0;
     virtual bool mayBlockAccess() const = 0;  // Voir UiState.

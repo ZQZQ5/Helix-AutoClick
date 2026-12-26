@@ -66,6 +66,12 @@ void visitGlobals(auto& file, auto& config) {
     file.number("general_profile", config.generalProfile, 0, kMaxProfileId);
     file.flag("check_updates", config.checkUpdates);
     file.version("dismissed_update", config.dismissedUpdate);
+    file.flag("tool_clicker", config.tools.clicker);
+    file.flag("tool_capture", config.tools.capture);
+    file.flag("tool_recorder", config.tools.recorder);
+    file.number("record_quality", config.recording.quality, 0, 2);
+    file.flag("record_smooth", config.recording.smooth);
+    file.choice("record_sound", config.recording.sound, kLastSound);
     file.number("panel_size", config.panelSize, 0, 2);
     file.number("cursor_size", config.cursorSize, 0, 2);
     file.number("panel_opacity", config.panelOpacity, kMinOpacity, 100);
