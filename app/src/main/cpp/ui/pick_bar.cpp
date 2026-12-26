@@ -29,8 +29,8 @@ PickBar PickBar::layout(const Metrics& metrics, bool onTop, const std::optional<
         return Rect{(size.w - width) / 2, y, width, kHeight * u};
     };
     const auto covers = [&](bool top) {
-        const Rect bar = at(top).inset(-12 * u);
-        return chosen && chosen->bottom() > bar.y && chosen->y < bar.bottom();
+        const Rect taken = at(top).inset(-12 * u);
+        return chosen && chosen->bottom() > taken.y && chosen->y < taken.bottom();
     };
     l.onTop = covers(onTop) && !covers(!onTop) ? !onTop : onTop;
     l.bar = at(l.onTop);

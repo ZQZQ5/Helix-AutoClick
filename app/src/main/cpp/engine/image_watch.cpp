@@ -19,7 +19,7 @@ void ImageWatch::setPlan(const ClickPlan& plan, Size screen, Rect helix, const F
             }
         }
         // Image perdue : jamais vue, donc jamais de clic.
-        if (pattern) watched.push_back({cursor.id, pattern, wanted.clickAt, wanted.clicksOnTarget()});
+        if (pattern) watched.push_back({cursor.id, pattern, wanted.clickAt, wanted.clicksOnTarget() && !cursor.onlyLooks});
     }
     patterns_ = std::move(kept);
     const std::lock_guard lock(mutex_);

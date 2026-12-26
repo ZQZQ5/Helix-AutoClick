@@ -128,6 +128,9 @@ final class NativeBridge {
     /** Depuis n'importe quel thread. Un vrai doigt vient de se poser hors de Helix. */
     static native void userTouched();
 
+    /** Thread principal, après callBack(). */
+    private static native void called();
+
     /** Depuis n'importe quel thread. requestedAtNanos : System.nanoTime(). */
     static native void watchCaptured(Bitmap image, long requestedAtNanos);
 
@@ -208,6 +211,10 @@ final class NativeBridge {
     static boolean dispatchGesture(long id, float[] points, int[] strokes) {
         ClickService service = ClickService.instance();
         return service != null && service.dispatch(id, points, strokes);
+    }
+
+    static void callBack() {
+        main.post(NativeBridge::called);
     }
 
     static void syncWindows() {

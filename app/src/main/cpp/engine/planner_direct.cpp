@@ -14,9 +14,6 @@ using namespace std::chrono_literals;
 constexpr auto kAnswerTimeout = 6s;  // Au-delà, la réponse n'arrivera plus.
 constexpr auto kSilencePause = 1s;   // Une appli qui ne répond pas n'a pas besoin de plus de clics.
 constexpr auto kFingerFallback = 3s;
-// Android joue un geste un peu après l'heure prévue : un suiveur direct, sans cette marge,
-// cliquerait avant que le doigt suivi soit levé.
-constexpr Millis kGestureLag{13};
 
 }  // namespace
 
@@ -27,9 +24,13 @@ std::optional<Planner::Time> Planner::nextDirectDue() const {
     for (const Stray& stray : strays_) consider(stray.deadline);
     for (const Progress& cursor : cursors_) {
         if (cursor.request) consider(cursor.request->deadline);
-        if (cursor.request || !cursor.due || awaitsStray(cursor.plan.id)) continue;
-        const Time at = std::max(*cursor.due, cursor.fingerUntil);
-        if (!usesFinger(cursor, at) && mayClick(cursor, std::max(at, lastDirect_))) consider(at);
+        if (cursor.request || !cursor.due) continue;
+        const Turn turn = turnOf(cursor, lastDirect_);
+        if (turn.cursor->request || awaitsStray(turn.cursor->plan.id)) continue;
+        const Time at = std::max(turn.due, turn.cursor->fingerUntil);
+        const Time judged = std::max(at, lastDirect_);
+        if (usesFinger(*turn.cursor, at) || !mayClick(cursor, judged)) continue;
+        if (mayClick(*turn.cursor, judged)) consider(at);
     }
     return next;
 }
@@ -41,17 +42,23 @@ std::vector<DirectClick> Planner::planDirect(Time now) {
     std::vector<DirectClick> clicks;
     for (Progress& cursor : cursors_) {
         if (!cursor.due || cursor.request || *cursor.due >= now + kBatchWindow) continue;
-        if (usesFinger(cursor, now) || awaitsStray(cursor.plan.id)) continue;
-        if (cursor.lastClickEnd >= now) continue;  // Appui en cours, qu'un toucher peut annuler.
-        if (mayClick(cursor, std::max(*cursor.due, now))) clicks.push_back(ask(cursor, now));
+        const Turn turn = turnOf(cursor, now);
+        const Progress& clicker = *turn.cursor;
+        if (clicker.request || turn.due >= now + kBatchWindow) continue;
+        if (usesFinger(clicker, now) || awaitsStray(clicker.plan.id)) continue;
+        // Appui en cours, qu'un toucher peut annuler.
+        if (cursor.lastClickEnd >= now || clicker.lastClickEnd >= now) continue;
+        const Time at = std::max(turn.due, now);
+        if (mayClick(cursor, at) && mayClick(clicker, at)) clicks.push_back(ask(turn, cursor.beat, now));
     }
     return clicks;
 }
 
-DirectClick Planner::ask(Progress& cursor, Time now) {
-    const Millis wait = std::max(Millis{0}, std::chrono::ceil<Millis>(*cursor.due - now));
+DirectClick Planner::ask(const Turn& turn, Time beat, Time now) {
+    Progress& cursor = *turn.cursor;
+    const Millis wait = std::max(Millis{0}, std::chrono::ceil<Millis>(turn.due - now));
     const Time at = now + wait;
-    cursor.request = Request{at, cursor.beat, at + kAnswerTimeout};
+    cursor.request = Request{at, beat, at + kAnswerTimeout};
     cursor.lastClickStart = at;
     cursor.due.reset();
     // Ses appuis dans le geste en cours sont tous finis : une annulation n'y changera rien.
@@ -70,6 +77,15 @@ void Planner::answerDirect(int cursorId, DirectResult result, Time now) {
     const Time clickEnd = std::max(now, cursor->request->at);
     apply(cursorId, [&](Progress& state) { settle(state, result, clickEnd); });
     if (result == DirectResult::NothingThere) return;
+    if (const int target = cursor->plan.before; target != 0) {
+        const Millis delay = draw(cursor->plan.linkDelay, cursor->plan.linkDelayUpTo);
+        apply(cursorId, [](Progress& state) { state.served = true; });
+        apply(target, [&](Progress& state) { hold(state, clickEnd, delay); });
+    }
+    for (const Progress& other : cursors_) {
+        if (other.plan.before != cursorId) continue;
+        apply(other.plan.id, [](Progress& state) { state.served = false; });
+    }
     for (const Progress& follower : cursors_) {
         if (follower.plan.after != cursorId) continue;
         apply(follower.plan.id, [&](Progress& state) { wake(state, clickEnd); });
@@ -80,7 +96,8 @@ void Planner::settle(Progress& cursor, DirectResult result, Time clickEnd) {
     const Request request = *std::exchange(cursor.request, std::nullopt);
     if (result == DirectResult::NothingThere) {
         cursor.fingerUntil = clickEnd + kFingerFallback;
-        schedule(cursor, request.beat);
+        // Réglé « avant » un autre, il reste à l'heure de celui-ci.
+        if (cursor.plan.before == 0) schedule(cursor, request.beat);
         return;
     }
     // Sans réponse, le clic peut encore avoir lieu un peu plus tard.

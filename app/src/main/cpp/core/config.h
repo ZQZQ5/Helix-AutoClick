@@ -22,9 +22,11 @@ inline constexpr Language kLastLanguage = Language::English;
 // Ce qui déclenche les clics d'un curseur.
 enum class Trigger {
     Interval = 0,     // À son rythme.
-    AfterCursor = 1,  // Un clic chaque fois qu'un autre curseur vient de cliquer.
+    After = 1,     // Un clic chaque fois qu'un autre curseur vient de cliquer.
+    Before = 2,    // Un clic chaque fois qu'un autre va cliquer, et juste avant lui.
+    Scenario = 3,  // Seulement quand un scénario le fait cliquer.
 };
-inline constexpr Trigger kLastTrigger = Trigger::AfterCursor;
+inline constexpr Trigger kLastTrigger = Trigger::Scenario;
 
 enum class ScreenRule {
     Off = 0,
@@ -122,6 +124,9 @@ struct ScreenCondition {
     std::int64_t limit = 0;
     Rect zone{};               // Où ce texte se trouvait, en fraction de l'écran.
 
+    // Où regarder la couleur, pour la condition d'un scénario. Un curseur la regarde sous lui.
+    Point spot{0.5f, 0.5f};
+
     bool active() const { return rule != ScreenRule::Off; }
     bool seeksImage() const { return active() && target == Target::Image; }
     bool seeksText() const { return active() && target == Target::Text; }
@@ -132,7 +137,8 @@ struct ScreenCondition {
     // Un relevé de l'écran fait pour l'une vaut encore pour l'autre.
     bool seeksSameAs(const ScreenCondition& other) const {
         return target == other.target && image == other.image && clickAt == other.clickAt &&
-               text == other.text && readsNumber == other.readsNumber && zone == other.zone;
+               text == other.text && readsNumber == other.readsNumber && zone == other.zone &&
+               spot == other.spot;
     }
     void choose(std::uint32_t color) {
         rgb = color;
@@ -141,6 +147,74 @@ struct ScreenCondition {
 
     friend bool operator==(const ScreenCondition&, const ScreenCondition&) = default;
 };
+
+// Désigne une condition, là où elle se trouve : celle d'un curseur, ou une de celles d'un scénario. C'est
+// aussi à elle que revient ce que l'utilisateur choisit sur l'écran figé.
+struct ConditionRef {
+    static constexpr int kNew = -1;
+
+    int cursor = 0;    // kNew : un curseur à créer ; dans un scénario, il en devient une action.
+    int scenario = 0;
+    int index = 0;     // Dans le scénario. kNew : une condition à ajouter.
+
+    static ConditionRef ofCursor(int id) { return {id, 0, 0}; }
+    bool creates() const { return cursor == kNew || index == kNew; }
+
+    friend bool operator==(const ConditionRef&, const ConditionRef&) = default;
+};
+
+// Une action d'un scénario.
+enum class StepKind {
+    ClickTarget = 0,  // Cliquer sur l'image ou le texte que ses conditions ont trouvé.
+    Cursor = 1,       // Faire cliquer un curseur, avec tous ses réglages.
+    Wait = 2,
+    Screenshot = 3,
+    Notify = 4,       // Prévenir l'utilisateur.
+    Stop = 5,         // Arrêter l'autoclick.
+};
+inline constexpr StepKind kLastStepKind = StepKind::Stop;
+
+struct Step {
+    StepKind kind = StepKind::Wait;
+    int cursor = 0;          // Identifiant, pour Cursor.
+    std::int64_t times = 1;  // Nombre de clics, au rythme du curseur.
+    // Wait : sa durée. Cursor : le temps laissé à ce que ce curseur attend à l'écran, s'il attend
+    // quelque chose ; au-delà, le scénario s'arrête là. 0 : sans limite.
+    Duration wait{1'000, Unit::Seconds};
+
+    bool clicks() const { return kind == StepKind::ClickTarget || kind == StepKind::Cursor; }
+
+    friend bool operator==(const Step&, const Step&) = default;
+};
+inline constexpr Duration kDefaultPatience{10'000, Unit::Seconds};
+
+enum class MatchKind {
+    All = 0,
+    Any = 1,
+};
+inline constexpr MatchKind kLastMatch = MatchKind::Any;
+
+// Si l'écran montre ceci, faire cela. Un seul scénario joue à la fois : le premier, dans l'ordre, dont
+// les conditions sont remplies.
+struct Scenario {
+    int id = 0;
+    bool enabled = true;
+    std::vector<ScreenCondition> conditions;  // Vide : toujours remplies.
+    MatchKind match = MatchKind::All;
+    std::vector<Step> steps;
+    bool eachTime = false;  // Une fois joué, attendre que ce ne soit plus le cas avant de rejouer.
+    // Après la dernière action, avant de regarder de nouveau l'écran.
+    Duration rest{500, Unit::Milliseconds};
+    std::int64_t limit = 0;  // Nombre de fois ; 0 = sans fin.
+
+    // La première image, ou le premier texte, sur lequel cliquer ; -1 s'il n'y en a pas.
+    int target() const;
+
+    friend bool operator==(const Scenario&, const Scenario&) = default;
+};
+inline constexpr std::size_t kMaxScenarios = 20;
+inline constexpr std::size_t kMaxConditions = 6;
+inline constexpr std::size_t kMaxSteps = 30;
 
 // Rend une attente imprévisible : tirée au hasard entre sa valeur et `upTo`, à chaque clic.
 // L'ordre des deux bornes n'a pas d'importance.
@@ -174,9 +248,9 @@ struct Cursor {
     Timing timing{};
 
     Trigger trigger = Trigger::Interval;
-    int afterCursor = 0;  // Identifiant du curseur suivi, si trigger == AfterCursor.
-    Duration afterDelay{0, Unit::Milliseconds};
-    Spread delaySpread{};
+    int linkedTo = 0;  // L'autre curseur, si `trigger` en demande un.
+    Duration linkDelay{0, Unit::Milliseconds};
+    Spread linkSpread{};  // `linkDelay` : entre les deux clics, quel que soit l'ordre.
 
     ScreenCondition watch{};
     ClickMethod method = ClickMethod::Finger;
@@ -190,6 +264,8 @@ struct Cursor {
 
     std::uint32_t tint = 0;  // Couleur du curseur, 0xRRGGBB ; 0 = style d'origine.
 
+    // Il clique quand un autre le fait, sans rythme à lui.
+    bool linked() const { return trigger == Trigger::After || trigger == Trigger::Before; }
     bool swipes() const { return motion == Motion::Swipe; }
     // Toujours sur l'écran, même si le départ s'approche du bord.
     Point swipeTo() const;
@@ -227,6 +303,10 @@ struct Setup {
     std::vector<Cursor> cursors{Cursor{1}};  // Jamais vide ; l'ordre donne le numéro affiché.
     int nextCursorId = 2;
 
+    std::vector<Scenario> scenarios;  // Du premier essayé au dernier.
+    int nextScenarioId = 1;
+    bool onlyScenarios = false;  // S'il y en a, les curseurs qui cliquent d'eux-mêmes se taisent.
+
     // Suspendre les doigts simulés quand l'utilisateur touche l'écran, n'importe où. Android ne
     // dit pas quand il lève le doigt : les clics reprennent après ce délai sans nouveau toucher.
     bool pauseOnTouch = false;
@@ -241,13 +321,28 @@ struct Setup {
     // Le dernier curseur ne se supprime pas. Ceux qui le suivaient reprennent leur rythme.
     bool removeCursor(int id);
 
+    Scenario* findScenario(int id);
+    const Scenario* findScenario(int id) const;
+    int numberOfScenario(int id) const;  // Comme numberOf().
+    Scenario* addScenario();             // nullptr si kMaxScenarios est atteint.
+    void removeScenario(int id);
+    // Le premier scénario qui fait cliquer ce curseur ; 0 si aucun.
+    int scenarioOf(int cursorId) const;
+    // Ajoute une action. Un curseur n'écoute alors plus que les scénarios. Faux s'il n'y a plus de place.
+    bool addStep(int scenarioId, const Step& step);
+
+    // nullptr si elle n'existe pas, ou pas encore.
+    ScreenCondition* find(const ConditionRef& ref);
+    const ScreenCondition* find(const ConditionRef& ref) const;
+
     const Timing& timingOf(const Cursor& cursor) const {
         return cursor.ownTiming ? cursor.timing : timing;
     }
     // Vrai si le rythme commun décrit tous les curseurs actifs.
     bool sharedTimingOnly() const;
-    // Faux pour lui-même, un inconnu, ou si cela ferait une boucle (1 attend 2 qui attend 1).
-    bool canFollow(int id, int leader) const;
+    // Faux pour lui-même, un inconnu, un curseur de scénario, ou si cela ferait une boucle (1 attend 2
+    // qui attend 1).
+    bool canLink(int id, int leader) const;
 
     friend bool operator==(const Setup&, const Setup&) = default;
 };

@@ -34,6 +34,7 @@ struct Methods {
     jmethodID dispatchGesture;
     jmethodID directClick;
     jmethodID setNodeAccess;
+    jmethodID callBack;
     jmethodID syncWindows;
     jmethodID requestFrame;
     jmethodID watchScreen;
@@ -129,6 +130,7 @@ public:
     void setNodeAccess(bool on) override {
         call(gMethods.setNodeAccess, static_cast<jboolean>(on));
     }
+    void callBack() override { call(gMethods.callBack); }
     void syncWindows() override { call(gMethods.syncWindows); }
     void requestFrame(SurfaceId surface) override {
         call(gMethods.requestFrame, static_cast<jint>(surface));
@@ -291,6 +293,8 @@ void directFinished(JNIEnv*, jclass, jint cursor, jint result) {
 }
 
 void userTouched(JNIEnv*, jclass) { gApp->userTouched(); }
+
+void called(JNIEnv*, jclass) { gApp->called(); }
 
 void watchCaptured(JNIEnv* env, jclass, jobject bitmap, jlong requestedAtNanos) {
     const LockedBitmap locked(env, bitmap);
@@ -463,6 +467,7 @@ extern "C" JNIEXPORT jint JNI_OnLoad(JavaVM* vm, void*) {
         native("gestureFinished", "(JZ)V", gestureFinished),
         native("directFinished", "(II)V", directFinished),
         native("userTouched", "()V", userTouched),
+        native("called", "()V", called),
         native("watchCaptured", "(Landroid/graphics/Bitmap;J)V", watchCaptured),
         native("pickCaptured", "(Landroid/graphics/Bitmap;)V", pickCaptured),
         native("textArea", "(II)[I", textArea),
@@ -492,6 +497,7 @@ extern "C" JNIEXPORT jint JNI_OnLoad(JavaVM* vm, void*) {
     gMethods.dispatchGesture = env->GetStaticMethodID(gBridge, "dispatchGesture", "(J[F[I)Z");
     gMethods.directClick = env->GetStaticMethodID(gBridge, "directClick", "(IFFI)V");
     gMethods.setNodeAccess = env->GetStaticMethodID(gBridge, "setNodeAccess", "(Z)V");
+    gMethods.callBack = env->GetStaticMethodID(gBridge, "callBack", "()V");
     gMethods.syncWindows = env->GetStaticMethodID(gBridge, "syncWindows", "()V");
     gMethods.requestFrame = env->GetStaticMethodID(gBridge, "requestFrame", "(I)V");
     gMethods.watchScreen = env->GetStaticMethodID(gBridge, "watchScreen", "(Z)V");

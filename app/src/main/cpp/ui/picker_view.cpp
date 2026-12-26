@@ -20,8 +20,9 @@ constexpr float kPixels = 11;    // Pixels d'écran visibles dans la largeur de 
 
 }  // namespace
 
-void PickerView::open(Layer image, Point start) {
+void PickerView::open(Layer image, Point start, bool place) {
     image_ = std::move(image);
+    place_ = place;
     pressed_ = Button::None;
     aiming_ = false;
     aim(start);
@@ -107,13 +108,18 @@ void PickerView::drawBar(Canvas& canvas, const Layout& l, const UiState& state) 
     canvas.roundRect(l.bar, theme::kRadiusXl * u, theme::kSurface);
     canvas.roundRectOutline(l.bar, theme::kRadiusXl * u, line, theme::kLineStrong);
 
-    canvas.roundRect(l.swatch, theme::kRadiusMd * u, Color::hex(rgb_));
-    canvas.roundRectOutline(l.swatch, theme::kRadiusMd * u, line, theme::kWhite.fade(0.25f));
-    const float x = l.swatch.right() + 12 * u;
-    text_.draw(canvas, hexCode(rgb_), theme::tag(16 * u), {x, l.swatch.y + 14 * u}, theme::kText);
+    const float x = place_ ? l.swatch.x : l.swatch.right() + 12 * u;
+    if (place_) {
+        text_.draw(canvas, state.strings(Text::PlaceTitle), theme::strong(16 * u), {x, l.swatch.y + 14 * u},
+                   theme::kText);
+    } else {
+        canvas.roundRect(l.swatch, theme::kRadiusMd * u, Color::hex(rgb_));
+        canvas.roundRectOutline(l.swatch, theme::kRadiusMd * u, line, theme::kWhite.fade(0.25f));
+        text_.draw(canvas, hexCode(rgb_), theme::tag(16 * u), {x, l.swatch.y + 14 * u}, theme::kText);
+    }
     TextStyle hint = theme::body(13 * u);
     const float room = l.bar.right() - kPadding * u - x;
-    const std::string message = state.strings(Text::PickerHint);
+    const std::string message = state.strings(place_ ? Text::PlaceHint : Text::PickerHint);
     const float wide = text_.mask(message, hint).advance;
     if (wide > room) hint.size *= room / wide;
     text_.draw(canvas, message, hint, {x, l.swatch.bottom() - 1 * u}, theme::kTextDim);
@@ -154,7 +160,8 @@ void PickerView::touch(const TouchEvent& event, const Metrics& metrics) {
             const Button button = std::exchange(pressed_, Button::None);
             if (event.action == TouchAction::Cancel || button == Button::None) break;
             // En dernier : l'appli ferme la pipette pendant cet appel.
-            actions_.closeColorPicker(button == Button::Confirm ? std::optional(rgb_) : std::nullopt);
+            actions_.closeColorPicker(button == Button::Confirm ? std::optional(ColorPick{rgb_, aim_})
+                                                                : std::nullopt);
             break;
         }
     }

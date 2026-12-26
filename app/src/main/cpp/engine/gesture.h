@@ -18,6 +18,8 @@ struct Swipe {
     Point to;
     Millis holdStart{0};  // Doigt posé, avant de partir.
     Millis holdEnd{0};    // Arrivé, avant de se lever.
+
+    friend bool operator==(const Swipe&, const Swipe&) = default;
 };
 
 // Un appui ou un glissement dans un geste.

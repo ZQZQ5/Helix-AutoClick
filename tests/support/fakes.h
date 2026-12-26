@@ -36,18 +36,18 @@ struct NoActions : Actions {
     void moveSwipeEnd(int, Point) override {}
     void dropCursor(int) override {}
     void takeColorUnder(int) override {}
-    void openColorPicker(int) override {}
-    void closeColorPicker(std::optional<std::uint32_t>) override {}
+    void openColorPicker(ConditionRef) override {}
+    void closeColorPicker(std::optional<ColorPick>) override {}
     void takeScreenshot() override {}
     void toggleRecording() override {}
     void togglePause() override {}
-    void addImageCursor() override {}
-    void chooseImage(int) override {}
+    void chooseImage(ConditionRef) override {}
     void closeImagePicker(std::optional<ImagePick>) override {}
-    void addTextCursor() override {}
-    void chooseText(int) override {}
+    void choosePlace(int) override {}
+    void chooseText(ConditionRef) override {}
     void closeTextPicker(std::optional<Piece>) override {}
-    void testWatch(int) override {}
+    void testWatch(ConditionRef) override {}
+    void testScenario(int) override {}
     void openMenu() override {}
     void openToolMenu(Tool) override {}
     void openCursorMenu(int) override {}
@@ -61,6 +61,7 @@ struct NoPlatform : Platform {
     std::size_t maxStrokes() const override { return kMaxStrokes; }
     void directClick(const DirectClick&) override {}
     void setNodeAccess(bool) override {}
+    void callBack() override {}
     void syncWindows() override {}
     void requestFrame(SurfaceId) override {}
     bool canCaptureScreen() const override { return true; }

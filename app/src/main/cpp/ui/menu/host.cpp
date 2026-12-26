@@ -270,6 +270,13 @@ void Host::tapRow(const Layout& l, const Target& target, const UiState& state) {
             [[fallthrough]];
         case Kind::Switch: store(row.current == 0 ? 1 : 0); break;
         case Kind::Choice:
+            if (!row.taps.empty()) {
+                // Une copie : l'action peut fermer cette page.
+                const Action action = row.taps[static_cast<std::size_t>(target.zone)];
+                action();
+                break;
+            }
+            [[fallthrough]];
         case Kind::Palette: store(target.zone); break;
         case Kind::Slider: slide(l, target, grab_.x, state, true); break;
         case Kind::Section:

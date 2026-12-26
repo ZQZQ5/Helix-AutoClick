@@ -26,12 +26,12 @@ Config withCursors(int count) {
 }
 
 void follow(Config& config, int id, int leader) {
-    config.find(id)->trigger = Trigger::AfterCursor;
-    config.find(id)->afterCursor = leader;
+    config.find(id)->trigger = Trigger::After;
+    config.find(id)->linkedTo = leader;
 }
 
 bool followsNobody(const Cursor& cursor) {
-    return cursor.trigger == Trigger::Interval && cursor.afterCursor == 0;
+    return cursor.trigger == Trigger::Interval && cursor.linkedTo == 0;
 }
 
 // Ce que le reste de l'appli tient pour acquis, quel que soit le fichier lu.
@@ -41,7 +41,7 @@ void checkSound(const Config& config) {
     for (const Cursor& cursor : config.cursors) {
         CHECK(cursor.id > 0 && cursor.id < config.nextCursorId);
         CHECK(ids.insert(cursor.id).second);
-        CHECK(followsNobody(cursor) || config.canFollow(cursor.id, cursor.afterCursor));
+        CHECK(followsNobody(cursor) || config.canLink(cursor.id, cursor.linkedTo));
         CHECK(cursor.position.x >= 0 && cursor.position.x <= 1);
         CHECK(cursor.position.y >= 0 && cursor.position.y <= 1);
         CHECK(cursor.watch.tolerance >= 0 && cursor.watch.tolerance <= 100);
@@ -66,6 +66,25 @@ Config richConfig() {
     config.pauseOnTouch = true;
     config.checkUpdates = false;
     config.dismissedUpdate = {1, 12, 3};
+    Scenario& scenario = *config.addScenario();
+    scenario.match = MatchKind::Any;
+    scenario.eachTime = true;
+    scenario.rest = {120'000, Unit::Minutes};
+    scenario.limit = 12;
+    scenario.conditions.resize(2);
+    scenario.conditions[0].rule = ScreenRule::IsNot;
+    scenario.conditions[0].target = Target::Text;
+    scenario.conditions[0].text = "[scenario] = « Fermer »";
+    scenario.conditions[1].rule = ScreenRule::Is;
+    scenario.conditions[1].choose(0x123456);
+    scenario.conditions[1].spot = {0.25f, 0.75f};
+    for (const StepKind kind : {StepKind::ClickTarget, StepKind::Wait, StepKind::Screenshot,
+                                StepKind::Notify, StepKind::Stop}) {
+        config.addStep(scenario.id, {kind, 0, 3, {2'500, Unit::Seconds}});
+    }
+    config.addStep(scenario.id, {StepKind::Cursor, 3, 5, {0, Unit::Seconds}});
+    config.addScenario()->enabled = false;
+    config.onlyScenarios = true;
     config.resumeAfter = {4'000, Unit::Milliseconds};
     config.panelSize = 2;
     config.cursorSize = 0;
@@ -84,10 +103,10 @@ Config richConfig() {
     cursor.enabled = false;
     cursor.ownTiming = true;
     cursor.timing = {{1'500, Unit::Seconds}, {2'000, Unit::Seconds}, kMaxClickLimit};
-    cursor.trigger = Trigger::AfterCursor;
-    cursor.afterCursor = 4;
-    cursor.afterDelay = {90'000, Unit::Minutes};
-    cursor.delaySpread = {true, {120'000, Unit::Minutes}};
+    cursor.trigger = Trigger::After;
+    cursor.linkedTo = 4;
+    cursor.linkDelay = {90'000, Unit::Minutes};
+    cursor.linkSpread = {true, {120'000, Unit::Minutes}};
     cursor.watch = {ScreenRule::IsNot, 0x0A0B0C, 35, false, true, false, {1'500, Unit::Seconds}};
     cursor.watch.target = Target::Image;
     cursor.watch.image = 7;
@@ -188,7 +207,7 @@ TEST(removingACursorFreesItsFollowers) {
     CHECK(config.removeCursor(1));
     CHECK(followsNobody(*config.find(2)));
     CHECK(followsNobody(*config.find(3)));
-    CHECK(config.find(4)->trigger == Trigger::AfterCursor && config.find(4)->afterCursor == 3);
+    CHECK(config.find(4)->trigger == Trigger::After && config.find(4)->linkedTo == 3);
 
     CHECK(config.removeCursor(2) && config.removeCursor(3));
     CHECK(!config.removeCursor(4));  // Le dernier reste.
@@ -197,18 +216,21 @@ TEST(removingACursorFreesItsFollowers) {
 
 TEST(followingNeverMakesALoop) {
     Config config = withCursors(4);
-    CHECK(!config.canFollow(1, 1));
-    CHECK(!config.canFollow(1, 9) && !config.canFollow(9, 1) && !config.canFollow(1, 0));
-    CHECK(config.canFollow(1, 2) && config.canFollow(2, 1));
+    CHECK(!config.canLink(1, 1));
+    CHECK(!config.canLink(1, 9) && !config.canLink(9, 1) && !config.canLink(1, 0));
+    CHECK(config.canLink(1, 2) && config.canLink(2, 1));
 
     follow(config, 2, 1);
     follow(config, 3, 2);
-    CHECK(!config.canFollow(1, 2));  // Directe.
-    CHECK(!config.canFollow(1, 3));  // Par l'intermédiaire de 2.
-    CHECK(config.canFollow(4, 3) && config.canFollow(3, 1) && config.canFollow(1, 4));
+    CHECK(!config.canLink(1, 2));  // Directe.
+    CHECK(!config.canLink(1, 3));  // Par l'intermédiaire de 2.
+    CHECK(config.canLink(4, 3) && config.canLink(3, 1) && config.canLink(1, 4));
 
     config.find(3)->trigger = Trigger::Interval;  // Un ancien choix ne compte plus.
-    CHECK(config.canFollow(1, 3));
+    CHECK(config.canLink(1, 3));
+    // « Avant » et « après » se mélangent : la boucle se cherche à travers les deux.
+    config.find(3)->trigger = Trigger::Before;
+    CHECK(!config.canLink(1, 3));
 }
 
 TEST(followingSurvivesDamagedData) {
@@ -216,10 +238,10 @@ TEST(followingSurvivesDamagedData) {
     follow(config, 1, 2);
     follow(config, 2, 3);
     follow(config, 3, 1);
-    CHECK(!config.canFollow(1, 2));
-    CHECK(config.canFollow(4, 1));  // Boucle sans 4 : la réponse arrive quand même.
+    CHECK(!config.canLink(1, 2));
+    CHECK(config.canLink(4, 1));  // Boucle sans 4 : la réponse arrive quand même.
     follow(config, 3, 77);
-    CHECK(config.canFollow(4, 1));
+    CHECK(config.canLink(4, 1));
 }
 
 // --- Sauvegarde ----------------------------------------------------------------------------
@@ -434,7 +456,7 @@ TEST(valuesAreBroughtBackWithinBounds) {
     CHECK(low.timing.interval.ms == 0 && low.timing.press.ms == 0 && low.timing.clickLimit == 0);
     CHECK(low.panelSize == 0 && low.cursorSize == 0 && low.panelOpacity == kMinOpacity);
     CHECK(low.panelY == 0 && low.cursors[0].position.x == 0 && low.cursors[0].position.y == 0);
-    CHECK(low.cursors[0].watch.tolerance == 0 && low.cursors[0].afterDelay.ms == 0);
+    CHECK(low.cursors[0].watch.tolerance == 0 && low.cursors[0].linkDelay.ms == 0);
 
     const std::string huge = "99999999999999999999999\n";
     const Config high = read(
@@ -447,7 +469,7 @@ TEST(valuesAreBroughtBackWithinBounds) {
     CHECK(high.panelSize == 2 && high.cursorSize == 2 && high.panelOpacity == 100);
     CHECK(high.panelY == 1 && high.cursors[0].position.x == 1);
     CHECK(high.cursors[0].watch.tolerance == 100);
-    CHECK_EQ(high.cursors[0].afterDelay.ms, kMaxDurationMs);
+    CHECK_EQ(high.cursors[0].linkDelay.ms, kMaxDurationMs);
 }
 
 TEST(unknownChoicesKeepTheDefault) {
@@ -492,7 +514,7 @@ TEST(identifiersBecomeUnique) {
     CHECK_EQ(r.cursors.size(), 5u);
     CHECK_EQ(r.cursors[0].id, 3);
     CHECK(r.cursors[1].id > 7 && r.cursors[2].id > 7 && r.cursors[3].id > 7);
-    CHECK_EQ(r.cursors[4].afterCursor, 3);
+    CHECK_EQ(r.cursors[4].linkedTo, 3);
 
     // Le curseur sans identifiant ne doit pas devenir par hasard celui d'un lien cassé.
     const Config broken = read(
@@ -511,8 +533,8 @@ TEST(brokenLinksAreRemoved) {
         "[cursor]\nid=6\ntrigger=1\nafter_cursor=99\n"
         "[cursor]\nid=7\ntrigger=1\n");
     CHECK(followsNobody(*r.find(1)));  // Un seul lien de la boucle suffit à l'ouvrir.
-    CHECK(r.find(2)->afterCursor == 3 && r.find(3)->afterCursor == 1);
-    CHECK_EQ(r.find(4)->afterCursor, 1);
+    CHECK(r.find(2)->linkedTo == 3 && r.find(3)->linkedTo == 1);
+    CHECK_EQ(r.find(4)->linkedTo, 1);
     CHECK(followsNobody(*r.find(5)) && followsNobody(*r.find(6)) && followsNobody(*r.find(7)));
 }
 
@@ -591,6 +613,62 @@ TEST(anUntouchedPanelMovesOffTheCards) {
 
 // --- Vidéo -----------------------------------------------------------------------------------------
 
+TEST(scenariosFollowTheirCursors) {
+    Config config = withCursors(3);
+    config.find(2)->ownTiming = true;  // Des curseurs déjà réglés : ils continuent de cliquer.
+    const int id = config.addScenario()->id;
+    CHECK(!config.onlyScenarios && config.numberOfScenario(id) == 1 && config.numberOfScenario(99) == 0);
+    follow(config, 3, 2);
+    CHECK(config.addStep(id, {StepKind::Cursor, 2}) && config.addStep(id, {StepKind::Wait}) &&
+          config.addStep(id, {StepKind::Cursor, 1}));
+    CHECK(config.find(2)->trigger == Trigger::Scenario && config.scenarioOf(2) == id && config.scenarioOf(3) == 0);
+    CHECK(!config.canLink(3, 2));  // Un curseur de scénario ne se suit pas.
+    CHECK(!config.addStep(id, {StepKind::Cursor, 77}) && !config.addStep(99, {StepKind::Wait}));
+    CHECK(config.removeCursor(2));
+    CHECK_EQ(config.findScenario(id)->steps.size(), 2u);  // Son action part avec lui.
+    CHECK_EQ(config.scenarioOf(1), id);
+    config.removeScenario(id);
+    CHECK(config.scenarios.empty() && config.find(1)->trigger == Trigger::Scenario);
+    for (std::size_t i = 0; i < kMaxScenarios; ++i) CHECK(config.addScenario() != nullptr);
+    CHECK(config.addScenario() == nullptr);
+
+    // Le curseur de départ, jamais réglé, n'a pas à cliquer au milieu du premier scénario.
+    Config fresh;
+    fresh.addScenario();
+    CHECK(fresh.onlyScenarios);
+}
+
+TEST(conditionsAreFoundWhereTheyAre) {
+    Config config = withCursors(2);
+    Scenario& scenario = *config.addScenario();
+    scenario.conditions.resize(2);
+    CHECK(config.find(ConditionRef::ofCursor(2)) == &config.find(2)->watch);
+    CHECK(config.find(ConditionRef{0, scenario.id, 1}) == &scenario.conditions[1]);
+    for (const ConditionRef gone : {ConditionRef{}, ConditionRef::ofCursor(9), ConditionRef{0, scenario.id, 2},
+                                    ConditionRef{0, 9, 0}, ConditionRef{0, scenario.id, ConditionRef::kNew},
+                                    ConditionRef{ConditionRef::kNew, scenario.id, 0}}) {
+        CHECK(config.find(gone) == nullptr);
+    }
+}
+
+TEST(damagedScenariosAreRepaired) {
+    const Config config = deserialize(
+        "version=2\n[cursor]\nid=1\n[scenario_step]\nkind=2\n[scenario]\nid=4\n[scenario_condition]\n"
+        "color_rule=0\n[scenario_step]\nkind=1\ncursor=1\n[scenario_step]\nkind=1\ncursor=55\n"
+        "[scenario_step]\nkind=99\ntimes=0\n[scenario]\nid=4\n", Config{});
+    CHECK_EQ(config.scenarios.size(), 2u);
+    CHECK(config.scenarios[0].id == 4 && config.scenarios[1].id != 4 && config.nextScenarioId > 5);
+    CHECK(config.scenarios[0].conditions.size() == 1 && config.scenarios[0].conditions[0].active());
+    CHECK_EQ(config.scenarios[0].steps.size(), 2u);  // Le curseur 55 n'existe pas.
+    CHECK_EQ(config.scenarios[0].steps[1].times, 1);
+    // Chaque config garde les siens.
+    Config two = config;
+    two.enableApp({"com.jeu", "Jeu"});
+    two.scenarios.clear();
+    const Config read = deserialize(serialize(two), Config{});
+    CHECK(read == two && read.scenarios.empty() && read.profiles.back().setup.scenarios.size() == 2);
+}
+
 TEST(picturesInUseAreKnown) {
     Config config;
     CHECK(config.images().empty());
@@ -599,6 +677,8 @@ TEST(picturesInUseAreKnown) {
     CHECK(config.images() == std::set<int>{3});
     config.cursors.front().watch.image = 5;
     CHECK(config.images() == (std::set<int>{3, 5}));
+    config.addScenario()->conditions.emplace_back().image = 8;
+    CHECK(config.images() == (std::set<int>{3, 5, 8}));
 }
 
 TEST(theBestQualityComesFirst) {

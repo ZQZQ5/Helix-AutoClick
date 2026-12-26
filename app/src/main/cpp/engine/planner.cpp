@@ -11,17 +11,11 @@ namespace {
 
 using namespace std::chrono_literals;
 
-constexpr Millis kMaxAutoPress{40};
 constexpr Millis kBriefGesture{150};
-// Plus long que l'intervalle entre deux captures, 1010 ms sous Android 11 (ScreenCapture.java).
-constexpr Millis kReadingLifetime{1500};
-
-Millis pressOf(const CursorPlan& plan) {
-    if (plan.press > 0ms) return std::min(plan.press, kMaxGestureLength);
-    return std::clamp(plan.interval / 2, Millis{1}, kMaxAutoPress);
-}
 
 bool isFollower(const CursorPlan& plan) { return plan.after != 0; }
+// Un autre curseur le fait cliquer : il n'a pas d'échéance à lui.
+bool isDriven(const CursorPlan& plan) { return plan.after != 0 || plan.before != 0; }
 
 bool contains(const ClickPlan& plan, int id) {
     return std::any_of(plan.begin(), plan.end(), [id](const CursorPlan& c) { return c.id == id; });
@@ -71,19 +65,48 @@ bool Planner::usesFinger(const Progress& cursor, Time at) {
            at < cursor.fingerUntil;
 }
 
+Planner::Turn Planner::turnOf(const Progress& cursor, Time from) const {
+    const auto next = [this](const Progress& waiting, Time at) {
+        return std::find_if(cursors_.begin(), cursors_.end(), [&](const Progress& other) {
+            return other.plan.before == waiting.plan.id && !other.served &&
+                   (other.request || mayClick(other, at));
+        });
+    };
+    Time at = std::max(*cursor.due, from);
+    while (true) {
+        const Progress* turn = &cursor;
+        // Autant de pas que de curseurs au plus : un plan abîmé pourrait tourner en rond.
+        for (std::size_t step = 0; step < cursors_.size(); ++step) {
+            const auto first = next(*turn, at);
+            if (first == cursors_.end()) break;
+            turn = &*first;
+        }
+        // Il peut finir son dernier clic, ou attendre après celui d'avant lui. D'ici là, sa condition
+        // peut cesser d'être remplie.
+        const Time due = std::max({*cursor.due, turn->lastClickEnd + kGap, turn->notBefore});
+        if (due <= at || turn->request) return {const_cast<Progress*>(turn), due};
+        at = due;
+    }
+}
+
 // ---- Échéances ----
 
 // Deux appuis d'un même curseur ne se chevauchent jamais, d'où que vienne l'échéance.
 void Planner::schedule(Progress& cursor, Time beat) {
     cursor.beat = beat;
-    cursor.due = std::max(beat, cursor.lastClickEnd + kGap);
+    cursor.due = std::max({beat, cursor.lastClickEnd + kGap, cursor.notBefore});
+}
+
+void Planner::hold(Progress& target, Time clickEnd, Millis delay) {
+    target.notBefore = std::max(target.notBefore, clickEnd + delay);
+    if (target.due) schedule(target, target.beat);
 }
 
 void Planner::countClick(Progress& cursor, Time start, Time end) {
     ++cursor.done;
     cursor.lastClickStart = start;
     cursor.lastClickEnd = end;
-    if (!isFollower(cursor.plan)) {
+    if (!isDriven(cursor.plan)) {
         // Compter depuis l'heure idéale évite la dérive ; en retard d'un intervalle entier, les
         // clics manqués sont abandonnés plutôt que rattrapés en rafale.
         const Millis interval = draw(cursor.plan.interval, cursor.plan.intervalUpTo);
@@ -99,7 +122,7 @@ void Planner::countClick(Progress& cursor, Time start, Time end) {
 // n'est pas venue, attend encore lui aussi.
 bool Planner::wake(Progress& follower, Time clickEnd) {
     if (follower.due || clickEnd <= follower.lastClickStart || limitReached(follower)) return false;
-    follower.delay = draw(follower.plan.afterDelay, follower.plan.afterDelayUpTo);
+    follower.delay = draw(follower.plan.linkDelay, follower.plan.linkDelayUpTo);
     schedule(follower, clickEnd + follower.delay);
     return true;
 }
@@ -116,9 +139,10 @@ std::optional<Planner::Time> Planner::nextDue() const {
     for (const Progress& cursor : cursors_) {
         if (!cursor.due || cursor.request) continue;
         // Une condition a pu expirer depuis l'échéance : on juge à l'heure du dernier plan().
-        const Time at = std::max(*cursor.due, lastPlan_);
-        if (!usesFinger(cursor, at) || !mayClick(cursor, at)) continue;
-        if (!next || *cursor.due < *next) next = cursor.due;
+        const Turn turn = turnOf(cursor, lastPlan_);
+        const Time at = std::max(turn.due, lastPlan_);
+        if (turn.cursor->request || !usesFinger(*turn.cursor, at) || !mayClick(cursor, at)) continue;
+        if (!next || turn.due < *next) next = turn.due;
     }
     return next;
 }
@@ -143,12 +167,14 @@ std::optional<Planner::Pick> Planner::pickNext(const GestureBatch& batch, Time n
     std::optional<Pick> best;
     for (Progress& cursor : cursors_) {
         if (!cursor.due || cursor.request || *cursor.due >= now + batch.window()) continue;
-        const Millis wait = std::max(Millis{0}, std::chrono::ceil<Millis>(*cursor.due - now));
-        const auto start = batch.startFor(wait, pressOf(cursor.plan));
-        if (!start) continue;
-        if (!usesFinger(cursor, now + *start) || !mayClick(cursor, now + *start)) continue;
-        if (!best || std::tie(*start, *cursor.due) < std::tie(best->start, *best->cursor->due)) {
-            best = Pick{&cursor, *start};
+        const Turn turn = turnOf(cursor, now);
+        if (turn.cursor->request || turn.due >= now + batch.window()) continue;
+        const Millis wait = std::max(Millis{0}, std::chrono::ceil<Millis>(turn.due - now));
+        const auto start = batch.startFor(wait, pressOf(turn.cursor->plan));
+        if (!start || !usesFinger(*turn.cursor, now + *start)) continue;
+        if (!mayClick(cursor, now + *start) || !mayClick(*turn.cursor, now + *start)) continue;
+        if (!best || std::tie(*start, turn.due) < std::tie(best->start, best->due)) {
+            best = Pick{turn.cursor, *start, turn.due};
         }
     }
     // Un geste commence toujours par un appui : trop tôt, on rappellera à nextDue().
@@ -161,7 +187,20 @@ void Planner::place(Progress& cursor, Time start) {
     remember(cursor);
     cursor.due.reset();
     countClick(cursor, start, end);
+    if (Progress* target = find(cursor.plan.before)) {
+        cursor.served = true;
+        remember(*target);
+        const Millis lag = usesFinger(*target, end) ? Millis{0} : kGestureLag;
+        hold(*target, end, draw(cursor.plan.linkDelay, cursor.plan.linkDelayUpTo) + lag);
+        history_.push_back({end, *target});
+    }
     history_.push_back({end, cursor});
+    for (Progress& other : cursors_) {
+        if (other.plan.before != cursor.plan.id || !other.served) continue;
+        remember(other);
+        other.served = false;
+        history_.push_back({end, other});
+    }
     for (Progress& follower : cursors_) {
         if (follower.plan.after != cursor.plan.id) continue;
         if (usesFinger(follower, end)) {
@@ -228,7 +267,7 @@ void Planner::update(ClickPlan plan, Time now) {
     std::vector<Progress> next;
     next.reserve(plan.size());
     for (const CursorPlan& entry : plan) {
-        const bool leaderPresent = contains(plan, entry.after);
+        const bool leaderPresent = contains(plan, entry.after != 0 ? entry.after : entry.before);
         apply(entry.id, [&](Progress& cursor) { adapt(cursor, entry, leaderPresent, now); });
         const Progress* known = find(entry.id);
         next.push_back(known ? *known : added(entry, now));
@@ -239,7 +278,7 @@ void Planner::update(ClickPlan plan, Time now) {
 Planner::Progress Planner::added(const CursorPlan& plan, Time firstClick) {
     Progress cursor;
     cursor.plan = plan;
-    if (!isFollower(plan)) schedule(cursor, firstClick);
+    if (!isDriven(plan)) schedule(cursor, firstClick);
     return cursor;
 }
 
@@ -252,19 +291,22 @@ void Planner::adapt(Progress& cursor, const CursorPlan& plan, bool leaderPresent
         cursor.movedAt = now;
         cursor.fingerUntil = Time::min();  // Il y a peut-être un bouton à la nouvelle place.
     }
-    if (isFollower(plan) && (plan.after != previous.after || !leaderPresent)) {
+    const bool otherLink = plan.after != previous.after || plan.before != previous.before;
+    if (isDriven(plan) && (otherLink || !leaderPresent)) {
         cursor.due.reset();
-    } else if (plan.after != previous.after) {
+        cursor.served = false;
+    } else if (otherLink) {
+        cursor.served = false;
         schedule(cursor, now);
     } else if (cursor.due && isFollower(plan)) {
         // Un tirage en attente tient, sauf si ses bornes changent : il est alors refait, toujours
         // compté depuis la fin du clic suivi, peut-être encore en cours.
-        if (plan.afterDelay == previous.afterDelay &&
-            plan.afterDelayUpTo == previous.afterDelayUpTo) {
+        if (plan.linkDelay == previous.linkDelay &&
+            plan.linkDelayUpTo == previous.linkDelayUpTo) {
             return;
         }
         const Time clickEnd = cursor.beat - cursor.delay;
-        cursor.delay = draw(plan.afterDelay, plan.afterDelayUpTo);
+        cursor.delay = draw(plan.linkDelay, plan.linkDelayUpTo);
         schedule(cursor, clickEnd + cursor.delay);
     } else if (cursor.due && now + std::max(plan.interval, plan.intervalUpTo) < *cursor.due) {
         // Passer de 10 h à 50 ms doit se sentir tout de suite.

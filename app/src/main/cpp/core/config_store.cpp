@@ -17,15 +17,21 @@ namespace {
 
 constexpr int kVersion = 2;
 constexpr const char* kCursorHeader = "[cursor]";
-// Les autres configs, chacune suivie de ses curseurs. La config active est écrite avec le reste, au
+// Un scénario, suivi de ses conditions et de ses actions.
+constexpr const char* kScenarioHeader = "[scenario]";
+constexpr const char* kConditionHeader = "[scenario_condition]";
+constexpr const char* kStepHeader = "[scenario_step]";
+// Les autres configs, chacune suivie de ses curseurs et de ses scénarios. La config active est écrite avec le reste, au
 // début : un Helix d'avant les configs la relit, et ignore celles-ci.
 constexpr const char* kProfileHeader = "[profile]";
 constexpr const char* kProfileCursorHeader = "[profile_cursor]";
+constexpr const char* kProfileScenarioHeader = "[profile_scenario]";
 // Les fractions sont écrites en entiers pour ne pas dépendre du séparateur décimal local.
 constexpr int kFractionScale = 10'000;
 // Très au-delà du besoin, et assez loin de la limite d'un int pour numéroter sans déborder.
 constexpr int kMaxCursorId = 1'000'000'000;
 constexpr int kMaxProfileId = 1'000'000'000;
+constexpr int kMaxScenarioId = 100'000'000;  // Voir conditionId(), qui le multiplie.
 
 // --- Les réglages sauvegardés --------------------------------------------------------------
 // Une ligne par réglage, qui sert dans les deux sens : `file` est un Writer ou un Reader.
@@ -47,6 +53,8 @@ void visitTiming(auto& file, auto& timing) {
 void visitSetup(auto& file, auto& setup) {
     visitTiming(file, setup.timing);
     file.number("next_cursor_id", setup.nextCursorId, 1, kMaxCursorId);
+    file.number("next_scenario_id", setup.nextScenarioId, 1, kMaxScenarioId);
+    file.flag("only_scenarios", setup.onlyScenarios);
     file.flag("pause_on_touch", setup.pauseOnTouch);
     file.duration("resume_after", setup.resumeAfter, kMaxDurationMs);
 }
@@ -84,6 +92,30 @@ void visitGlobals(auto& file, auto& config) {
     file.flag("compact", config.compact);
 }
 
+void visitCondition(auto& file, auto& condition) {
+    file.choice("color_rule", condition.rule, kLastScreenRule);
+    file.color("color", condition.rgb);
+    file.number("color_tolerance", condition.tolerance, 0, 100);
+    file.flag("color_recheck", condition.recheck);
+    file.flag("color_chosen", condition.chosen);
+    file.flag("color_again", condition.again);
+    file.duration("color_settle", condition.settle, kMaxDurationMs);
+    file.choice("watch_target", condition.target, kLastTarget);
+    file.number("image", condition.image, 0, kMaxCursorId);
+    file.number("image_likeness", condition.likeness, kMinLikeness, 100);
+    file.fraction("image_click_x", condition.clickAt.x);
+    file.fraction("image_click_y", condition.clickAt.y);
+    file.text("text", condition.text);
+    file.flag("text_number", condition.readsNumber);
+    file.number("text_limit", condition.limit, 0, kMaxNumber);
+    file.fraction("text_x", condition.zone.x);
+    file.fraction("text_y", condition.zone.y);
+    file.fraction("text_w", condition.zone.w);
+    file.fraction("text_h", condition.zone.h);
+    file.fraction("spot_x", condition.spot.x);
+    file.fraction("spot_y", condition.spot.y);
+}
+
 void visitCursor(auto& file, auto& cursor) {
     file.number("id", cursor.id, 0, kMaxCursorId);
     file.fraction("x", cursor.position.x);
@@ -92,28 +124,10 @@ void visitCursor(auto& file, auto& cursor) {
     file.flag("own_timing", cursor.ownTiming);
     visitTiming(file, cursor.timing);
     file.choice("trigger", cursor.trigger, kLastTrigger);
-    file.number("after_cursor", cursor.afterCursor, 0, kMaxCursorId);
-    file.duration("after_delay", cursor.afterDelay, kMaxDurationMs);
-    visitSpread(file, "after_delay", cursor.delaySpread);
-    file.choice("color_rule", cursor.watch.rule, kLastScreenRule);
-    file.color("color", cursor.watch.rgb);
-    file.number("color_tolerance", cursor.watch.tolerance, 0, 100);
-    file.flag("color_recheck", cursor.watch.recheck);
-    file.flag("color_chosen", cursor.watch.chosen);
-    file.flag("color_again", cursor.watch.again);
-    file.duration("color_settle", cursor.watch.settle, kMaxDurationMs);
-    file.choice("watch_target", cursor.watch.target, kLastTarget);
-    file.number("image", cursor.watch.image, 0, kMaxCursorId);
-    file.number("image_likeness", cursor.watch.likeness, kMinLikeness, 100);
-    file.fraction("image_click_x", cursor.watch.clickAt.x);
-    file.fraction("image_click_y", cursor.watch.clickAt.y);
-    file.text("text", cursor.watch.text);
-    file.flag("text_number", cursor.watch.readsNumber);
-    file.number("text_limit", cursor.watch.limit, 0, kMaxNumber);
-    file.fraction("text_x", cursor.watch.zone.x);
-    file.fraction("text_y", cursor.watch.zone.y);
-    file.fraction("text_w", cursor.watch.zone.w);
-    file.fraction("text_h", cursor.watch.zone.h);
+    file.number("after_cursor", cursor.linkedTo, 0, kMaxCursorId);
+    file.duration("after_delay", cursor.linkDelay, kMaxDurationMs);
+    visitSpread(file, "after_delay", cursor.linkSpread);
+    visitCondition(file, cursor.watch);
     file.choice("method", cursor.method, kLastClickMethod);
     file.choice("motion", cursor.motion, kLastMotion);
     file.offset("swipe_x", cursor.swipeBy.x);
@@ -122,6 +136,22 @@ void visitCursor(auto& file, auto& cursor) {
     file.duration("hold_start", cursor.holdStart, kMaxPressMs);
     file.duration("hold_end", cursor.holdEnd, kMaxPressMs);
     file.color("tint", cursor.tint);
+}
+
+void visitScenario(auto& file, auto& scenario) {
+    file.number("id", scenario.id, 0, kMaxScenarioId);
+    file.flag("enabled", scenario.enabled);
+    file.choice("match", scenario.match, kLastMatch);
+    file.flag("each_time", scenario.eachTime);
+    file.duration("rest", scenario.rest, kMaxDurationMs);
+    file.number("limit", scenario.limit, 0, kMaxClickLimit);
+}
+
+void visitStep(auto& file, auto& step) {
+    file.choice("kind", step.kind, kLastStepKind);
+    file.number("cursor", step.cursor, 0, kMaxCursorId);
+    file.number("times", step.times, 1, kMaxClickLimit);
+    file.duration("wait", step.wait, kMaxDurationMs);
 }
 
 // --- Écriture ------------------------------------------------------------------------------
@@ -239,12 +269,19 @@ private:
 };
 
 struct File {
+    struct SavedScenario {
+        Section scenario;
+        std::vector<Section> conditions;
+        std::vector<Section> steps;
+    };
     struct Saved {
         Section profile;
         std::vector<Section> cursors;
+        std::vector<SavedScenario> scenarios;
     };
     Section globals;
     std::vector<Section> cursors;
+    std::vector<SavedScenario> scenarios;
     std::vector<Saved> profiles;
 };
 
@@ -252,12 +289,21 @@ File split(const std::string& text) {
     File file;
     Section unknown;  // Ce qui suit un en-tête inconnu ou abîmé ne doit pas déborder ailleurs.
     Section* current = &file.globals;
+    std::vector<File::SavedScenario>* scenarios = nullptr;  // Ceux où ranger conditions et actions.
     std::istringstream in(text);
     std::string line;
     while (std::getline(in, line)) {
         if (line == kCursorHeader) {
             current = &file.cursors.emplace_back();
+        } else if (line == kScenarioHeader || (line == kProfileScenarioHeader && !file.profiles.empty())) {
+            scenarios = line == kScenarioHeader ? &file.scenarios : &file.profiles.back().scenarios;
+            current = &scenarios->emplace_back().scenario;
+        } else if (line == kConditionHeader && scenarios) {
+            current = &scenarios->back().conditions.emplace_back();
+        } else if (line == kStepHeader && scenarios) {
+            current = &scenarios->back().steps.emplace_back();
         } else if (line == kProfileHeader) {
+            scenarios = nullptr;  // La liste des configs va s'allonger : ne plus la désigner.
             current = &file.profiles.emplace_back().profile;
         } else if (line == kProfileCursorHeader && !file.profiles.empty()) {
             current = &file.profiles.back().cursors.emplace_back();
@@ -283,16 +329,51 @@ void repairLinks(Setup& setup) {
     for (const Cursor& cursor : setup.cursors) {
         // Au-dessus des liens aussi : un nouvel identifiant ne doit pas ranimer un lien cassé.
         setup.nextCursorId =
-            std::max({setup.nextCursorId, cursor.id + 1, cursor.afterCursor + 1});
+            std::max({setup.nextCursorId, cursor.id + 1, cursor.linkedTo + 1});
     }
     std::set<int> used;
     for (Cursor& cursor : setup.cursors) {
         if (cursor.id == 0 || !used.insert(cursor.id).second) cursor.id = setup.nextCursorId++;
     }
     for (Cursor& cursor : setup.cursors) {
-        if (setup.canFollow(cursor.id, cursor.afterCursor)) continue;
-        cursor.trigger = Trigger::Interval;
-        cursor.afterCursor = 0;
+        if (setup.canLink(cursor.id, cursor.linkedTo)) continue;
+        if (cursor.linked()) cursor.trigger = Trigger::Interval;
+        cursor.linkedTo = 0;
+    }
+    for (const Scenario& scenario : setup.scenarios) {
+        setup.nextScenarioId = std::max(setup.nextScenarioId, scenario.id + 1);
+    }
+    std::set<int> scenarioIds;
+    for (Scenario& scenario : setup.scenarios) {
+        if (scenario.id == 0 || !scenarioIds.insert(scenario.id).second) {
+            scenario.id = setup.nextScenarioId++;
+        }
+        std::erase_if(scenario.steps, [&setup](const Step& step) {
+            return step.kind == StepKind::Cursor && !setup.find(step.cursor);
+        });
+    }
+}
+
+void readScenarios(std::vector<File::SavedScenario>& saved, Setup& setup) {
+    saved.resize(std::min(saved.size(), kMaxScenarios));
+    setup.scenarios.clear();
+    for (File::SavedScenario& each : saved) {
+        Scenario& scenario = setup.scenarios.emplace_back();
+        Reader reader(each.scenario);
+        visitScenario(reader, scenario);
+        each.conditions.resize(std::min(each.conditions.size(), kMaxConditions));
+        for (const Section& section : each.conditions) {
+            ScreenCondition& condition = scenario.conditions.emplace_back();
+            Reader own(section);
+            visitCondition(own, condition);
+            // Une condition éteinte ne veut rien dire ici.
+            if (!condition.active()) condition.rule = ScreenRule::Is;
+        }
+        each.steps.resize(std::min(each.steps.size(), kMaxSteps));
+        for (const Section& section : each.steps) {
+            Reader own(section);
+            visitStep(own, scenario.steps.emplace_back());
+        }
     }
 }
 
@@ -336,6 +417,25 @@ void repairProfiles(Config& config) {
 
 }  // namespace
 
+namespace {
+
+void writeScenarios(Writer& writer, const Setup& setup, const char* header) {
+    for (const Scenario& scenario : setup.scenarios) {
+        writer.header(header);
+        visitScenario(writer, scenario);
+        for (const ScreenCondition& condition : scenario.conditions) {
+            writer.header(kConditionHeader);
+            visitCondition(writer, condition);
+        }
+        for (const Step& step : scenario.steps) {
+            writer.header(kStepHeader);
+            visitStep(writer, step);
+        }
+    }
+}
+
+}  // namespace
+
 std::string serialize(const Config& config) {
     Writer writer;
     writer.number("version", kVersion, kVersion, kVersion);
@@ -344,6 +444,7 @@ std::string serialize(const Config& config) {
         writer.header(kCursorHeader);
         visitCursor(writer, cursor);
     }
+    writeScenarios(writer, config, kScenarioHeader);
     for (const Profile& profile : config.profiles) {
         writer.header(kProfileHeader);
         visitProfile(writer, profile);
@@ -353,6 +454,7 @@ std::string serialize(const Config& config) {
             writer.header(kProfileCursorHeader);
             visitCursor(writer, cursor);
         }
+        writeScenarios(writer, profile.setup, kProfileScenarioHeader);
     }
     return writer.written();
 }
@@ -367,6 +469,7 @@ Config deserialize(const std::string& text, const Config& defaults) {
     if (file.cursors.empty() && !file.globals.contains("version")) {
         readVersion1(file.globals, config);
     }
+    if (!file.scenarios.empty() || file.globals.contains("version")) readScenarios(file.scenarios, config);
     repairLinks(config);
 
     // Fichier d'avant les outils : une hauteur jamais choisie suit la nouvelle, le panneau
@@ -387,6 +490,7 @@ Config deserialize(const std::string& text, const Config& defaults) {
         visitProfile(reader, profile);
         visitSetup(reader, profile.setup);
         readCursors(saved.cursors, profile.setup);
+        readScenarios(saved.scenarios, profile.setup);
         repairLinks(profile.setup);
     }
     repairProfiles(config);

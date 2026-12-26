@@ -54,6 +54,7 @@ struct Row {
     bool refreshes = false;  // Un lien qui agit sur place : une flèche ronde, pas un chevron.
     std::string confirm;  // Non vide : l'action demande un second appui, sous ce libellé.
 
+    std::vector<Action> taps;  // Non vide : un choix dont chaque case agit, au lieu de régler.
     Store store;    // Interrupteur, choix, curseur glissant, palette (indice).
     Action action;  // Lien, bouton.
 
@@ -107,6 +108,21 @@ inline Row choice(std::string label, std::vector<std::string> options, int curre
     row.options = std::move(options);
     row.current = current;
     row.store = std::move(store);
+    return row;
+}
+
+struct Shortcut {
+    std::string label;
+    Action action;
+};
+
+// Des boutons côte à côte, sous un même libellé.
+inline Row shortcuts(std::string label, std::vector<Shortcut> all) {
+    Row row = choice(std::move(label), {}, -1, {});
+    for (Shortcut& each : all) {
+        row.options.push_back(std::move(each.label));
+        row.taps.push_back(std::move(each.action));
+    }
     return row;
 }
 

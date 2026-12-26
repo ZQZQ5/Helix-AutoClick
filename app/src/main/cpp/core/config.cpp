@@ -54,11 +54,89 @@ bool Setup::removeCursor(int id) {
     if (!removed || cursors.size() == 1) return false;
     cursors.erase(cursors.begin() + (removed - cursors.data()));
     for (Cursor& cursor : cursors) {
-        if (cursor.afterCursor != id) continue;
-        cursor.trigger = Trigger::Interval;
-        cursor.afterCursor = 0;
+        if (cursor.linkedTo != id) continue;
+        if (cursor.linked()) cursor.trigger = Trigger::Interval;
+        cursor.linkedTo = 0;
+    }
+    for (Scenario& scenario : scenarios) {
+        std::erase_if(scenario.steps, [id](const Step& step) {
+            return step.kind == StepKind::Cursor && step.cursor == id;
+        });
     }
     return true;
+}
+
+int Scenario::target() const {
+    const auto found = std::find_if(conditions.begin(), conditions.end(), [](const ScreenCondition& c) {
+        return c.clicksOnTarget();
+    });
+    return found == conditions.end() ? -1 : static_cast<int>(found - conditions.begin());
+}
+
+const Scenario* Setup::findScenario(int id) const {
+    const auto it = std::find_if(scenarios.begin(), scenarios.end(),
+                                 [id](const Scenario& scenario) { return scenario.id == id; });
+    return it == scenarios.end() ? nullptr : &*it;
+}
+
+Scenario* Setup::findScenario(int id) {
+    return const_cast<Scenario*>(static_cast<const Setup&>(*this).findScenario(id));
+}
+
+int Setup::numberOfScenario(int id) const {
+    const Scenario* scenario = findScenario(id);
+    return scenario ? static_cast<int>(scenario - scenarios.data()) + 1 : 0;
+}
+
+Scenario* Setup::addScenario() {
+    if (scenarios.size() >= kMaxScenarios) return nullptr;
+    // Un curseur de départ jamais réglé n'a pas à cliquer au milieu du premier scénario.
+    if (scenarios.empty()) onlyScenarios = cursors.size() == 1 && !cursors.front().customised();
+    Scenario scenario;
+    scenario.id = nextScenarioId++;
+    return &scenarios.emplace_back(std::move(scenario));
+}
+
+void Setup::removeScenario(int id) {
+    std::erase_if(scenarios, [id](const Scenario& scenario) { return scenario.id == id; });
+}
+
+int Setup::scenarioOf(int cursorId) const {
+    for (const Scenario& scenario : scenarios) {
+        for (const Step& step : scenario.steps) {
+            if (step.kind == StepKind::Cursor && step.cursor == cursorId) return scenario.id;
+        }
+    }
+    return 0;
+}
+
+bool Setup::addStep(int scenarioId, const Step& step) {
+    Scenario* scenario = findScenario(scenarioId);
+    if (!scenario || scenario->steps.size() >= kMaxSteps) return false;
+    if (step.kind == StepKind::Cursor) {
+        Cursor* cursor = find(step.cursor);
+        if (!cursor) return false;
+        // Sinon il cliquerait aussi de son côté.
+        cursor->trigger = Trigger::Scenario;
+        cursor->linkedTo = 0;
+    }
+    scenario->steps.push_back(step);
+    return true;
+}
+
+const ScreenCondition* Setup::find(const ConditionRef& ref) const {
+    if (ref.creates()) return nullptr;
+    if (ref.scenario == 0) {
+        const Cursor* cursor = find(ref.cursor);
+        return cursor ? &cursor->watch : nullptr;
+    }
+    const Scenario* scenario = findScenario(ref.scenario);
+    const bool known = scenario && ref.index >= 0 && ref.index < static_cast<int>(scenario->conditions.size());
+    return known ? &scenario->conditions[static_cast<std::size_t>(ref.index)] : nullptr;
+}
+
+ScreenCondition* Setup::find(const ConditionRef& ref) {
+    return const_cast<ScreenCondition*>(static_cast<const Setup&>(*this).find(ref));
 }
 
 bool Setup::sharedTimingOnly() const {
@@ -67,14 +145,14 @@ bool Setup::sharedTimingOnly() const {
     });
 }
 
-bool Setup::canFollow(int id, int leader) const {
+bool Setup::canLink(int id, int leader) const {
     const Cursor* next = find(leader);
-    if (!next || !find(id)) return false;
+    if (!next || !find(id) || next->trigger == Trigger::Scenario) return false;
     // On remonte la chaîne à partir de `leader` : si elle passe par `id`, la boucle se fermerait.
     // Nombre de pas borné, car un fichier abîmé peut déjà contenir une boucle sans `id`.
     for (std::size_t step = 0; next && step < cursors.size(); ++step) {
         if (next->id == id) return false;
-        next = next->trigger == Trigger::AfterCursor ? find(next->afterCursor) : nullptr;
+        next = next->linked() ? find(next->linkedTo) : nullptr;
     }
     return true;
 }
@@ -171,6 +249,11 @@ std::set<int> Config::images() const {
     const auto collect = [&used](const Setup& setup) {
         for (const Cursor& cursor : setup.cursors) {
             if (cursor.watch.image > 0) used.insert(cursor.watch.image);
+        }
+        for (const Scenario& scenario : setup.scenarios) {
+            for (const ScreenCondition& condition : scenario.conditions) {
+                if (condition.image > 0) used.insert(condition.image);
+            }
         }
     };
     collect(*this);

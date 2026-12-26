@@ -30,7 +30,7 @@ Un module ne dépend que de ceux qui sont au-dessus de lui dans ce tableau.
 - **Un nombre de clics avec une condition de couleur est une série** (`CursorPlan::inRounds()`). La
   suivante demande une image de l'écran d'après le dernier clic, et une série interrompue repart de
   zéro. Un tel curseur n'a donc jamais fini.
-- **Une image prise juste après un clic ment** : l'appli n'a pas encore réagi. `Planner::colorAllows()`
+- **Une image prise juste après un clic ment** : l'appli n'a pas encore réagi. `Planner::screenAllows()`
   ne croit que celles demandées `ScreenCondition::settle` après la fin du clic. `TargetActivity`, dans les
   versions d'essai, mesure les clics en double sur un vrai téléphone.
 - **On sait quand l'utilisateur pose un doigt, jamais quand il le lève** : Android ne le dit pas.
@@ -208,3 +208,38 @@ touchable. Elle s'efface pendant une capture, et tant qu'un curseur en marche li
   `service_description`, le README et `Text::ReaderNote`.
 - Une seule architecture est livrée, et les bibliothèques sont compressées : l'APK reste léger. R8 retire
   le code inutile de ML Kit ; `proguard-rules.pro` garde les classes que le C++ appelle par leur nom.
+
+## Avant et après un autre curseur
+
+- Un curseur lié (`Cursor::linked()`) n'a pas d'échéance à lui. « Après » : `Planner::wake()` lui en donne une
+  quand l'autre a cliqué. « Avant » : `Planner::turnOf()` le fait passer devant quand l'autre est dû, et
+  `hold()` retient celui-ci le temps du délai. Le rythme de l'autre ne change pas.
+- Un curseur « avant » que sa propre condition arrête ne retient pas l'autre.
+
+## Scénarios
+
+- `Scenario` : des conditions (`ScreenCondition`, les mêmes que pour un curseur), des actions (`Step`), et ce
+  qui se passe ensuite. Les curseurs servent de briques : un clic avec tous ses réglages.
+- `makeScenarios()` prépare tout en pixels. Chaque condition y regarde l'écran comme un curseur, sous un
+  numéro négatif (`conditionId()`) : `ColorWatch`, `ImageWatch` et `TextWatch` n'ont rien à savoir des
+  scénarios.
+- `ScenarioRunner` choisit et joue, sans thread ni horloge, comme le `Planner`. Un seul scénario à la fois, le
+  premier rempli dans l'ordre ; tant qu'une condition plus prioritaire n'est pas encore lue, il attend.
+- `ClickEngine` donne la main au `ScenarioRunner` d'abord, puis au `Planner` : un seul geste à la fois.
+- Ce qui n'est pas un clic (capture, notif) part du thread du moteur, passe par `Platform::callBack()`, et se
+  fait dans `App::called()`, sur le thread principal.
+- `ConditionRef` désigne une condition où qu'elle soit, ou une à créer : la pipette, le cadre et la lecture de
+  texte servent ainsi aux curseurs comme aux scénarios. `ui/menu/condition_rows` en donne les lignes.
+
+Pour ajouter une action : une valeur à la fin de `StepKind` (et `kLastStepKind`), son cas dans
+`ScenarioRunner::play()`, son nom et sa note dans `ui/menu/scenario_page.cpp`, ses textes. Le compilateur
+signale les `switch` incomplets.
+
+## Chercher une erreur de mémoire
+
+Visual Studio compile aussi les tests, avec AddressSanitizer :
+
+```
+cmake -S tests -B build/asan -G "Visual Studio 18 2026" -A x64 "-DCMAKE_CXX_FLAGS=-fsanitize=address -Zi -EHsc -utf-8 -DNOMINMAX -w"
+cmake --build build/asan --config RelWithDebInfo --target test_menu test_app
+```

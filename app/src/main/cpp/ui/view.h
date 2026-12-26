@@ -81,6 +81,12 @@ struct UiState {
     const Pictures* pictures = nullptr;
 };
 
+// Ce que l'utilisateur a visé à la pipette.
+struct ColorPick {
+    std::uint32_t rgb = 0;
+    Point at{};  // En pixels d'écran.
+};
+
 // Ce que l'utilisateur a entouré sur l'écran figé.
 struct ImagePick {
     Rect area;    // En pixels d'écran, entiers.
@@ -125,19 +131,19 @@ public:
     // Ouvre la pipette sur l'écran figé, à partir de la couleur sous le curseur, pour sa
     // condition de couleur. Sans effet si UiState::canCapture est faux.
     virtual void takeColorUnder(int id) = 0;  // Celle que le curseur recouvre en ce moment.
-    virtual void openColorPicker(int id) = 0;
-    // Vide : annulé, la couleur ne change pas.
-    virtual void closeColorPicker(std::optional<std::uint32_t> rgb) = 0;
-    // Un nouveau curseur, qui cliquera sur une image à entourer tout de suite.
-    virtual void addImageCursor() = 0;
-    virtual void chooseImage(int id) = 0;  // L'image d'un curseur, à entourer sur l'écran figé.
+    virtual void openColorPicker(ConditionRef target) = 0;
+    // De même, pour montrer où un scénario doit cliquer : un nouveau curseur s'y pose.
+    virtual void choosePlace(int scenario) = 0;
+    virtual void closeColorPicker(std::optional<ColorPick> pick) = 0;  // Vide : annulé.
+    // Une image à entourer sur l'écran figé, pour cette condition ou pour ce qu'elle crée.
+    virtual void chooseImage(ConditionRef target) = 0;
     virtual void closeImagePicker(std::optional<ImagePick> pick) = 0;  // Vide : annulé.
     // De même pour un texte.
-    virtual void addTextCursor() = 0;
-    virtual void chooseText(int id) = 0;
+    virtual void chooseText(ConditionRef target) = 0;
     virtual void closeTextPicker(std::optional<Piece> pick) = 0;  // Vide : annulé.
-    // Cherche tout de suite l'image ou le texte de ce curseur, et dit s'il y est.
-    virtual void testWatch(int id) = 0;
+    // Cherche tout de suite cette image ou ce texte, et dit s'il y est.
+    virtual void testWatch(ConditionRef target) = 0;
+    virtual void testScenario(int id) = 0;  // Dit s'il se jouerait maintenant.
 
     // Capture et vidéo
     virtual void takeScreenshot() = 0;

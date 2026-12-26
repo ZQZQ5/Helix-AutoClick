@@ -21,6 +21,7 @@
 #include "ui/menu/host.h"
 #include "ui/menu/menu_view.h"
 #include "ui/menu/profiles_page.h"
+#include "ui/menu/scenario_page.h"
 
 using namespace helix;
 using namespace helix::testing::panel;
@@ -43,6 +44,7 @@ public:
         return true;
     }
     void watchScreen(bool on) override { watching = on; }
+    void callBack() override { ++callBacks; }
     void setNodeAccess(bool on) override { nodeAccess = on; }
     void directClick(const DirectClick& click) override {
         ++directClicks;
@@ -87,6 +89,7 @@ public:
     std::atomic<bool> nodeAccess{false};
     std::atomic<int> directClicks{0};
     std::atomic<DirectResult> directResult{DirectResult::Clicked};
+    std::atomic<int> callBacks{0};
     int picks = 0;
     bool textAsked = false;
     int shots = 0;
@@ -212,15 +215,31 @@ struct Fixture {
         twin.open(std::make_unique<menu::GeneralPage>(twin, silent));
         if (page != Page::General) twin.push(std::make_unique<menu::ClickerPage>(twin, silent));
         if (cursor > 0) twin.push(std::make_unique<menu::CursorPage>(twin, silent, cursor));
+        if (scenario > 0) twin.push(std::make_unique<menu::ScenarioPage>(twin, silent, scenario));
         const Config config = saved();
         const Strings strings(config.language);
         UpdateFlow update(platform->appVersion());
         if (release) update.found(*release);
         const auto layout = twin.layout({screen, kMenuDensity, 1},
                                         {true, false, false, true, config, strings, &update});
-        const auto* row = layout.find(strings(label));
+        const auto* row = layout.find(label == Text::ScenarioNumber ? strings(label, "1") : strings(label));
         CHECK(row != nullptr);
-        return row ? row->zones.front().center() : Point{};
+        return row ? row->zones[zone].center() : Point{};
+    }
+    // De même, sur la page du premier scénario.
+    int scenario = 0;
+    std::size_t zone = 0;
+    void tapScenario(Text label, std::size_t option = 0) {
+        // Rouverte à chaque fois : une carte qui a grandi n'est plus centrée comme une neuve.
+        if (window(kMenuSurface)) press(kMenuSurface, {5, 5});
+        openClicker();
+        press(kMenuSurface, menuRow(Page::Clicker, Text::ScenarioNumber));
+        scenario = saved().scenarios.front().id;
+        zone = option;
+        const Point at = menuRow(Page::Clicker, label);
+        scenario = 0;
+        zone = 0;
+        press(kMenuSurface, at);
     }
     Strings strings() const { return Strings(saved().language); }
     // Où toucher une ligne de la page des configs, ouverte alors que `front` est affichée.
@@ -1262,6 +1281,80 @@ TEST(aCursorThatFollowsAText) {
     std::this_thread::sleep_for(250ms);
     CHECK_EQ(clicksAt({250, 1530}), 1);
     CHECK_EQ(clicksAt(under), 1);
+    f.app->stopClicking();
+}
+
+TEST(aScenarioFromTheMenuToTheClicks) {
+    Fixture f;
+    std::vector<std::uint32_t> pixels;
+    const ScreenImage image = solid(pixels, f.screen, 0x202428);
+    const Point confirm{780, f.screen.h - (48 + 14 + 23) * kDensity};
+    const Words words{{"Récupérer", {400, 900, 300, 60}, 0}};
+    f.openClicker();
+    f.press(kMenuSurface, f.menuRow(Fixture::Page::Clicker, Text::AddScenario));
+    CHECK(f.saved().scenarios.size() == 1 && f.saved().onlyScenarios);
+
+    // Si « Récupérer » est à l'écran…
+    f.tapScenario(Text::AddCondition, 0);
+    CHECK(f.platform->textAsked);
+    f.app->pickCaptured(&image);
+    f.paint(kPickerSurface, f.screen);
+    f.app->pickRead(&words);
+    f.press(kPickerSurface, {500, 930});
+    f.press(kPickerSurface, confirm);
+    Config saved = f.saved();
+    CHECK(saved.cursors.size() == 1 && saved.scenarios[0].conditions.size() == 1);
+    CHECK_EQ(saved.scenarios[0].conditions[0].text, "Récupérer");
+    CHECK(f.window(kMenuSurface) != nullptr);
+
+    // … cliquer dessus, puis à un endroit montré du doigt, me prévenir, et prendre une capture.
+    f.tapScenario(Text::AddStep, 0);
+    f.tapScenario(Text::AddStep, 1);
+    f.app->pickCaptured(&image);
+    f.paint(kPickerSurface, f.screen);
+    f.press(kPickerSurface, {300, 700});
+    f.press(kPickerSurface, confirm);
+    f.tapScenario(Text::AddStep, 7);
+    f.tapScenario(Text::AddStep, 6);
+    saved = f.saved();
+    const std::vector<Step>& steps = saved.scenarios[0].steps;
+    CHECK_EQ(steps.size(), 4u);
+    if (steps.size() != 4) return;
+    CHECK(steps[0].kind == StepKind::ClickTarget && steps[1].kind == StepKind::Cursor);
+    CHECK(steps[2].kind == StepKind::Notify && steps[3].kind == StepKind::Screenshot);
+    CHECK_EQ(saved.cursors.size(), 2u);
+    CHECK(saved.cursors[1].trigger == Trigger::Scenario && !saved.cursors[1].watch.active());
+    const Point place = onScreen(saved.cursors[1], f.screen);
+    CHECK(length(place - Point{300, 700}) < 2);
+
+    // « Tester maintenant » lit l'écran, et répond.
+    f.tapScenario(Text::TestWatch);
+    CHECK(f.platform->textAsked);
+    f.app->pickCaptured(&image);
+    f.app->pickRead(&words);
+    CHECK(f.window(kBannerSurface) != nullptr);
+
+    // En marche : seul le scénario clique, le curseur de départ se tait.
+    f.press(kMenuSurface, {5, 5});
+    f.redraw();
+    f.tapPanel(kRun);
+    CHECK(f.platform->watching);
+    std::this_thread::sleep_for(700ms);
+    CHECK(f.platform->strokes().empty());
+    f.app->textRead(words, f.screen, std::chrono::steady_clock::now());
+    std::this_thread::sleep_for(400ms);
+    const std::vector<Stroke> strokes = f.platform->strokes();
+    CHECK_EQ(strokes.size(), 2u);
+    if (strokes.size() != 2) return;
+    CHECK(length(strokes[0].at - Point{550, 930}) < 2 && length(strokes[1].at - place) < 2);
+    CHECK_EQ(f.platform->callBacks.load(), 2);
+    CHECK_EQ(f.platform->shots, 0);  // Demandée par le thread du moteur, faite sur le principal.
+    f.app->called();
+    CHECK_EQ(f.platform->shots, 1);
+    f.app->called();  // Rien de plus.
+    CHECK_EQ(f.platform->shots, 1);
+    f.app->screenshotTaken();
+    f.app->screenshotDone(true);
     f.app->stopClicking();
 }
 

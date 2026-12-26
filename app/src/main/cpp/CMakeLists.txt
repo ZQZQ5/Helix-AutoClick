@@ -37,6 +37,7 @@ add_library(helix_core STATIC
     engine/image_watch.cpp
     engine/planner.cpp
     engine/planner_direct.cpp
+    engine/scenario_runner.cpp
     engine/swipe_path.cpp
     engine/text_watch.cpp
     gfx/canvas.cpp
@@ -60,6 +61,7 @@ add_library(helix_core STATIC
     ui/update_dialog.cpp
     ui/menu/clicker_page.cpp
     ui/menu/color_page.cpp
+    ui/menu/condition_rows.cpp
     ui/menu/cursor_page.cpp
     ui/menu/general_page.cpp
     ui/menu/host.cpp
@@ -68,11 +70,14 @@ add_library(helix_core STATIC
     ui/menu/number_page.cpp
     ui/menu/profiles_page.cpp
     ui/menu/row_view.cpp
+    ui/menu/scenario_page.cpp
     ui/menu/segments.cpp
     ui/menu/tool_pages.cpp)
 target_compile_features(helix_core PUBLIC cxx_std_20)
 target_include_directories(helix_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-target_compile_options(helix_core PRIVATE -Wall -Wextra -Wpedantic -Wshadow)
+if(NOT MSVC)  # Visual Studio ne sert qu'à chercher les erreurs de mémoire : voir docs/ARCHITECTURE.md.
+    target_compile_options(helix_core PRIVATE -Wall -Wextra -Wpedantic -Wshadow)
+endif()
 
 if(ANDROID)
     # Le rendu se fait au processeur : optimisé même en debug pour rester fluide.

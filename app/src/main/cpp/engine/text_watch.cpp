@@ -19,7 +19,7 @@ void TextWatch::setPlan(const ClickPlan& plan, Size screen, Rect helix) {
     for (const CursorPlan& cursor : plan) {
         const ScreenCondition& wanted = cursor.watch;
         if (!wanted.seeksText() || wanted.text.empty()) continue;
-        Watched w{cursor.id, wanted.text, std::nullopt, wanted.clicksOnTarget()};
+        Watched w{cursor.id, wanted.text, std::nullopt, wanted.clicksOnTarget() && !cursor.onlyLooks};
         if (wanted.readsNumber) {
             w.number = Rect{wanted.zone.x * screen.w, wanted.zone.y * screen.h, wanted.zone.w * screen.w,
                             wanted.zone.h * screen.h};

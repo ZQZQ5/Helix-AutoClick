@@ -16,6 +16,7 @@
 #include "ui/menu/host.h"
 #include "ui/menu/menu_view.h"
 #include "ui/menu/number_page.h"
+#include "ui/menu/scenario_page.h"
 #include "ui/menu/tool_pages.h"
 
 using namespace helix;
@@ -35,6 +36,9 @@ struct FakeActions final : testing::NoActions {
     int imagesAdded = 0;
     int chosen = 0;
     int tested = 0;
+    ConditionRef asked{};
+    int placed = 0;
+    int testedScenario = 0;
     int textsAdded = 0;
     int chosenText = 0;
     int closed = 0;
@@ -50,12 +54,18 @@ struct FakeActions final : testing::NoActions {
     void addCursor() override { config.addCursor({0.5f, 0.5f}); }
     void removeCursor(int id) override { config.removeCursor(id); }
     void takeColorUnder(int id) override { taken = id; }
-    void openColorPicker(int id) override { picked = id; }
-    void addImageCursor() override { ++imagesAdded; }
-    void chooseImage(int id) override { chosen = id; }
-    void addTextCursor() override { ++textsAdded; }
-    void chooseText(int id) override { chosenText = id; }
-    void testWatch(int id) override { tested = id; }
+    void openColorPicker(ConditionRef ref) override { picked = ref.cursor, asked = ref; }
+    void choosePlace(int scenario) override { placed = scenario; }
+    void chooseImage(ConditionRef ref) override {
+        asked = ref;
+        (ref == ConditionRef::ofCursor(ConditionRef::kNew) ? imagesAdded : chosen) += ref.cursor == ConditionRef::kNew ? 1 : ref.cursor;
+    }
+    void chooseText(ConditionRef ref) override {
+        asked = ref;
+        (ref == ConditionRef::ofCursor(ConditionRef::kNew) ? textsAdded : chosenText) += ref.cursor == ConditionRef::kNew ? 1 : ref.cursor;
+    }
+    void testWatch(ConditionRef ref) override { tested = ref.cursor, asked = ref; }
+    void testScenario(int id) override { testedScenario = id; }
     void closeMenu() override { ++closed; }
     void showUpdate() override { ++shown; }
     void searchUpdate() override { ++searches; }
@@ -302,8 +312,8 @@ TEST(clicker_lists_everything_in_both_languages) {
 
 TEST(clicker_summarises_each_cursor) {
     Fixture f(5);
-    f.cursor(2).trigger = Trigger::AfterCursor;
-    f.cursor(2).afterCursor = 1;
+    f.cursor(2).trigger = Trigger::After;
+    f.cursor(2).linkedTo = 1;
     f.cursor(3).watch.rule = ScreenRule::Is;
     f.cursor(4).enabled = false;
     f.cursor(5).ownTiming = true;
@@ -315,7 +325,7 @@ TEST(clicker_summarises_each_cursor) {
     CHECK_EQ(f.row("Curseur 5").value, std::string("1,5 s"));
     CHECK(f.row("Curseur 1").mark.has_value());
     // Suivre un curseur désactivé, c'est ne jamais cliquer : la liste et la page le disent.
-    f.cursor(2).afterCursor = 4;
+    f.cursor(2).linkedTo = 4;
     CHECK_EQ(f.row("Curseur 2").value, std::string("Le 4 est désactivé"));
     f.openCursor(2);
     CHECK(f.layout().find("Le curseur 4 est désactivé : celui-ci ne cliquera pas.") != nullptr);
@@ -753,8 +763,8 @@ TEST(random_waits) {
     f.openCursor(2);
     f.tap(Text::TriggerLabel, 1);
     f.tap(Text::Random);
-    CHECK(f.cursor(2).delaySpread.on);
-    CHECK_EQ(f.cursor(2).delaySpread.upTo.ms, 100);
+    CHECK(f.cursor(2).linkSpread.on);
+    CHECK_EQ(f.cursor(2).linkSpread.upTo.ms, 100);
     CHECK(!f.config().timing.intervalSpread.on);
 }
 
@@ -837,18 +847,18 @@ TEST(following_another_cursor) {
     f.openCursor(3);
     CHECK(!f.has(Text::FollowedCursor));
     f.tap(Text::TriggerLabel, 1);
-    CHECK(f.cursor(3).trigger == Trigger::AfterCursor);
-    CHECK_EQ(f.cursor(3).afterCursor, 1);  // Le premier permis.
+    CHECK(f.cursor(3).trigger == Trigger::After);
+    CHECK_EQ(f.cursor(3).linkedTo, 1);  // Le premier permis.
     CHECK_EQ(f.row(Text::FollowedCursor).options.size(), std::size_t{2});
     f.tap(Text::FollowedCursor, 1);
-    CHECK_EQ(f.cursor(3).afterCursor, 2);
+    CHECK_EQ(f.cursor(3).linkedTo, 2);
     CHECK_EQ(f.row(Text::FollowedCursor).current, 1);
 
     f.tap(Text::FollowDelay);
     f.unit(1);
     f.type("1,5");
     f.confirm();
-    CHECK(f.cursor(3).afterDelay == (Duration{1500, Unit::Seconds}));
+    CHECK(f.cursor(3).linkDelay == (Duration{1500, Unit::Seconds}));
 
     // Un intervalle n'a pas de sens pour un suiveur.
     CHECK(!f.has(Text::Interval));
@@ -858,28 +868,28 @@ TEST(following_another_cursor) {
     // Le 2 ne peut pas suivre le 3, qui le suit déjà.
     f.openCursor(2);
     f.tap(Text::TriggerLabel, 1);
-    CHECK_EQ(f.cursor(2).afterCursor, 1);
+    CHECK_EQ(f.cursor(2).linkedTo, 1);
     CHECK_EQ(f.row(Text::FollowedCursor).options.size(), std::size_t{1});
     CHECK_EQ(f.row(Text::FollowedCursor).options[0], std::string("1"));
 }
 
 TEST(followed_cursor_kept_in_memory_never_makes_a_loop) {
     Fixture f(2);
-    f.cursor(2).afterCursor = 1;  // Il suivait le 1 avant de reprendre son rythme.
-    f.cursor(1).trigger = Trigger::AfterCursor;
-    f.cursor(1).afterCursor = 2;
+    f.cursor(2).linkedTo = 1;  // Il suivait le 1 avant de reprendre son rythme.
+    f.cursor(1).trigger = Trigger::After;
+    f.cursor(1).linkedTo = 2;
     f.openCursor(2);
     CHECK(f.has(Text::NobodyToFollow));
     f.tap(Text::TriggerLabel, 1);
     CHECK(f.cursor(2).trigger == Trigger::Interval);  // Personne d'autre à suivre.
-    CHECK(f.config().canFollow(1, 2));
+    CHECK(f.config().canLink(1, 2));
 
     // Avec un troisième curseur, il prend le premier permis.
     f.config().addCursor({});
     CHECK(!f.has(Text::NobodyToFollow));
     f.tap(Text::TriggerLabel, 1);
-    CHECK_EQ(f.cursor(2).afterCursor, 3);
-    CHECK(f.config().canFollow(1, 2));
+    CHECK_EQ(f.cursor(2).linkedTo, 3);
+    CHECK(f.config().canLink(1, 2));
 }
 
 TEST(lone_cursor_cannot_follow_nor_be_deleted) {
@@ -1023,6 +1033,159 @@ TEST(looking_for_a_text) {
         CHECK_EQ(f.cursor(2).watch.limit, 1'000'000);
         f.tapAt(f.layout().back.center());
         CHECK_EQ(f.row(Strings(language)(Text::CursorNumber, "2")).value, f.t(Text::SummaryNumber));
+    }
+}
+
+TEST(clicking_before_another) {
+    for (const Language language : kBoth) {
+        Fixture f(3, language);
+        f.openCursor(3);
+        CHECK_EQ(f.row(f.t(Text::TriggerLabel)).options.size(), 3u);  // Pas de scénario : pas la case.
+        f.tap(Text::TriggerLabel, 2);
+        CHECK(f.cursor(3).trigger == Trigger::Before && f.cursor(3).linkedTo == 1);
+        CHECK(f.has(Text::BeforeNote) && !f.has(Text::Interval));
+        f.tap(Text::PrecededCursor, 1);
+        CHECK_EQ(f.cursor(3).linkedTo, 2);
+        f.tapAt(f.layout().back.center());
+        CHECK_EQ(f.row(Strings(language)(Text::CursorNumber, "3")).value, Strings(language)(Text::SummaryBefore, "2"));
+        f.openCursor(2);  // Pas de boucle : le 2 ne peut pas suivre le 3.
+        f.tap(Text::TriggerLabel, 1);
+        CHECK_EQ(f.cursor(2).linkedTo, 1);
+        CHECK_EQ(f.row(f.t(Text::FollowedCursor)).options.size(), 1u);
+    }
+}
+
+TEST(building_a_scenario) {
+    for (const Language language : kBoth) {
+        Fixture f(2, language);
+        const Strings t(language);
+        CHECK(!f.has(Text::OnlyScenarios));
+        f.tap(Text::AddScenario);
+        CHECK_EQ(f.title(), t(Text::ScenarioNumber, "1"));
+        CHECK(f.has(Text::NoCondition) && f.has(Text::NoStep) && !f.has(Text::TestWatch));
+        const int id = f.config().scenarios.front().id;
+        const auto scenario = [&]() -> Scenario& { return *f.config().findScenario(id); };
+
+        // Si : chaque case mène droit à l'écran.
+        const ConditionRef added{0, id, ConditionRef::kNew};
+        f.tap(Text::AddCondition, 0);
+        CHECK(f.actions.asked == added);
+        f.actions.asked = {};
+        f.tap(Text::AddCondition, 1);
+        CHECK(f.actions.asked == added);
+        f.actions.asked = {};
+        f.tap(Text::AddCondition, 2);
+        CHECK(f.actions.asked == added);
+        ScreenCondition text;
+        text.rule = ScreenRule::Is;
+        text.target = Target::Text;
+        text.text = "Récupérer";
+        ScreenCondition color;
+        color.rule = ScreenRule::Is;
+        color.choose(0x3080E0);
+        scenario().conditions = {text, color};
+        f.tap(Text::MatchLabel, 1);
+        CHECK(scenario().match == MatchKind::Any);
+        f.tap(Text::TestWatch);
+        CHECK_EQ(f.actions.testedScenario, id);
+
+        // Une condition : ce qu'elle cherche, et dans quel sens.
+        f.tap(t(Text::Quoted, "Récupérer"));
+        CHECK_EQ(f.title(), t(Text::SummaryText));
+        f.tap(Text::ConditionRule, 1);
+        CHECK(scenario().conditions[0].rule == ScreenRule::IsNot);
+        CHECK(!f.has(Text::TextNote) && f.has(Text::ReaderNote));  // Ici, ce n'est pas elle qui clique.
+        f.tap(Text::ChosenText);
+        CHECK(f.actions.asked == (ConditionRef{0, id, 0}));
+        f.tap(Text::TestWatch);
+        f.tapAt(f.layout().back.center());
+        f.tap(t(Text::SummaryColor));
+        CHECK(!f.has(Text::TakeColor) && f.has(Text::SpotNote));
+        f.tap(Text::PickColor);
+        CHECK(f.actions.asked == (ConditionRef{0, id, 1}));
+        f.tap(Text::DeleteCondition);
+        f.tap(Text::DeleteCondition);  // Confirmé.
+        CHECK_EQ(scenario().conditions.size(), 1u);
+        CHECK_EQ(f.title(), t(Text::ScenarioNumber, "1"));
+
+        // Alors : « Cliquer dessus » n'a de sens que s'il y a sur quoi.
+        CHECK(f.row(f.t(Text::AddStep)).options.front() != t(Text::StepClickTarget));
+        scenario().conditions[0].rule = ScreenRule::Is;
+        const auto add = [&](Text kind) {
+            const auto options = f.row(f.t(Text::AddStep)).options;
+            const auto at = std::find(options.begin(), options.end(), t(kind));
+            CHECK(at != options.end());
+            f.tap(Text::AddStep, static_cast<int>(at - options.begin()));
+        };
+        add(Text::StepClickTarget);
+        add(Text::StepWait);
+        add(Text::StepPlace);
+        CHECK_EQ(f.actions.placed, id);
+        add(Text::StepText);
+        CHECK(f.actions.asked == (ConditionRef{ConditionRef::kNew, id, 0}));
+        add(Text::StepImage);
+        add(Text::Capture);
+        add(Text::StepNotify);
+        add(Text::StepStop);
+        CHECK_EQ(scenario().steps.size(), 5u);
+        add(Text::StepCursor);
+        CHECK_EQ(f.title(), t(Text::StepCursor));
+        CHECK_EQ(scenario().steps.size(), 5u);  // Rien tant qu'aucun n'est choisi.
+        f.tap(t(Text::CursorNumber, "2"));
+        CHECK_EQ(scenario().steps.size(), 6u);
+        CHECK(scenario().steps.back().cursor == 2 && f.cursor(2).trigger == Trigger::Scenario);
+        CHECK(f.cursor(1).trigger == Trigger::Interval);
+        f.tap("6. " + t(Text::CursorNumber, "2"));
+        f.tap(Text::ClickCount);
+        f.type("3");
+        f.confirm();
+        CHECK_EQ(scenario().steps[5].times, 3);
+        CHECK(!f.has(Text::Patience));
+        f.cursor(2).watch = text;
+        f.tap(Text::Patience);
+        f.type("0");
+        f.confirm();
+        CHECK_EQ(scenario().steps[5].wait.ms, 0);
+        f.tap(Text::OrderLabel, 0);
+        CHECK(scenario().steps[4].kind == StepKind::Cursor);
+        CHECK_EQ(f.title(), "5. " + t(Text::CursorNumber, "2"));  // La page le suit.
+        f.tap(Text::OrderLabel, 1);
+        f.tap(Text::OrderLabel, 1);  // Déjà le dernier : rien ne bouge.
+        CHECK(scenario().steps[5].kind == StepKind::Cursor);
+        f.tap(Text::CursorSettings);
+        CHECK_EQ(f.title(), t(Text::CursorNumber, "2"));
+        CHECK(f.has(Text::TriggerLabel) && !f.has(Text::ClickCount));
+        f.tapAt(f.layout().back.center());
+        f.tap(Text::DeleteStep);
+        f.tap(Text::DeleteStep);  // Confirmé.
+        CHECK_EQ(scenario().steps.size(), 5u);
+        f.tap(std::string("2. ") + t(Text::StepWait));
+        f.tap(Text::StepWait);
+        f.type("7");
+        f.confirm();
+        CHECK_EQ(scenario().steps[1].wait.ms, 7'000);
+        f.tapAt(f.layout().back.center());
+
+        // Ensuite.
+        f.tap(Text::AgainLabel, 1);
+        CHECK(scenario().eachTime);
+        CHECK(!f.has(Text::Priority));
+        f.config().addScenario();
+        f.tap(Text::Priority, 1);
+        CHECK_EQ(f.title(), t(Text::ScenarioNumber, "2"));
+        f.tap(Text::Priority, 0);
+        CHECK_EQ(f.config().numberOfScenario(id), 1);
+        f.tapAt(f.layout().back.center());
+        CHECK_EQ(f.row(t(Text::ScenarioNumber, "1")).value, t(Text::Quoted, "Récupérer"));
+        CHECK_EQ(f.row(t(Text::ScenarioNumber, "2")).value, t(Text::SummaryEmpty));
+        CHECK_EQ(f.row(t(Text::CursorNumber, "2")).value, t(Text::SummaryNoScenario));
+        f.tap(Text::OnlyScenarios);
+        CHECK(f.config().onlyScenarios);
+        f.tap(t(Text::ScenarioNumber, "1"));
+        f.tap(Text::DeleteScenario);
+        f.tap(Text::DeleteScenario);  // Confirmé.
+        CHECK_EQ(f.config().scenarios.size(), 1u);
+        CHECK(f.has(Text::AddScenario));  // Revenu à la liste.
     }
 }
 
@@ -1401,8 +1564,8 @@ TEST(every_page_fits_every_screen) {
                               std::round(screen.dp.h * screen.density)},
                              screen.density,
                              fontScale};
-                f.cursor(1).trigger = Trigger::AfterCursor;
-                f.cursor(1).afterCursor = 7;
+                f.cursor(1).trigger = Trigger::After;
+                f.cursor(1).linkedTo = 7;
                 f.cursor(1).ownTiming = true;
                 f.cursor(1).watch.rule = ScreenRule::IsNot;
                 f.cursor(1).method = ClickMethod::Direct;
@@ -1430,6 +1593,31 @@ TEST(every_page_fits_every_screen) {
                 checkScreen(f, where + "vidéo");
                 f.reveal(f.t(Text::SoundLabel), 2);
                 checkScreen(f, where + "vidéo, son");
+                Scenario& scenario = *f.config().addScenario();
+                const int scenarioId = scenario.id;
+                scenario.conditions.resize(2);
+                scenario.conditions[0].rule = scenario.conditions[1].rule = ScreenRule::Is;
+                scenario.conditions[0].target = Target::Text;
+                scenario.conditions[0].text = "Récupérer tout de suite toutes les récompenses";
+                for (const StepKind kind : {StepKind::ClickTarget, StepKind::Wait, StepKind::Cursor}) {
+                    f.config().addStep(scenarioId, {kind, 2, kMaxClickLimit, {kMaxDurationMs, Unit::Milliseconds}});
+                }
+                f.config().addScenario();
+                f.openClicker();
+                f.reveal(f.t(Text::AddScenario));
+                checkScreen(f, where + "scénarios");
+                f.host.push(std::make_unique<menu::ScenarioPage>(f.host, f.actions, scenarioId));
+                checkScreen(f, where + "scénario");
+                f.reveal(f.t(Text::AddStep));
+                checkScreen(f, where + "scénario, actions");
+                f.reveal(f.t(Text::Priority));
+                checkScreen(f, where + "scénario, ensuite");
+                f.host.push(std::make_unique<menu::ConditionPage>(f.host, f.actions, ConditionRef{0, scenarioId, 1}));
+                checkScreen(f, where + "scénario, couleur");
+                f.host.push(std::make_unique<menu::StepPage>(f.host, f.actions, scenarioId, 2));
+                checkScreen(f, where + "scénario, action");
+                f.reveal(f.t(Text::OrderLabel));
+                checkScreen(f, where + "scénario, ordre");
                 f.openClicker();
                 f.tap(Text::Interval);
                 checkScreen(f, where + "clavier");

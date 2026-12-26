@@ -119,6 +119,74 @@ namespace helix {
     X(AddCursor, "Ajouter un curseur", "Add a cursor")                                            \
     X(AddImage, "Cliquer sur une image", "Click on a picture")                                    \
     X(AddText, "Cliquer sur un texte", "Click on a text")                                         \
+    /* Scénarios */                                                                               \
+    X(Scenarios, "Scénarios", "Scenarios")                                                        \
+    X(ScenariosNote, "Si l'écran montre ceci, faire cela. Le premier qui convient joue ses actions.", \
+      "If the screen shows this, do that. The first one that fits plays its actions.")            \
+    X(AddScenario, "Ajouter un scénario", "Add a scenario")                                       \
+    X(OnlyScenarios, "Seulement les scénarios", "Scenarios only")                                 \
+    X(ScenarioNumber, "Scénario {}", "Scenario {}")                                               \
+    X(ScenarioIf, "Si", "If")                                                                     \
+    X(NoCondition, "Aucune condition : il joue dès que rien d'autre ne joue.",                    \
+      "No condition: it plays whenever nothing else does.")                                       \
+    X(MatchLabel, "Il en faut", "Needs")                                                          \
+    X(MatchAll, "Toutes", "All of them")                                                          \
+    X(MatchAny, "Une seule", "Just one")                                                          \
+    X(AddCondition, "Ajouter une condition", "Add a condition")                                   \
+    X(ConditionRule, "Vraie", "True")                                                             \
+    X(NothingYet, "Rien n'est encore choisi.", "Nothing chosen yet.")                             \
+    X(SpotNote, "Regardée toujours au même endroit, celui visé à la pipette.",                    \
+      "Always checked at the same spot, the one you aimed at.")                                   \
+    X(NumberSpotNote, "Lu toujours au même endroit.", "Always read at the same spot.")            \
+    X(DeleteCondition, "Supprimer cette condition", "Delete this condition")                      \
+    X(ScenarioThen, "Alors", "Then")                                                              \
+    X(NoStep, "Aucune action : ce scénario ne fait rien.", "No action: this scenario does nothing.") \
+    X(AddStep, "Ajouter une action", "Add an action")                                             \
+    X(StepClickTarget, "Cliquer dessus", "Click on it")                                           \
+    X(StepPlace, "Un endroit", "A spot")                                                          \
+    X(StepText, "Un texte", "A text")                                                             \
+    X(StepImage, "Une image", "A picture")                                                        \
+    X(StepCursor, "Un curseur", "A cursor")                                                       \
+    X(StepWait, "Attendre", "Wait")                                                               \
+    X(StepNotify, "Me prévenir", "Tell me")                                                       \
+    X(StepStop, "Tout arrêter", "Stop it all")                                                    \
+    X(HintStepWait, "Avant l'action suivante", "Before the next action")                          \
+    X(HintStepTimes, "Au rythme de ce curseur", "At this cursor's pace")                          \
+    X(ClickTargetNote, "Sur la première image ou le premier texte trouvé par les conditions.",    \
+      "On the first picture or text the conditions found.")                                       \
+    X(ScreenshotNote, "L'image va dans la galerie.", "The picture goes to your gallery.")         \
+    X(NotifyNote, "Une notif en haut de l'écran, et une vibration.",                              \
+      "A banner at the top of the screen, and a buzz.")                                           \
+    X(StopNote, "L'autoclick s'arrête, comme avec le bouton du panneau.",                         \
+      "The autoclicker stops, as with the panel button.")                                         \
+    X(PickCursorNote, "Ensuite, il ne cliquera plus que dans ses scénarios.",                     \
+      "From then on, it only clicks in its scenarios.")                                           \
+    X(CursorSettings, "Réglages de ce curseur", "This cursor's settings")                         \
+    X(StepCursorNote, "Glissez-le à l'écran pour le placer.", "Drag it on the screen to place it.") \
+    X(Patience, "Attendre au plus", "Wait at most")                                               \
+    X(HintPatience, "0 : sans limite", "0: no limit")                                             \
+    X(PatienceNote, "Si ce qu'il cherche n'apparaît pas, le scénario s'arrête là.",               \
+      "If what it looks for does not show up, the scenario ends there.")                          \
+    X(OrderLabel, "Ordre", "Order")                                                               \
+    X(MoveUp, "Plus tôt", "Earlier")                                                              \
+    X(MoveDown, "Plus tard", "Later")                                                             \
+    X(DeleteStep, "Supprimer cette action", "Delete this action")                                 \
+    X(ScenarioAfter, "Ensuite", "Afterwards")                                                     \
+    X(AgainLabel, "Recommencer", "Again")                                                         \
+    X(AgainWhile, "Tant que c'est vrai", "While it is true")                                      \
+    X(AgainEach, "À chaque apparition", "Each time it shows")                                     \
+    X(RestLabel, "Pause à la fin", "Pause at the end")                                            \
+    X(HintRest, "Le temps que l'écran change", "The time the screen takes to change")             \
+    X(RunLimit, "Nombre de fois", "Number of times")                                              \
+    X(HintRunLimit, "0 : sans fin", "0: endless")                                                 \
+    X(Priority, "Priorité", "Priority")                                                           \
+    X(DeleteScenario, "Supprimer ce scénario", "Delete this scenario")                            \
+    X(ScenarioPlays, "Ses conditions sont remplies", "Its conditions are met")                    \
+    X(ScenarioWouldPlay, "Il se jouerait maintenant", "It would play now")                        \
+    X(ScenarioWouldNotPlay, "Il ne se jouerait pas", "It would not play")                         \
+    X(ConditionsMet, "Conditions remplies : {}", "Conditions met: {}")                            \
+    X(ConditionMet, "Condition remplie", "Condition met")                                         \
+    X(ConditionUnmet, "Condition non remplie", "Condition not met")                               \
     /* Choisir une image sur l'écran figé */                                                      \
     X(CropTitle, "Entourez le bouton", "Frame the button")                                        \
     X(CropHint, "Glissez le doigt autour, ou touchez-le", "Drag around it, or tap it")            \
@@ -214,18 +282,34 @@ namespace helix {
     /* Résumé d'un curseur dans la liste */                                                       \
     X(SummaryOff, "Désactivé", "Off")                                                             \
     X(SummaryAfter, "Après le {}", "After {}")                                                    \
+    X(SummaryBefore, "Avant le {}", "Before {}")                                                  \
     X(SummaryLeaderOff, "Le {} est désactivé", "{} is off")                                       \
     X(SummaryColor, "Couleur", "Colour")                                                          \
     X(SummaryImage, "Image", "Picture")                                                           \
     X(SummaryText, "Texte", "Text")                                                               \
     X(SummaryNumber, "Nombre", "Number")                                                          \
+    X(SummaryAlways, "Toujours", "Always")                                                        \
+    X(SummaryEmpty, "À compléter", "To complete")                                                 \
+    X(SummaryNoScenario, "Sans scénario", "No scenario")                                          \
     /* Menu : page d'un curseur */                                                                \
     X(CursorEnabled, "Actif", "Active")                                                           \
     X(WhenToClick, "Quand cliquer", "When to click")                                              \
     X(TriggerLabel, "Déclencheur", "Trigger")                                                     \
     X(TriggerInterval, "Son rythme", "On its own")                                                \
     X(TriggerAfter, "Après un autre", "After another")                                            \
+    X(TriggerBefore, "Avant un autre", "Before another")                                          \
+    X(TriggerScenario, "Un scénario", "A scenario")                                               \
+    X(PlayedBy, "Il ne clique que quand le scénario {} le demande.",                              \
+      "It only clicks when scenario {} asks for it.")                                             \
+    X(PlayedByNone, "Aucun scénario ne l'utilise : ce curseur ne clique pas.",                    \
+      "No scenario uses it: this cursor does not click.")                                         \
     X(FollowedCursor, "Curseur suivi", "Follows")                                                 \
+    X(PrecededCursor, "Avant le curseur", "Before cursor")                                        \
+    X(BeforeNote,                                                                                 \
+      "Il clique juste avant l'autre, à chaque fois. Si sa condition l'arrête, l'autre clique quand " \
+      "même.",                                                                                    \
+      "It clicks just before the other one, every time. If its condition stops it, the other one " \
+      "still clicks.")                                                                            \
     X(FollowDelay, "Délai", "Delay")                                                              \
     X(NobodyToFollow, "« Après un autre » : aucun curseur à suivre pour l'instant.",              \
       "“After another”: there is no cursor to follow yet.")                                       \
@@ -289,6 +373,8 @@ namespace helix {
     X(TakeColor, "Prendre la couleur sous le curseur", "Take the colour under the cursor")        \
     X(PickColor, "Choisir la couleur à l'écran", "Pick the colour on screen")                     \
     X(PickerHint, "Glissez le doigt jusqu'à la couleur", "Drag to the colour")                    \
+    X(PlaceTitle, "Où cliquer ?", "Where to click?")                                              \
+    X(PlaceHint, "Glissez le doigt jusqu'à l'endroit", "Drag to the spot")                        \
     X(Cancel, "Annuler", "Cancel")                                                                \
     X(Tolerance, "Tolérance", "Tolerance")                                                        \
     X(Recheck, "Vérifier avant chaque clic", "Check before every click")                          \
@@ -351,6 +437,7 @@ namespace helix {
     X(HintPress, "0 : choisie automatiquement", "0: chosen automatically")                        \
     X(HintCount, "0 : sans fin", "0: endless")                                                    \
     X(HintDelay, "0 : tout de suite", "0: right away")                                            \
+    X(HintDelayBefore, "Entre ce clic et celui de l'autre", "Between this click and the other one") \
     X(HintMax, "{} au maximum", "{} at most")                                                     \
     X(Clicks, "clics", "clicks")                                                                  \
     X(Confirm, "Valider", "Confirm")

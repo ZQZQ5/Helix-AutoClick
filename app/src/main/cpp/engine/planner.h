@@ -85,6 +85,11 @@ private:
         Time movedAt = Time::min();  // Un relevé plus ancien vise une autre position.
         std::optional<Request> request;
         Time fingerUntil = Time::min();  // Curseur direct sans bouton : au doigt jusque-là.
+        // Réglé « avant » un autre : a déjà cliqué pour le prochain clic de celui-ci.
+        bool served = false;
+        // Le délai demandé par un curseur qui vient de cliquer avant lui. Son rythme n'en est pas
+        // décalé : `beat` ne bouge pas.
+        Time notBefore = Time::min();
     };
     // Un état par lequel un curseur passe pendant un geste, et quand il devient réel.
     struct Step {
@@ -102,9 +107,14 @@ private:
         int cursorId;
         Time deadline;
     };
+    struct Turn {
+        Progress* cursor;
+        Time due;
+    };
     struct Pick {
         Progress* cursor;
         Millis start;
+        Time due;  // De celui qui l'attend, s'il clique avant un autre.
     };
 
     // Conditions de clic.
@@ -114,11 +124,16 @@ private:
     static bool screenAllows(const Progress& cursor, Time at);
     static Point spotOf(const Progress& cursor);  // Où cliquer : sous le curseur, ou sur son image.
     static bool usesFinger(const Progress& cursor, Time at);
+    // Qui doit cliquer pour que ce curseur, qui a une échéance, avance : lui, ou d'abord un curseur réglé
+    // « avant » lui. Celui que sa propre condition arrête ne le retient pas. `from` : au plus tôt.
+    Turn turnOf(const Progress& cursor, Time from) const;
 
     // Échéances.
     static void schedule(Progress& cursor, Time beat);
     void countClick(Progress& cursor, Time start, Time end);
     bool wake(Progress& follower, Time clickEnd);
+    // Un curseur vient de cliquer avant `target` : celui-ci attend encore `delay`.
+    static void hold(Progress& target, Time clickEnd, Millis delay);
     // Au hasard entre les deux ; `from` si l'attente est fixe.
     Millis draw(Millis from, Millis upTo);
 
@@ -131,7 +146,8 @@ private:
     // Clics directs.
     void deliverWakes(Time now);
     void expireRequests(Time now);
-    DirectClick ask(Progress& cursor, Time now);
+    // `beat` : l'heure idéale de ce clic, la sienne ou celle du curseur qui l'attend.
+    DirectClick ask(const Turn& turn, Time beat, Time now);
     void settle(Progress& cursor, DirectResult result, Time clickEnd);
     bool awaitsStray(int cursorId) const;
     void disown(const Progress& cursor);
@@ -149,6 +165,10 @@ private:
             if (step.cursor.plan.id == cursorId) event(step.cursor);
         }
     }
+
+    // Android joue un geste un peu après l'heure prévue : un clic direct qui le suit, sans cette
+    // marge, partirait avant que le doigt soit levé.
+    static constexpr Millis kGestureLag{13};
 
     const std::size_t maxStrokes_;
     std::minstd_rand random_;

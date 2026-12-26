@@ -4,6 +4,7 @@
 #include <chrono>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -64,6 +65,7 @@ public:
 
     void gestureFinished(std::uint64_t id, bool completed);  // Tout thread.
     void directFinished(int cursorId, DirectResult result);  // Tout thread.
+    void called();  // Thread principal. Voir Platform::callBack().
     // Un vrai doigt vient de se poser hors des fenêtres de Helix. Tout thread.
     void userTouched() { engine_.onUserTouch(); }
     // `requestedAt` : instant où la capture a été demandée.
@@ -100,10 +102,11 @@ private:
     // Lecture d'une couleur à l'écran : Helix s'efface, une capture arrive, puis la couleur sous
     // le curseur est prise d'office, ou la pipette s'ouvre.
     // `Testing` : ce qu'attend un curseur est cherché une fois, pour dire s'il est là. Un texte se lit
-    // ensuite, dans `TestingText` : la capture est faite, Helix peut réapparaître.
+    // ensuite, dans `TestingText` : la capture est faite, Helix peut réapparaître. De même pour toutes les
+    // conditions d'un scénario, avec `TestingScenario`.
     enum class Picking {
         None, Automatic, OpeningPicker, InPicker, OpeningCrop, InCrop, OpeningText, InText, Testing,
-        TestingText
+        TestingText, TestingScenario, TestingScenarioText
     };
 
     void installUpdate() override;
@@ -125,18 +128,18 @@ private:
     void moveSwipeEnd(int id, Point end) override;
     void dropCursor(int id) override;
     void takeColorUnder(int id) override;
-    void openColorPicker(int id) override;
-    void closeColorPicker(std::optional<std::uint32_t> rgb) override;
+    void openColorPicker(ConditionRef target) override;
+    void closeColorPicker(std::optional<ColorPick> pick) override;
     void takeScreenshot() override;
     void toggleRecording() override;
     void togglePause() override;
-    void addImageCursor() override;
-    void chooseImage(int id) override;
+    void choosePlace(int scenario) override;
+    void chooseImage(ConditionRef target) override;
     void closeImagePicker(std::optional<ImagePick> pick) override;
-    void addTextCursor() override;
-    void chooseText(int id) override;
+    void chooseText(ConditionRef target) override;
     void closeTextPicker(std::optional<Piece> pick) override;
-    void testWatch(int id) override;
+    void testWatch(ConditionRef target) override;
+    void testScenario(int id) override;
     void openMenu() override;
     void openToolMenu(Tool tool) override;
     void openCursorMenu(int id) override;
@@ -156,20 +159,30 @@ private:
     float panelUnit() const;
 
     void showMenu();
-    void startPicking(Picking how, int id);
+    void startPicking(Picking how, ConditionRef target);
+    // Ce que règle le choix en cours, créé au besoin : un curseur, ou la condition d'un scénario. Vide
+    // s'il n'y a plus de place. `at` : où poser un nouveau curseur, en fraction de l'écran.
+    struct Settled {
+        ScreenCondition* watch = nullptr;
+        Cursor* cursor = nullptr;  // Nul pour la condition d'un scénario.
+        bool created = false;
+    };
+    Settled settle(Point at);
+    void finishPicking(const Settled& settled);
     void stopPicking();
     // La capture est en route, et rien de Helix ne doit y paraître.
     bool capturing() const {
         return shooting_ || picking_ == Picking::Automatic || picking_ == Picking::OpeningPicker ||
                picking_ == Picking::OpeningCrop || picking_ == Picking::OpeningText ||
-               picking_ == Picking::Testing;
+               picking_ == Picking::Testing || picking_ == Picking::TestingScenario;
     }
     // Une vue plein écran montre la capture.
     bool choosing() const {
         return picking_ == Picking::InPicker || picking_ == Picking::InCrop || picking_ == Picking::InText;
     }
-    void tellIfFound(const Cursor& cursor, const ScreenImage& image);
-    void tellWhatIsRead(const Cursor& cursor, const Words& words);
+    void tellIfFound(const ScreenCondition& watch, const ScreenImage& image);
+    void tellWhatIsRead(const ScreenCondition& watch, const Words& words);
+    void tellIfPlays();
     // Prend la couleur sous un curseur qui en surveille une sans qu'elle ait été choisie.
     void pickMissingColor();
     // Pendant ce temps, aucun clic ne part : il tomberait sur Helix, ou accepterait à la place de
@@ -187,6 +200,7 @@ private:
     void updateHold();
     void trackFinger(SurfaceId surface, const TouchEvent& event);
     bool cancelledByUs(SurfaceId surface, const TouchEvent& event) const;
+    std::vector<Point> scenarioSpots() const;
     bool blursColor(Point at, int exceptCursor) const;
     bool pathsShown() const;
     bool pathsBlurColor() const;
@@ -195,6 +209,7 @@ private:
     // Les curseurs actifs, sauf ceux que le panneau couvre malgré tout : Helix ne doit jamais
     // cliquer sur lui-même.
     ClickPlan plan() const;
+    ScenarioPlans scenarios() const;
     void updatePlan();
     void updateWatch();  // Tout thread.
     void updateTouchPause();
@@ -205,6 +220,7 @@ private:
     void configChanged(bool save);
     void refresh();
     void engineStopped();  // Thread du moteur.
+    void deedAsked(StepKind kind, int scenario);  // Idem.
     float frameTime(SurfaceId surface);
 
     std::unique_ptr<Platform> platform_;
@@ -223,8 +239,8 @@ private:
     bool menuOpen_ = false;
     bool pillWindow_ = false;  // La fenêtre du panneau est réduite à la pastille.
     Picking picking_ = Picking::None;
-    static constexpr int kNewCursor = -1;  // Celui que créera l'image ou le texte choisi.
-    int pickingFor_ = 0;  // Identifiant du curseur, ou kNewCursor.
+    ConditionRef pickingFor_{};
+    std::vector<ScreenSample> tested_;  // Ce que l'essai d'un scénario a vu.
 
     bool shooting_ = false;     // Helix s'efface le temps d'une capture.
     bool savingShot_ = false;   // L'image n'est pas encore dans la galerie.
@@ -267,6 +283,12 @@ private:
     std::atomic<bool> wantsNodes_{false};
     // Les captures demandées avant cet instant montrent peut-être encore Helix.
     std::atomic<Time> colorsValidFrom_{Time::max()};
+    struct Deed {
+        StepKind kind;
+        int scenario;
+    };
+    std::mutex deedsMutex_;
+    std::vector<Deed> deeds_;  // Demandées par les scénarios, à faire sur le thread principal.
     ClickEngine engine_;  // Dernier membre : son thread s'arrête avant que le reste disparaisse.
 };
 

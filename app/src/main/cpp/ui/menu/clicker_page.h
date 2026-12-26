@@ -20,6 +20,7 @@ public:
 
 private:
     void addCursors(std::vector<Row>& rows, const UiState& state);
+    void addScenarios(std::vector<Row>& rows, const UiState& state);
     void addYourFinger(std::vector<Row>& rows, const UiState& state);
     Row cursorRow(const Cursor& cursor, const UiState& state);
 

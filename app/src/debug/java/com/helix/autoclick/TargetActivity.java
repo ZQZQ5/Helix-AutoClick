@@ -31,6 +31,8 @@ import java.util.Random;
  * Avec --ez moving true : un bouton « Récupérer » qui saute ailleurs après chaque clic, dans un décor
  * chargé, à côté d'un « Acheter » de même forme, pour la recherche d'image. En haut, un compteur d'or
  * monte sans cesse, et « Acheter » le remet à zéro : pour la lecture de texte et de nombres.
+ * Avec --ez popup true en plus : une fenêtre « Bravo » surgit de temps en temps, à fermer par sa croix, puis
+ * « Oui » : pour les scénarios.
  */
 public final class TargetActivity extends Activity {
     private static final int[] COLORS = {0xFFD87330, 0xFFDBD0BD, 0xFF2F7DE1};
@@ -65,7 +67,7 @@ public final class TargetActivity extends Activity {
             metronome = new Metronome(this);
             setContentView(metronome);
         } else if (intent.getBooleanExtra("moving", false)) {
-            setContentView(new Moving(this));
+            setContentView(new Moving(this, intent.getBooleanExtra("popup", false)));
         } else {
             setContentView(target);
             target.restart(intent);
@@ -93,8 +95,14 @@ public final class TargetActivity extends Activity {
             return (SystemClock.uptimeMillis() - goldSince) / 4;  // 250 par seconde.
         }
 
-        Moving(Context context) {
+        // La fenêtre « Bravo » : 0 cachée, 1 avec sa croix, 2 « Sûr ? » avec « Oui ».
+        private int popup;
+        private int popupsClosed;
+        private int popupErrors;
+
+        Moving(Context context, boolean popups) {
             super(context);
+            if (popups) postDelayed(this::showPopup, 4000);
             for (int i = 0; i < scenery.length; i++) scenery[i] = random.nextFloat();
         }
 
@@ -115,8 +123,50 @@ public final class TargetActivity extends Activity {
             paint.setTextSize(52);
             paint.setTextAlign(Paint.Align.LEFT);
             canvas.drawText("Or : " + String.format(Locale.FRANCE, "%,d", gold()), 50, 218, paint);
+            if (popup > 0) drawPopup(canvas);
             postInvalidateDelayed(100);
             if (shown) button(canvas, x, y, "Récupérer");
+        }
+
+        private void showPopup() {
+            popup = 1;
+            invalidate();
+        }
+
+        private void drawPopup(Canvas canvas) {
+            paint.setColor(0xFFF4F4FA);
+            canvas.drawRoundRect(140, 700, 940, 1300, 40, 40, paint);
+            paint.setColor(0xFF202030);
+            paint.setTextSize(80);
+            paint.setTextAlign(Paint.Align.CENTER);
+            canvas.drawText(popup == 1 ? "Bravo" : "Fermer ?", 540, 860, paint);
+            if (popup == 1) {
+                paint.setColor(0xFFE03A4A);
+                canvas.drawCircle(540, 1130, 70, paint);
+                paint.setColor(0xFFFFFFFF);
+                paint.setStrokeWidth(14);
+                canvas.drawLine(510, 1100, 570, 1160, paint);
+                canvas.drawLine(570, 1100, 510, 1160, paint);
+            } else {
+                button(canvas, 330, 1080, "Oui");
+            }
+        }
+
+        /** Tout toucher hors de la croix, puis de « Oui », est une erreur du scénario. */
+        private void touchPopup(float x, float y) {
+            boolean right = popup == 1 ? Math.hypot(x - 540, y - 1130) < 75
+                    : x > 330 && x < 330 + WIDTH && y > 1080 && y < 1080 + HEIGHT;
+            if (!right) {
+                popupErrors++;
+            } else if (popup == 1) {
+                popup = 2;
+            } else {
+                popup = 0;
+                popupsClosed++;
+                postDelayed(this::showPopup, 5000);
+            }
+            Log.i("HelixCible", "popups fermees=" + popupsClosed + " erreurs=" + popupErrors);
+            invalidate();
         }
 
         private void button(Canvas canvas, int left, int top, String word) {
@@ -133,6 +183,10 @@ public final class TargetActivity extends Activity {
         @Override
         public boolean onTouchEvent(MotionEvent event) {
             if (event.getActionMasked() != MotionEvent.ACTION_DOWN) return true;
+            if (popup > 0) {
+                touchPopup(event.getX(), event.getY());
+                return true;
+            }
             float dx = event.getX() - x;
             float dy = event.getY() - y;
             boolean onDecoy = event.getX() > 330 && event.getX() < 330 + WIDTH

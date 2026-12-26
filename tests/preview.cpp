@@ -197,6 +197,7 @@ public:
         const Point valid{screen_.w * 0.72f, screen_.h - (48 + 14 + 23) * screen_.density};
         tap(kPickerSurface, valid);
     }
+    void tapMenu(float height) { tap(kMenuSurface, {screen_.w * 0.4f, screen_.h * height}); }
     // « Cliquer sur un texte » : ce qui est lu sur l'écran principal, puis un appui, et peut-être
     // « Valider ». `gold` : un nombre en plus, en bas.
     void read(std::optional<Point> tap1, bool again, bool confirm, bool gold = false) {
@@ -342,10 +343,10 @@ Config sample(Language language) {
     Cursor* color = config.addCursor({0.5f, 0.27f});
     color->watch = {ScreenRule::Is, 0x22C55E, 12, true};
     Cursor* follower = config.addCursor({0.3f, 0.42f});
-    follower->trigger = Trigger::AfterCursor;
-    follower->afterCursor = 1;
-    follower->afterDelay = {250, Unit::Milliseconds};
-    follower->delaySpread = {true, {800, Unit::Milliseconds}};
+    follower->trigger = Trigger::After;
+    follower->linkedTo = 1;
+    follower->linkDelay = {250, Unit::Milliseconds};
+    follower->linkSpread = {true, {800, Unit::Milliseconds}};
     config.timing.intervalSpread = {true, {300, Unit::Milliseconds}};
     follower->tint = 0xF5A524;
     config.addCursor({0.62f, 0.45f})->enabled = false;
@@ -401,7 +402,7 @@ int main(int argc, char** argv) {
                                 static_cast<std::size_t>(image.width()) * 4},
                                at);
             });
-            view.open(std::move(frozen), start);
+            view.open(std::move(frozen), start, false);
             const Strings strings(c.language);
             const Size size{static_cast<float>(shot.w), static_cast<float>(shot.h)};
             Canvas canvas = shot.canvas();
@@ -578,7 +579,46 @@ int main(int argc, char** argv) {
             stage.save(file);
         };
     };
+    // Si « Récupérer » et une couleur sont là : cliquer dessus, attendre, et la suite.
+    const auto story = [](Language language, int scenario, float scroll) {
+        return [=](const std::string& file, const std::string& config) {
+            Config c = sample(language);
+            c.cursors.resize(3);
+            c.cursors[2] = Cursor{};
+            c.cursors[2].id = 3;
+            c.cursors[2].position = {0.7f, 0.6f};
+            const int first = c.addScenario()->id;
+            const int second = c.addScenario()->id;
+            Scenario& one = *c.findScenario(first);
+            one.conditions.resize(2);
+            one.conditions[0].rule = one.conditions[1].rule = ScreenRule::Is;
+            one.conditions[0].target = Target::Text;
+            one.conditions[0].text = "Récupérer";
+            one.conditions[1].choose(0x22C55E);
+            c.addStep(first, {StepKind::ClickTarget});
+            c.addStep(first, {StepKind::Wait, 0, 1, {2'000, Unit::Seconds}});
+            c.addStep(first, {StepKind::Cursor, 3, 2});
+            c.addStep(first, {StepKind::Screenshot});
+            c.findScenario(second)->conditions.resize(1);
+            c.findScenario(second)->conditions[0].rule = ScreenRule::Is;
+            c.findScenario(second)->conditions[0].target = Target::Image;
+            c.addStep(second, {StepKind::ClickTarget});
+            Stage stage(kPhone, c, config);
+            stage.openTool(Stage::Tool::Clicker);
+            stage.scrollMenu(scenario == 0 ? scroll : 5000);
+            if (scenario > 0) {
+                stage.tapMenu(0.573f);
+                stage.scrollMenu(scroll);
+            }
+            stage.save(file);
+        };
+    };
     const Scene scenes[] = {
+        {"scenario_liste", story(Language::French, 0, 900)},
+        {"scenario_si", story(Language::French, 1, 0)},
+        {"scenario_alors", story(Language::French, 1, 430)},
+        {"scenario_ensuite", story(Language::French, 1, 5000)},
+        {"scenario_en", story(Language::English, 1, 200)},
         {"texte_lecture", text(Language::French, std::nullopt, false)},
         {"texte_choix", text(Language::French, Point{100, 214}, false)},
         {"texte_reglages", text(Language::French, Point{100, 214}, true)},

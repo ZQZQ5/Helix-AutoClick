@@ -35,6 +35,9 @@ public:
     // Lire les boutons des autres applis, seulement tant qu'un curseur en a besoin.
     virtual void setNodeAccess(bool on) = 0;
 
+    // Tout thread. Fait rappeler App::called() bientôt, sur le thread principal.
+    virtual void callBack() = 0;
+
     // Demande au service de relire App::windows().
     virtual void syncWindows() = 0;
     virtual void requestFrame(SurfaceId surface) = 0;

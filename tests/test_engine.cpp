@@ -54,7 +54,13 @@ CursorPlan cursor(int id, Millis interval, Millis press = 0ms, std::int64_t limi
 CursorPlan follower(int id, int leader, Millis delay = 0ms, Millis press = 5ms) {
     CursorPlan c = cursor(id, 100ms, press);
     c.after = leader;
-    c.afterDelay = delay;
+    c.linkDelay = delay;
+    return c;
+}
+
+CursorPlan preceding(int id, int target, Millis delay = 0ms, Millis press = 5ms) {
+    CursorPlan c = follower(id, 0, delay, press);
+    c.before = target;
     return c;
 }
 
@@ -181,7 +187,7 @@ TEST(random_interval_stays_within_bounds_and_varies) {
 
 TEST(random_delay_between_two_cursors) {
     CursorPlan second = follower(2, 1, 50ms);
-    second.afterDelayUpTo = 150ms;
+    second.linkDelayUpTo = 150ms;
     Phone phone({cursor(1, 400ms, 10ms), second});
     phone.runUntil(200'000);
     const std::vector<Click> first = phone.of(1);
@@ -202,16 +208,16 @@ TEST(random_bounds_work_in_any_order) {
     Config config;
     config.timing.interval = {300, Unit::Milliseconds};
     config.timing.intervalSpread = {true, {100, Unit::Milliseconds}};
-    config.cursors[0].afterDelay = {2'000, Unit::Seconds};
-    config.cursors[0].delaySpread = {false, {5'000, Unit::Seconds}};
+    config.cursors[0].linkDelay = {2'000, Unit::Seconds};
+    config.cursors[0].linkSpread = {false, {5'000, Unit::Seconds}};
     const ClickPlan plan = makePlan(config, {100, 100});
     CHECK(plan[0].interval == 100ms && plan[0].intervalUpTo == 300ms);
-    CHECK(plan[0].afterDelay == 2s && plan[0].afterDelayUpTo == 2s);  // Hasard coupé : fixe.
+    CHECK(plan[0].linkDelay == 2s && plan[0].linkDelayUpTo == 2s);  // Hasard coupé : fixe.
 }
 
 TEST(changing_something_else_keeps_the_drawn_delay) {
     CursorPlan second = follower(2, 1, 1000ms);
-    second.afterDelayUpTo = 5000ms;
+    second.linkDelayUpTo = 5000ms;
     Planner planner;
     planner.start({cursor(1, 1h, 5ms), second}, at(0));
     CHECK_EQ(planner.plan(at(0)).size(), 1u);
@@ -220,7 +226,7 @@ TEST(changing_something_else_keeps_the_drawn_delay) {
     second.press = 20ms;
     planner.update({cursor(1, 1h, 5ms), second}, at(100));
     CHECK(planner.nextDue() == due);
-    second.afterDelayUpTo = 1000ms;  // Nouvelles bornes : nouveau tirage, depuis le même clic.
+    second.linkDelayUpTo = 1000ms;  // Nouvelles bornes : nouveau tirage, depuis le même clic.
     planner.update({cursor(1, 1h, 5ms), second}, at(200));
     CHECK(planner.nextDue() == at(1005));
 }
@@ -246,10 +252,10 @@ TEST(planAppliesTheConfig) {
     config.cursors[1].enabled = false;
     config.cursors[2].ownTiming = true;
     config.cursors[2].timing = {{2000, Unit::Seconds}, {0, Unit::Milliseconds}, 0};
-    config.cursors[2].afterCursor = 1;  // Sans effet : il est réglé sur « intervalle ».
-    config.cursors[3].trigger = Trigger::AfterCursor;
-    config.cursors[3].afterCursor = 1;
-    config.cursors[3].afterDelay = {500, Unit::Milliseconds};
+    config.cursors[2].linkedTo = 1;  // Sans effet : il est réglé sur « intervalle ».
+    config.cursors[3].trigger = Trigger::After;
+    config.cursors[3].linkedTo = 1;
+    config.cursors[3].linkDelay = {500, Unit::Milliseconds};
     config.cursors[3].watch = {ScreenRule::IsNot, kBlue, 25, false};
 
     const ClickPlan plan = makePlan(config, {1000, 2000});
@@ -267,7 +273,7 @@ TEST(planAppliesTheConfig) {
     CHECK_EQ(plan[1].after, 0);
     CHECK_EQ(plan[2].id, 4);
     CHECK_EQ(plan[2].after, 1);
-    CHECK_EQ(plan[2].afterDelay.count(), 500);
+    CHECK_EQ(plan[2].linkDelay.count(), 500);
     CHECK(plan[2].watch == config.cursors[3].watch);
 }
 
@@ -744,6 +750,103 @@ TEST(aRaisedLimitWaitsForTheNextTurn) {
     p.update({cursor(1, 1000ms, 10ms), second}, at(1500));
     CHECK_EQ(msOf(*p.nextDue()), 2000);  // Pas un clic en retard, né quand il avait fini.
     CHECK(ids(p.plan(at(2000))) == (std::vector<int>{1, 2}));
+}
+
+TEST(aCursorClicksBeforeAnother) {
+    Phone phone({cursor(1, 100ms, 5ms), preceding(2, 1)});
+    phone.runUntil(1000);
+    const auto first = phone.of(2);
+    const auto then = phone.of(1);
+    CHECK_EQ(then.size(), 10u);  // Le rythme du curseur 1 ne change pas.
+    CHECK_EQ(first.size(), 10u);
+    for (std::size_t i = 0; i < then.size(); ++i) {
+        CHECK(first[i].end < then[i].start && then[i].start - first[i].start < 30);
+        CHECK(first[i].start >= static_cast<std::int64_t>(i) * 100);
+    }
+}
+
+TEST(theDelayBeforeAnother) {
+    Phone phone({cursor(1, 500ms, 5ms), preceding(2, 1, 200ms)});
+    phone.runUntil(3000);
+    const auto first = phone.of(2);
+    const auto then = phone.of(1);
+    CHECK_EQ(then.size(), 6u);
+    for (std::size_t i = 0; i < then.size(); ++i) {
+        CHECK(then[i].start >= first[i].end + 200 && then[i].start < first[i].end + 230);
+    }
+    // Plus long que l'intervalle : il commande, sans clic en retard qui s'accumule.
+    Phone slow({cursor(1, 50ms, 5ms), preceding(2, 1, 200ms)});
+    slow.runUntil(2100);
+    CHECK(slow.count(1) >= 8 && slow.count(1) <= 11);
+    CHECK(slow.count(2) - slow.count(1) <= 1);
+}
+
+TEST(severalBeforeTheSame) {
+    // 3 avant 2 avant 1, et 4 avant 1 aussi.
+    Phone phone({cursor(1, 200ms, 5ms), preceding(2, 1), preceding(3, 2), preceding(4, 1)});
+    phone.runUntil(1000);
+    CHECK_EQ(phone.count(1), 5u);
+    for (std::size_t i = 0; i < 5; ++i) {
+        CHECK(phone.of(3)[i].end < phone.of(2)[i].start);
+        CHECK(phone.of(2)[i].end < phone.of(1)[i].start);
+        CHECK(phone.of(4)[i].end < phone.of(1)[i].start);
+    }
+    Phone slow({cursor(1, 900ms, 5ms), preceding(2, 1, 100ms), preceding(3, 2, 200ms)});
+    slow.runUntil(2700);
+    CHECK_EQ(slow.count(1), 3u);
+    for (std::size_t i = 0; i < 3; ++i) {
+        CHECK(slow.of(3)[i].end + 200 <= slow.of(2)[i].start && slow.of(2)[i].end + 100 <= slow.of(1)[i].start);
+    }
+    // Un suiveur réveille aussi celui qui passe avant lui : 1, puis 3, puis 2.
+    Phone chain({cursor(1, 200ms, 5ms), follower(2, 1), preceding(3, 2)});
+    chain.runUntil(1000);
+    CHECK_EQ(chain.count(2), 5u);
+    CHECK(chain.of(1)[0].end < chain.of(3)[0].start && chain.of(3)[0].end < chain.of(2)[0].start);
+}
+
+TEST(whatStopsOneDoesNotStopTheOther) {
+    // Sa couleur n'est pas là : l'autre clique sans lui.
+    Planner p;
+    p.start({cursor(1, 100ms, 5ms), onColor(preceding(2, 1), ScreenRule::Is, false)}, at(0));
+    CHECK(ids(p.plan(at(0))) == (std::vector<int>{1}));
+    p.setSamples({{2, kRed}}, at(50));
+    CHECK(ids(p.plan(at(100))) == (std::vector<int>{2, 1}));
+    // Celle de l'autre n'est pas là : rien ne part, pas même celui d'avant.
+    p.start({onColor(cursor(1, 100ms, 5ms), ScreenRule::Is, false), preceding(2, 1)}, at(0));
+    CHECK(p.plan(at(0)).empty() && !p.nextDue());
+    p.setSamples({{1, kRed}}, at(50));
+    // Le clic suivant, dû à 100, tient déjà dans le même geste.
+    CHECK(ids(p.plan(at(50))) == (std::vector<int>{2, 1, 2, 1}));
+    // Son nombre de clics est atteint : pareil, l'autre continue.
+    Phone phone({cursor(1, 100ms, 5ms), [] {
+                     CursorPlan c = preceding(2, 1);
+                     c.limit = 3;
+                     return c;
+                 }()});
+    phone.runUntil(1000);
+    CHECK(phone.count(2) == 3 && phone.count(1) == 10);
+    // Et l'inverse : il s'arrête avec lui.
+    Phone both({cursor(1, 100ms, 5ms, 4), preceding(2, 1)});
+    both.runUntil(2000);
+    CHECK(both.count(1) == 4 && both.count(2) == 4 && both.planner.finished());
+    // Seul, il ne clique jamais.
+    Phone alone({cursor(3, 100ms, 5ms), preceding(2, 1)});
+    alone.runUntil(1000);
+    CHECK_EQ(alone.count(2), 0u);
+}
+
+TEST(aTouchBetweenTheTwo) {
+    Planner p;
+    p.start({cursor(1, 100ms, 20ms), preceding(2, 1, 30ms, 20ms)}, at(0));
+    const auto strokes = p.plan(at(0));
+    CHECK(ids(strokes) == (std::vector<int>{2, 1}));
+    // Coupé après le premier clic : il n'est pas refait, l'autre si.
+    p.rollback(at(35), at(500));
+    CHECK(ids(p.plan(at(500))) == (std::vector<int>{1}));
+    CHECK(ids(p.plan(at(600))) == (std::vector<int>{2, 1}));
+    // Coupé pendant le premier : les deux sont à refaire.
+    p.rollback(at(610), at(1000));
+    CHECK(ids(p.plan(at(1000))) == (std::vector<int>{2, 1}));
 }
 
 TEST(aFollowerWithoutLeaderNeverClicks) {
@@ -1380,9 +1483,9 @@ private:
         if (chance(30)) c.intervalUpTo = c.interval + oneOf({-1, 1, 40, 900});
         if (chance(30)) c.limit = pick(1, 25);
         if (chance(30)) {
-            c.after = pick(1, 12);  // Parfois absent, lui-même, ou en boucle.
-            c.afterDelay = oneOf({0, 0, 3, 40, 500, 20'000});
-            if (chance(30)) c.afterDelayUpTo = c.afterDelay + oneOf({-1, 1, 40, 900});
+            (chance(60) ? c.after : c.before) = pick(1, 12);  // Parfois absent, lui-même, ou en boucle.
+            c.linkDelay = oneOf({0, 0, 3, 40, 500, 20'000});
+            if (chance(30)) c.linkDelayUpTo = c.linkDelay + oneOf({-1, 1, 40, 900});
         }
         if (withColors_ && chance(30)) {
             c = onColor(c, chance(50) ? ScreenRule::Is : ScreenRule::IsNot, chance(50));
@@ -1463,6 +1566,7 @@ private:
         if (!find(added)) plan_.push_back(randomCursor(added));
         planner_.update(plan_, when);
         paceFrom_.clear();
+        relinked_ = true;
     }
 
     void forgetRemovedCursors() {
@@ -1492,7 +1596,11 @@ private:
         CHECK(c->limit == 0 || count < c->limit);
         CHECK(stroke.press <= kMaxGestureLength);
         if (c->after != 0) checkFollower(*c, click, last);
-        if (c->after == 0) checkPace(*c, click);
+        if (c->before != 0) checkPreceding(*c, last);
+        checkPreceded(*c, click, last);
+        const bool preceded = std::any_of(plan_.begin(), plan_.end(),
+                                          [&](const CursorPlan& p) { return p.before == c->id; });
+        if (c->after == 0 && c->before == 0 && !preceded) checkPace(*c, click);
         if (c->watch.rule != ScreenRule::Off) checkColor(*c, click, last);
         done_.push_back(click);
         ++clicks;
@@ -1503,8 +1611,28 @@ private:
         CHECK(c.after != c.id);
         CHECK(std::any_of(done_.begin(), done_.end(), [&](const Done& d) {
             return d.id == c.after && (!last || d.start >= last->start) &&
-                   d.end + c.afterDelay <= click.start;
+                   d.end + c.linkDelay <= click.start;
         }));
+    }
+
+    // Un clic de l'autre entre deux des siens.
+    void checkPreceding(const CursorPlan& c, const Done* last) {
+        CHECK(c.before != c.id && find(c.before));
+        if (!last || relinked_) return;
+        CHECK(std::any_of(done_.begin(), done_.end(), [&](const Done& d) {
+            return d.id == c.before && d.start > last->start;
+        }));
+    }
+    // Celui qu'on précède attend le délai demandé.
+    void checkPreceded(const CursorPlan& c, const Done& click, const Done* last) {
+        if (relinked_) return;
+        for (const CursorPlan& p : plan_) {
+            if (p.before != c.id) continue;
+            for (const Done& d : done_) {
+                if (d.id != p.id || (last && d.start < last->start)) continue;
+                CHECK(click.start >= d.end + std::min(p.linkDelay, std::max(p.linkDelayUpTo, p.linkDelay)));
+            }
+        }
     }
 
     // Sur n'importe quelle durée, au plus un clic d'avance sur l'intervalle demandé.
@@ -1532,6 +1660,7 @@ private:
 
     std::mt19937 random_;
     bool withColors_ = chance(50);
+    bool relinked_ = false;  // Les liens ont changé : les clics d'avant ne se comparent plus.
     std::size_t maxStrokes_ = chance(50) ? kOldMaxStrokes : kMaxStrokes;
     Time now_ = at(0);
     ClickPlan plan_;
@@ -1571,7 +1700,7 @@ TEST(everyLimitedPlanEnds) {
         for (int id = 1; id <= count; ++id) {
             CursorPlan c = cursor(id, Millis{pick(0, 200)}, Millis{pick(0, 150)}, pick(1, 30));
             if (id > 1 && pick(0, 2) == 0) c.after = pick(1, id - 1);  // Sans boucle.
-            c.afterDelay = Millis{pick(0, 100)};
+            c.linkDelay = Millis{pick(0, 100)};
             plan.push_back(c);
         }
         Phone phone(plan);
@@ -1599,7 +1728,7 @@ TEST(limitsStayExactThroughCancellations) {
             CursorPlan c = cursor(id, Millis{pick(0, 1500)}, press, pick(1, 20));
             c.intervalUpTo = Millis{pick(0, 2000)};
             if (id > 1 && pick(0, 2) == 0) c.after = pick(1, id - 1);
-            c.afterDelay = Millis{pick(0, 300)};
+            c.linkDelay = Millis{pick(0, 300)};
             plan.push_back(c);
         }
         Planner p(kMaxStrokes, static_cast<std::uint32_t>(round));
@@ -1875,7 +2004,10 @@ private:
         // Un clic lancé avant un changement de curseur suivi, puis refait : il n'attend plus rien.
         const bool redone = owed_.erase(c.id) > 0;
         if (c.after != 0 && !(redone && updated_)) checkFollower(c, start, finger, own);
-        if (c.after == 0 && !own.empty() && !updated_) {
+        if (!updated_) checkLinks(c, start, finger, own);
+        const bool preceded = std::any_of(plan_.begin(), plan_.end(),
+                                          [&](const CursorPlan& p) { return p.before == c.id; });
+        if (c.after == 0 && c.before == 0 && !preceded && !own.empty() && !updated_) {
             const auto passed = static_cast<std::int64_t>(own.size()) - 1;
             CHECK(start >= own.front().start + c.interval * passed);
         }
@@ -1888,13 +2020,25 @@ private:
         CHECK((reading->second.first == kRed) == (c.watch.rule == ScreenRule::Is));
         if (c.watch.recheck && !own.empty()) CHECK(reading->second.second > own.back().end);
     }
+    // « Avant » : pas deux fois de suite, et l'autre attend le délai demandé.
+    void checkLinks(const CursorPlan& c, Time start, bool finger, const std::vector<Tap>& own) {
+        if (c.before != 0) CHECK(count(c.id) <= count(c.before));
+        for (const CursorPlan& p : plan_) {
+            if (p.before != c.id) continue;
+            for (const Tap& t : of(p.id)) {
+                if (!own.empty() && t.start <= own.back().start) continue;
+                const bool late = t.finger && !finger && t.end >= fallbackUntil_[c.id];
+                CHECK(t.end + (late ? kOverhead : 0ms) + p.linkDelay <= start);
+            }
+        }
+    }
     void checkFollower(const CursorPlan& c, Time start, bool finger, const std::vector<Tap>& own) {
         if (!updated_) CHECK(count(c.id) < count(c.after));
         const auto leader = of(c.after);
         CHECK(std::any_of(leader.begin(), leader.end(), [&](const Tap& t) {
             // Le doigt se lève un peu après l'heure prévue : un suiveur direct doit l'attendre.
             const bool late = t.finger && !finger && t.end >= fallbackUntil_[c.id];
-            const bool elapsed = t.end + (late ? kOverhead : 0ms) + c.afterDelay <= start;
+            const bool elapsed = t.end + (late ? kOverhead : 0ms) + c.linkDelay <= start;
             return elapsed && (own.empty() || t.end + kOverhead > own.back().start);
         }));
     }
@@ -2087,6 +2231,25 @@ TEST(aDirectCursorFollowsAFinger) {
     CHECK_EQ(touched.count(3), 2);
 }
 
+TEST(directClicksBeforeAnother) {
+    for (const bool firstDirect : {false, true}) {
+        for (const bool thenDirect : {false, true}) {
+            CursorPlan then = cursor(1, 200ms, 5ms);
+            CursorPlan first = preceding(2, 1, 40ms);
+            if (thenDirect) then.method = ClickMethod::Direct;
+            if (firstDirect) first.method = ClickMethod::Direct;
+            MixedPhone phone({then, first});
+            while (phone.now < at(2000) && phone.step(at(2000))) {}
+            const auto a = phone.of(2);
+            const auto b = phone.of(1);
+            CHECK(b.size() >= 9 && a.size() >= b.size() && a.size() <= b.size() + 1);
+            for (std::size_t i = 0; i < b.size(); ++i) {
+                CHECK(a[i].end + 40ms <= b[i].start && b[i].start - a[i].end < 120ms);
+            }
+        }
+    }
+}
+
 TEST(aFingerFollowsADirectCursor) {
     MixedPhone phone({direct(1, 200ms), follower(2, 1, 30ms), directFollower(3, 2)});
     phone.runUntil(10'000);
@@ -2275,9 +2438,9 @@ private:
         if (limited_ || chance(30)) c.limit = pick(1, 25);
         if (chance(35)) {
             // Sans boucle quand le plan doit se terminer.
-            c.after = limited_ ? pick(0, id - 1) : pick(1, 9);
-            c.afterDelay = Millis{chance(40) ? 0 : pick(1, 700)};
-            if (chance(30)) c.afterDelayUpTo = c.afterDelay + Millis{pick(1, 500)};
+            (chance(60) ? c.after : c.before) = limited_ ? pick(0, id - 1) : pick(1, 9);
+            c.linkDelay = Millis{chance(40) ? 0 : pick(1, 700)};
+            if (chance(30)) c.linkDelayUpTo = c.linkDelay + Millis{pick(1, 500)};
         }
         if (!limited_ && chance(25)) {
             c = onColor(c, chance(50) ? ScreenRule::Is : ScreenRule::IsNot, chance(50));
@@ -2335,7 +2498,8 @@ TEST(mixedLimitsStayExact) {
         bool exact = phone.finished();
         for (const CursorPlan& c : phone.plan()) {
             const auto done = phone.count(c.id);
-            exact = exact && (c.after == 0 ? done == c.limit : done >= 1 && done <= c.limit);
+            const bool linked = c.after != 0 || c.before != 0;
+            exact = exact && (linked ? done >= 1 && done <= c.limit : done == c.limit);
         }
         CHECK(exact);
         if (!exact) {

@@ -13,6 +13,10 @@
 
 namespace helix {
 
+// Ce que vaut une capture. Plus long que l'intervalle entre deux, 1010 ms sous Android 11
+// (ScreenCapture.java).
+inline constexpr Millis kReadingLifetime{1500};
+
 // Ce qu'une capture montre à un curseur : une couleur, la meilleure ressemblance avec son image, si son
 // texte est là (1 ou 0), ou un nombre.
 struct ScreenSample {

@@ -13,13 +13,15 @@ Allumez ceux que vous voulez sur l'écran principal : tous, ou un seul. Le panne
 - **Plusieurs curseurs** en même temps, y compris dans deux applis en écran scindé.
 - **Chaque curseur se règle à part** : maintenez-le pour ouvrir ses réglages.
   - Intervalle libre, de 0 ms à plusieurs heures, fixe ou au hasard entre deux valeurs.
-  - Cliquer seulement après un autre curseur, avec un délai fixe ou au hasard.
+  - Cliquer seulement avant ou après un autre curseur, avec un délai fixe ou au hasard.
   - Cliquer seulement si une couleur est présente, ou absente, avec une pipette à loupe.
   - **Cliquer sur une image** : entourez un bouton, Helix le retrouve n'importe où à l'écran.
   - **Cliquer sur un texte** : touchez-le une fois, Helix le retrouve de même. Ou attendre qu'un nombre
     atteigne une valeur : « à partir de 1 000 ».
   - Durée d'appui et nombre de clics, qui recommence tant que la couleur surveillée est là.
   - Couleur du curseur.
+- **Des scénarios** : si ce texte, cette image, cette couleur ou ce nombre est là, jouer ces actions, dans
+  l'ordre ; sinon, essayer le scénario suivant.
 - **Toucher ou glisser**, au choix pour chaque curseur, avec une arrivée à déplacer sur l'écran.
 - **Une config par appli**, chargée dès qu'elle s'ouvre, et jusqu'à neuf configs générales.
 - **Clic direct**, au choix : active le bouton de l'appli sans toucher l'écran, quand elle le permet.

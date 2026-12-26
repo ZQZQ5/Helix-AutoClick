@@ -30,8 +30,8 @@ android {
         applicationId = "com.helix.autoclick"
         minSdk = 24  // Android 7 : première version qui permet d'envoyer des gestes.
         targetSdk = 36
-        versionCode = 14
-        versionName = "0.0.14"
+        versionCode = 15
+        versionName = "0.0.15"
         ndk {
             // La lecture de texte pèse environ 4 Mo par architecture : une seule est livrée.
             abiFilters += "arm64-v8a"

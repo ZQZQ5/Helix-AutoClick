@@ -31,6 +31,7 @@ struct Recorder final : Actions {
     std::vector<std::string> calls;
     Point moved{};
     Piece piece{};
+    Point aimed{};
     ImagePick pick{};
     Config applied;
     Tools tools;  // Ceux de la vue : ce qui en diffère a été basculé.
@@ -62,26 +63,27 @@ struct Recorder final : Actions {
     }
     void dropCursor(int id) override { calls.push_back("drop " + std::to_string(id)); }
     void takeColorUnder(int id) override { calls.push_back("take " + std::to_string(id)); }
-    void openColorPicker(int id) override { calls.push_back("pick " + std::to_string(id)); }
-    void closeColorPicker(std::optional<std::uint32_t> rgb) override {
-        calls.push_back(rgb ? "couleur " + std::to_string(*rgb) : "annuler");
+    void openColorPicker(ConditionRef ref) override { calls.push_back("pick " + std::to_string(ref.cursor)); }
+    void choosePlace(int scenario) override { calls.push_back("place " + std::to_string(scenario)); }
+    void closeColorPicker(std::optional<ColorPick> pick) override {
+        calls.push_back(pick ? "couleur " + std::to_string(pick->rgb) : "annuler");
+        if (pick) aimed = pick->at;
     }
     void takeScreenshot() override { calls.push_back("capture"); }
     void toggleRecording() override { calls.push_back("record"); }
     void togglePause() override { calls.push_back("pause"); }
-    void addImageCursor() override { calls.push_back("addImage"); }
-    void chooseImage(int id) override { calls.push_back("chooseImage " + std::to_string(id)); }
+    void chooseImage(ConditionRef ref) override { calls.push_back("chooseImage " + std::to_string(ref.cursor)); }
     void closeImagePicker(std::optional<ImagePick> p) override {
         calls.push_back(p ? "image" : "annuler");
         if (p) pick = *p;
     }
-    void addTextCursor() override { calls.push_back("texte"); }
-    void chooseText(int id) override { calls.push_back("chooseText " + std::to_string(id)); }
+    void chooseText(ConditionRef ref) override { calls.push_back("chooseText " + std::to_string(ref.cursor)); }
     void closeTextPicker(std::optional<Piece> pick) override {
         calls.push_back(pick ? "lu " + pick->text : "annuler");
         if (pick) piece = *pick;
     }
-    void testWatch(int id) override { calls.push_back("testWatch " + std::to_string(id)); }
+    void testWatch(ConditionRef ref) override { calls.push_back("testWatch " + std::to_string(ref.cursor)); }
+    void testScenario(int id) override { calls.push_back("testScenario " + std::to_string(id)); }
     void openMenu() override { calls.push_back("menu"); }
     void openToolMenu(Tool tool) override { calls.push_back(std::string("réglages ") + name(tool)); }
     void openCursorMenu(int id) override { calls.push_back("cursorMenu " + std::to_string(id)); }
@@ -1445,7 +1447,7 @@ struct PickerFixture {
     Metrics metrics;
 
     PickerFixture(Size size, float density, Point start) : metrics{size, density, 1} {
-        picker.open(gradient(static_cast<int>(size.w), static_cast<int>(size.h)), start);
+        picker.open(gradient(static_cast<int>(size.w), static_cast<int>(size.h)), start, false);
     }
     void touch(TouchAction action, Point at) { picker.touch({action, at, at}, metrics); }
     // Cherche le bouton en touchant l'écran ligne par ligne : la position exacte ne compte pas.

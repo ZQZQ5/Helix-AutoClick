@@ -49,6 +49,7 @@ void checkEqual(const char* file, int line, const char* text, const A& a, const 
 }
 
 inline int runAll(int argc, char** argv) {
+    std::setvbuf(stdout, nullptr, _IONBF, 0);  // Les échecs d'avant un plantage restent lisibles.
     int part = 1;
     int parts = 1;
     const bool split = argc == 3 && std::string(argv[1]) == "--part" &&

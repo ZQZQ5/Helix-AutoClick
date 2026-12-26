@@ -17,8 +17,9 @@ public:
     PickerView(TextEngine& text, Actions& actions, ReadColor readColor)
         : text_(text), actions_(actions), readColor_(std::move(readColor)) {}
 
-    // Prend l'image pour elle ; `start` en pixels d'écran.
-    void open(Layer image, Point start);
+    // Prend l'image pour elle ; `start` en pixels d'écran. `place` : c'est l'endroit qui compte, et non sa
+    // couleur.
+    void open(Layer image, Point start, bool place);
     void close();  // Rend la mémoire de l'image.
 
     void draw(Canvas& canvas, const Metrics& metrics, const UiState& state);
@@ -50,6 +51,7 @@ private:
     Layer image_;
     Point aim_{};
     std::uint32_t rgb_ = 0;
+    bool place_ = false;
     Button pressed_ = Button::None;
     bool aiming_ = false;
     Point grabOffset_{};
