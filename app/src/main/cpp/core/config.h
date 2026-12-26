@@ -96,6 +96,10 @@ struct ColorCondition {
     // Une fois le nombre de clics atteint, regarder l'écran et recommencer si la condition est
     // encore remplie. Sinon, ce nombre est un total, et le curseur s'arrête pour de bon.
     bool again = true;
+    // Après un clic, le temps laissé à l'appli pour réagir avant de regarder de nouveau l'écran. Un
+    // bouton met souvent quelques dixièmes de seconde à disparaître : vu trop tôt, il serait cliqué
+    // une seconde fois.
+    Duration settle{500, Unit::Milliseconds};
 
     bool active() const { return rule != ColorRule::Off; }
     void choose(std::uint32_t color) {

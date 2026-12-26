@@ -56,7 +56,11 @@ bool Planner::colorAllows(const Progress& cursor, Time at) {
     if (wanted.rule == ColorRule::Off) return true;
     if (!cursor.color || at - cursor.color->at >= kColorLifetime) return false;
     const bool lookAgain = wanted.recheck || roundDone(cursor);
-    if (lookAgain && cursor.color->at <= cursor.lastClickEnd) return false;
+    const bool clicked = cursor.lastClickEnd != Time::min();
+    // Demandée trop tôt après le clic, l'image montre encore ce que l'appli va changer.
+    if (lookAgain && clicked && cursor.color->at <= cursor.lastClickEnd + Millis{wanted.settle.ms}) {
+        return false;
+    }
     return colorFits(wanted, cursor.color->rgb);
 }
 

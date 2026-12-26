@@ -100,6 +100,7 @@ void visitCursor(auto& file, auto& cursor) {
     file.flag("color_recheck", cursor.color.recheck);
     file.flag("color_chosen", cursor.color.chosen);
     file.flag("color_again", cursor.color.again);
+    file.duration("color_settle", cursor.color.settle, kMaxDurationMs);
     file.choice("method", cursor.method, kLastClickMethod);
     file.choice("motion", cursor.motion, kLastMotion);
     file.offset("swipe_x", cursor.swipeBy.x);

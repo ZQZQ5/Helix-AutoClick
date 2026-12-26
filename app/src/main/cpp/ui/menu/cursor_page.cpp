@@ -196,6 +196,13 @@ void CursorPage::addColor(std::vector<Row>& rows, const Cursor& cursor, const Ui
     rows.push_back(toggle(t(Text::Recheck), color.recheck,
                           onCursor(id_, [](Cursor& c, int on) { c.color.recheck = on != 0; })));
     rows.push_back(note(t(Text::RecheckNote)));
+    if (color.recheck || inRounds(cursor, state)) {
+        rows.push_back(numberRow(
+            state, navigator_, t.duration(color.settle),
+            {Text::Settle, Text::HintSettle, {Unit::Milliseconds, Unit::Seconds}, color.settle,
+             kMaxDurationMs, onCursor(id_, [](Cursor& c, Duration wait) { c.color.settle = wait; })}));
+        rows.push_back(note(t(Text::SettleNote)));
+    }
     if (state.config.timingOf(cursor).clickLimit == 0) return;  // Il ne s'arrête déjà jamais.
     rows.push_back(toggle(t(color.rule == ColorRule::Is ? Text::AgainWhileThere
                                                         : Text::AgainWhileGone),

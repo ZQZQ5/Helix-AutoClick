@@ -1,5 +1,16 @@
 # Journal des modifications
 
+## 0.0.11 — 26 décembre 2026
+
+### Corrigé
+- **Clics en double sur une couleur** : quand un bouton mettait plus de 300 ms à disparaître après un clic,
+  Helix le voyait encore et cliquait une seconde fois. Il laisse maintenant à l'appli le temps de réagir
+  avant de revérifier la couleur.
+
+### Nouveau
+- **« Attendre après un clic »**, dans la condition de couleur d'un curseur : 500 ms d'office. À augmenter
+  si un jeu est plus lent, à baisser pour cliquer plus vite.
+
 ## 0.0.10 — 26 décembre 2026
 
 ### Nouveau

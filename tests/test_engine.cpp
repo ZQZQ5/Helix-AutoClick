@@ -61,6 +61,12 @@ CursorPlan follower(int id, int leader, Millis delay = 0ms, Millis press = 5ms) 
 CursorPlan onColor(CursorPlan c, ColorRule rule, bool recheck, std::uint32_t rgb = kRed) {
     c.color = {rule, rgb, 10, recheck};
     c.color.again = false;  // Le nombre de clics est un total, sauf avec inRounds().
+    c.color.settle = {};    // Sans attente après un clic, sauf avec settling().
+    return c;
+}
+
+CursorPlan settling(CursorPlan c, std::int64_t ms) {
+    c.color.settle = {ms, Unit::Milliseconds};
     return c;
 }
 
@@ -851,6 +857,37 @@ TEST(aColorStillThereStartsTheCountAgain) {
         p.setColors({{1, kRed}}, at(9000));
         CHECK_EQ(p.plan(at(9040)).size(), 1u);
     }
+}
+
+// Un bouton qui met du temps à disparaître ne doit pas être cliqué deux fois.
+TEST(theAppGetsTimeToReactToAClick) {
+    for (const bool rounds : {false, true}) {
+        CursorPlan c = settling(onColor(cursor(1, 15ms, 10ms, rounds ? 1 : 0), ColorRule::Is, true), 500);
+        if (rounds) c = inRounds(c);
+        Planner p;
+        p.start({c}, at(0));
+        p.setColors({{1, kRed}}, at(0));
+        CHECK_EQ(p.plan(at(20)).size(), 1u);  // Le premier part sans attendre.
+        for (const int ms : {60, 340, 500, 530}) {  // Toujours visible, mais trop tôt pour y croire.
+            p.setColors({{1, kRed}}, at(ms));
+            CHECK(!p.nextDue());
+            CHECK(p.plan(at(ms + 40)).empty());
+        }
+        p.setColors({{1, kRed}}, at(531));  // Vraiment resté : on reclique.
+        CHECK_EQ(p.plan(at(570)).size(), 1u);
+        p.setColors({{1, kBlue}}, at(700));
+        p.setColors({{1, kRed}}, at(1200));  // Disparu puis revenu.
+        CHECK_EQ(p.plan(at(1240)).size(), 1u);
+    }
+    // Sans revérification, une série garde sa cadence ; seule la suivante attend.
+    Planner p;
+    p.start({settling(inRounds(onColor(cursor(1, 20ms, 5ms, 3), ColorRule::Is, false)), 500)}, at(0));
+    p.setColors({{1, kRed}}, at(0));
+    CHECK_EQ(p.plan(at(0)).size(), 3u);
+    p.setColors({{1, kRed}}, at(400));
+    CHECK(p.plan(at(440)).empty());
+    p.setColors({{1, kRed}}, at(600));
+    CHECK_EQ(p.plan(at(640)).size(), 3u);
 }
 
 TEST(aRoundIsWholeOrStartsOver) {

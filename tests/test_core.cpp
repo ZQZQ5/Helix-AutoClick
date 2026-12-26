@@ -88,7 +88,7 @@ Config richConfig() {
     cursor.afterCursor = 4;
     cursor.afterDelay = {90'000, Unit::Minutes};
     cursor.delaySpread = {true, {120'000, Unit::Minutes}};
-    cursor.color = {ColorRule::IsNot, 0x0A0B0C, 35, false, true, false};
+    cursor.color = {ColorRule::IsNot, 0x0A0B0C, 35, false, true, false, {1'500, Unit::Seconds}};
     cursor.method = ClickMethod::Direct;
     cursor.motion = Motion::Swipe;
     cursor.swipeBy = {-0.125f, 0.5f};

@@ -30,6 +30,9 @@ Un module ne dépend que de ceux qui sont au-dessus de lui dans ce tableau.
 - **Un nombre de clics avec une condition de couleur est une série** (`CursorPlan::inRounds()`). La
   suivante demande une image de l'écran d'après le dernier clic, et une série interrompue repart de
   zéro. Un tel curseur n'a donc jamais fini.
+- **Une image prise juste après un clic ment** : l'appli n'a pas encore réagi. `Planner::colorAllows()`
+  ne croit que celles demandées `ColorCondition::settle` après la fin du clic. `TargetActivity`, dans les
+  versions d'essai, mesure les clics en double sur un vrai téléphone.
 - **On sait quand l'utilisateur pose un doigt, jamais quand il le lève** : Android ne le dit pas.
   La pause au toucher se termine donc par un délai.
 - **Les positions sont des fractions de l'écran**, valables après rotation ou changement d'écran.

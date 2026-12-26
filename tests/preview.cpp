@@ -529,6 +529,16 @@ int main(int argc, char** argv) {
         {"menu_en", menu(kPhone, Language::English, 0)},
         {"menu_curseur", menu(kPhone, Language::French, 1)},
         {"menu_couleur", menu(kPhone, Language::French, 2)},
+        {"menu_attente", [](const std::string& file, const std::string& config) {
+             Config c = sample(Language::French);
+             c.cursors[1].ownTiming = true;
+             c.cursors[1].timing.clickLimit = 1;
+             Stage stage(kPhone, c, config);
+             stage.hold(2);
+             stage.scrollMenu(420);
+             stage.scrollMenu(420);
+             stage.save(file);
+         }},
         {"menu_serie", [](const std::string& file, const std::string& config) {
              Config c = sample(Language::French);
              c.cursors[1].ownTiming = true;

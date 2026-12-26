@@ -1,10 +1,21 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Versions d'essai seulement : autorise http:// pour servir une fausse mise à jour depuis un PC
-     (voir Updater.useTestSource). La version publiée reste en HTTPS. -->
+     (voir Updater.useTestSource), et ajoute la cible des essais. La version publiée n'a ni l'un ni
+     l'autre. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
     <application
         android:usesCleartextTraffic="true"
-        tools:replace="android:usesCleartextTraffic" />
+        tools:replace="android:usesCleartextTraffic">
+
+        <activity
+            android:name=".TargetActivity"
+            android:configChanges="orientation|screenSize"
+            android:exported="true"
+            android:label="Helix : cible"
+            android:launchMode="singleTask"
+            android:taskAffinity=".cible"
+            android:theme="@android:style/Theme.Material.NoActionBar" />
+    </application>
 </manifest>

@@ -526,6 +526,7 @@ TEST(phoneLanguageUntilChosen) {
 TEST(clicksOnlyOnTheRightColor) {
     Config config = Fixture::visible();
     config.cursors.front().color = {ColorRule::Is, 0x20C040, 10, true};
+    config.cursors.front().color.settle = {};  // L'attente après un clic a ses propres tests.
     Fixture f(config);
     CHECK(!f.platform->watching);
     f.tapPanel(kRun);

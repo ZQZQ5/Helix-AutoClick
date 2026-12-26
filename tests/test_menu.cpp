@@ -924,6 +924,28 @@ TEST(count_starts_again_while_the_color_is_there) {
     }
 }
 
+TEST(waiting_after_a_click) {
+    for (const Language language : kBoth) {
+        Fixture f(2, language);
+        f.cursor(2).color.rule = ColorRule::Is;
+        f.openCursor(2);
+        CHECK_EQ(f.row(Text::Settle).value, std::string("500 ms"));  // D'office.
+        CHECK(f.has(Text::SettleNote));
+        f.tap(Text::Settle);
+        f.unit(1);
+        f.type("1");
+        f.confirm();
+        CHECK(f.cursor(2).color.settle == (Duration{1'000, Unit::Seconds}));
+        CHECK(f.cursor(1).color.settle == (Duration{500, Unit::Milliseconds}));
+        f.tap(Text::Recheck);  // Sans revérifier, il n'y a rien à attendre, sauf entre deux séries.
+        CHECK(!f.has(Text::Settle));
+        f.tap(Text::ClickCount);
+        f.type("3");
+        f.confirm();
+        CHECK(f.has(Text::Settle));
+    }
+}
+
 TEST(color_condition_needs_a_recent_android) {
     Fixture f(2);
     f.canCapture = false;

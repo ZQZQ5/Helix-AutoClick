@@ -216,7 +216,14 @@ namespace helix {
     X(Tolerance, "Tolérance", "Tolerance")                                                        \
     X(Recheck, "Vérifier avant chaque clic", "Check before every click")                          \
     X(RecheckNote, "Plus sûr, mais 3 clics par seconde au maximum.",                              \
-      "Safer, but 3 clicks per second at most.")                                            \
+      "Safer, but 3 clicks per second at most.")                                                  \
+    X(Settle, "Attendre après un clic", "Wait after a click")                                     \
+    X(HintSettle, "Le temps que le bouton disparaisse", "The time the button takes to go")        \
+    X(SettleNote,                                                                                 \
+      "Avant de revérifier la couleur. Trop court, Helix voit encore le bouton et clique deux "   \
+      "fois.",                                                                                    \
+      "Before checking the colour again. Too short, and Helix still sees the button and clicks "  \
+      "twice.")                                                                                   \
     X(ColorNeedsNewerAndroid, "Cette condition demande Android 11 ou plus récent.",               \
       "This condition needs Android 11 or later.")                                                \
     X(AtATime, "{} à la fois", "{} at a time")                                                    \
