@@ -139,7 +139,7 @@ version installée. La même section devient le texte de la release.
   SurfaceFlinger sont réservés au système. `AccessibilityService.takeScreenshot` est la seule porte qui
   ne demande pas d'accord à chaque image. `ScreenCapture.java` s'arrête là : il reçoit la mémoire
   graphique et la passe au C++.
-- `android/png_file` lit les pixels sur place et écrit le PNG. Si le téléphone réserve cette mémoire à
+- `android/image_file` lit les pixels sur place et écrit l'image, en PNG à `kLossless`, en JPEG en dessous. Si le téléphone réserve cette mémoire à
   la puce graphique, Java en fait d'abord une copie, et le C++ écrit celle-ci.
 - `App::takeScreenshot()` efface les fenêtres de Helix, et suspend les clics, jusqu'à
   `screenshotTaken()` ; `screenshotDone()` vient après, une fois le fichier écrit.
@@ -154,8 +154,15 @@ version installée. La même section devient le texte de la release.
 - Chaque seconde, `RecordService` demande si la vidéo avance encore et s'il reste de la place : sinon il
   la termine, car un MP4 interrompu est illisible. Pour la même raison, une mise à jour attend la fin
   de la vidéo (`App::installUpdate()`).
+- `core/pauses` dit où ranger chaque image quand la vidéo a été mise en pause. `App` s'en sert pour le
+  chronomètre, `ScreenRecorder::place()` pour le fichier : après une pause, il attend une image complète.
 - `core/video_plan` donne les formats à essayer, du meilleur au plus modeste.
 - L'écran n'envoie d'image que s'il change : le chronomètre du panneau, redessiné chaque seconde, évite
   qu'une vidéo d'un écran immobile soit plus courte que prévu.
 - Les fonctions du NDK plus récentes que `minSdk` sont liées faiblement (`ANDROID_WEAK_API_DEFS`) et
   appelées derrière `__builtin_available` : la bibliothèque se charge encore sous Android 7.
+
+## Notif en haut de l'écran
+
+`App::announce()` montre un message dans `BannerView`, sa propre fenêtre (`kBannerSurface`), jamais
+touchable. Elle s'efface pendant une capture, et tant qu'un curseur en marche lit une couleur dessous.

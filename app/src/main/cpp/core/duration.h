@@ -24,6 +24,8 @@ const char* unitLabel(Unit unit);  // « ms », « s », « min », « h » : pa
 
 // « 1,5 » : la valeur dans son unité, trois décimales au plus, sans zéros inutiles.
 std::string formatNumber(Duration duration, char decimalSeparator);
+// « 0:07 », « 12:34 », « 1:02:03 ».
+std::string clockTime(int seconds);
 // Lit une saisie comme « 1,5 » ou « 1.5 ». Une saisie vide vaut 0. Plafonnée à kMaxDurationMs.
 Duration parseDuration(const std::string& text, Unit unit);
 

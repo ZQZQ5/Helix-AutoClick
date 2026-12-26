@@ -1,5 +1,20 @@
 # Journal des modifications
 
+## 0.0.10 — 26 décembre 2026
+
+### Nouveau
+- **Qualité des captures** au choix, de 10 à 100 %. À 100 %, d'office, chaque pixel est gardé tel quel, en
+  PNG ; en dessous, l'image est plus légère, en JPEG.
+- **Une notif en haut de l'écran** après chaque capture et chaque vidéo : réussie ou ratée, et où la
+  retrouver.
+- **Pause** : pendant une vidéo, un bouton de plus la met en pause, puis la reprend. La pause ne se voit
+  pas dans la vidéo.
+- **Le logo passe au rouge** quand Helix filme, et à l'orange en pause, même panneau replié.
+
+### Changé
+- Les vidéos sont maintenant au mieux d'office. Elles pèsent plus lourd : « Normale » et « Légère »
+  restent dans les réglages.
+
 ## 0.0.9 — 26 décembre 2026
 
 ### Nouveau

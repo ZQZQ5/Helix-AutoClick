@@ -11,6 +11,7 @@
 #include "support/fakes.h"
 #include "ui/cursor_view.h"
 #include "ui/home_view.h"
+#include "ui/banner_view.h"
 #include "ui/panel_view.h"
 #include "ui/picker_view.h"
 #include "ui/theme.h"
@@ -63,6 +64,7 @@ struct Recorder final : Actions {
     }
     void takeScreenshot() override { calls.push_back("capture"); }
     void toggleRecording() override { calls.push_back("record"); }
+    void togglePause() override { calls.push_back("pause"); }
     void openMenu() override { calls.push_back("menu"); }
     void openToolMenu(Tool tool) override { calls.push_back(std::string("réglages ") + name(tool)); }
     void openCursorMenu(int id) override { calls.push_back("cursorMenu " + std::to_string(id)); }
@@ -176,7 +178,7 @@ struct PanelFixture {
                          dt, u);
     }
     Image drawn() {
-        Image image(PanelView::windowSize(u, config, view.collapsed(config)));
+        Image image(PanelView::windowSize(u, config, recorder.filming(), view.collapsed(config)));
         draw(image);
         return image;
     }
@@ -184,7 +186,7 @@ struct PanelFixture {
         const Strings strings(config.language);
         const Point local = dp * u;
         view.touch({action, local, local + screenShift},
-                   {PanelView::windowSize(u, config, false), 3, 1},
+                   {PanelView::windowSize(u, config, recorder.filming(), false), 3, 1},
                    {true, running, animate, true, config, strings, nullptr, true, false, nullptr,
                     true, recorder},
                    {100, 200}, u);
@@ -589,10 +591,10 @@ TEST(panelStopsOnPress) {
 
 TEST(panelShowsOnlyTheChosenTools) {
     PanelFixture f;
-    const float full = PanelView::windowSize(f.u, f.config, false).h;
+    const float full = PanelView::windowSize(f.u, f.config, false, false).h;
     f.config.tools = {false, true, false};
     CHECK_EQ(f.tap(kRun - Point{0, 5}), "capture");  // Les boutons restants se resserrent.
-    CHECK(PanelView::windowSize(f.u, f.config, false).h < full - 90 * f.u);
+    CHECK(PanelView::windowSize(f.u, f.config, false, false).h < full - 90 * f.u);
     f.config.tools = {false, false, false};
     CHECK_EQ(f.tap(kRun), "menu");
     CHECK_EQ(f.tap(kLogo), "compact");
@@ -610,6 +612,17 @@ TEST(panelRecords) {
     // L'arrêt agit dès l'appui, comme celui des clics.
     f.touch(TouchAction::Down, kRecord);
     CHECK_EQ(f.actions.take(), "record");
+    // La pause : juste dessous, et tout change de couleur.
+    f.recorder = {Stage::Recording, 7};
+    f.drawn();
+    CHECK_EQ(f.tap(kPause), "pause");
+    const Image filming = f.drawn();
+    f.recorder = {Stage::Paused, 7};
+    CHECK(f.drawn().pixels != filming.pixels);
+    CHECK_EQ(f.tap(kPause), "pause");
+    CHECK_EQ(f.tap(kSettings + kFilming), "menu");
+    f.touch(TouchAction::Down, kRecord);
+    CHECK_EQ(f.actions.take(), "record");  // S'arrête aussi depuis la pause.
     f.recorder = {Stage::Saving};
     f.touch(TouchAction::Up, kRecord);
     CHECK_EQ(f.actions.take(), "");
@@ -621,6 +634,63 @@ TEST(panelRecords) {
     const Image pill = f.drawn();
     f.recorder = {Stage::Recording, 7};
     CHECK(f.drawn().pixels != pill.pixels);
+}
+
+TEST(theLogoTurnsRedWhileFilming) {
+    using Stage = RecorderState::Stage;
+    // Combien de pixels du logo tirent nettement vers le rouge, le vert ou le bleu.
+    const auto count = [](const Image& image, auto wanted) {
+        int found = 0;
+        for (int y = 0; y < 56 * 3 && y < image.h; ++y) {
+            for (int x = 0; x < image.w; ++x) {
+                const std::uint32_t c = image.at(x, y);
+                found += wanted(c & 0xFF, c >> 8 & 0xFF, c >> 16 & 0xFF) ? 1 : 0;
+            }
+        }
+        return found;
+    };
+    const auto red = [](auto r, auto g, auto b) { return r > 200 && g < 110 && b < 130; };
+    const auto amber = [](auto r, auto g, auto b) { return r > 200 && g > 140 && g < 190 && b < 90; };
+    for (const bool compact : {false, true}) {
+        PanelFixture f;
+        f.config.compact = compact;
+        f.drawn();
+        CHECK_EQ(count(f.drawn(), red), 0);
+        f.recorder = {Stage::Recording, 1};
+        const int filming = count(f.drawn(), red);
+        CHECK(filming > 600);
+        f.recorder = {Stage::Paused, 1};
+        CHECK(count(f.drawn(), amber) > 600);
+        CHECK_EQ(count(f.drawn(), red), 0);
+        f.recorder = {};
+        CHECK_EQ(count(f.drawn(), red), 0);
+    }
+}
+
+TEST(theBannerComesAndGoes) {
+    TextEngine text(std::make_unique<testing::BlockText>());
+    for (const bool animate : {true, false}) {
+        for (const Screen& screen : kScreens) {
+            const Rect at = BannerView::bounds(screen.size, screen.insets, screen.density);
+            CHECK(at.x >= 0 && at.right() <= screen.size.w && at.y >= screen.insets.top);
+            BannerView view(text);
+            CHECK(!view.visible());
+            view.show({true, "Capture réussie", "Dans l'album Helix de la galerie"});
+            CHECK(view.visible());
+            Image image({at.w, at.h});
+            const Metrics metrics{{at.w, at.h}, screen.density, screen.fontScale};
+            float seconds = 0;
+            int widest = 0;
+            for (; view.visible() && seconds < 10; seconds += kFrame) {
+                Canvas canvas = image.canvas();
+                view.draw(canvas, metrics, animate, kFrame);
+                widest = std::max(widest, image.painted());
+            }
+            CHECK(seconds > 2 && seconds < 4);
+            CHECK(widest > 0);
+            CHECK_EQ(image.painted(), 0);  // Rien ne reste à l'écran.
+        }
+    }
 }
 
 TEST(panelTellsWhenItIsSaved) {
@@ -656,13 +726,13 @@ TEST(panelFolds) {
     f.animate = true;
     f.drawn();
     f.config.compact = true;
-    Image image(PanelView::windowSize(f.u, f.config, false));
+    Image image(PanelView::windowSize(f.u, f.config, false, false));
     CHECK(f.draw(image));
     CHECK(!f.view.collapsed(f.config));
     for (int i = 0; i < 120; ++i) f.draw(image);
     CHECK(f.view.collapsed(f.config));
-    const Size pill = PanelView::windowSize(f.u, f.config, true);
-    CHECK(pill.h < PanelView::windowSize(f.u, f.config, false).h / 4);
+    const Size pill = PanelView::windowSize(f.u, f.config, false, true);
+    CHECK(pill.h < PanelView::windowSize(f.u, f.config, false, false).h / 4);
     CHECK_EQ(f.tap({pill.w / 2 / f.u, pill.h / 2 / f.u}), "compact");
 }
 
@@ -702,8 +772,8 @@ TEST(panelFitsShortScreens) {
         for (int size = 0; size < 3; ++size) {
             Config config;
             config.panelSize = size;
-            const float u = PanelView::unit(screen, density, config);
-            CHECK(PanelView::windowSize(u, config, false).h <= screen.h);
+            const float u = PanelView::unit(screen, density, config, true);
+            CHECK(PanelView::windowSize(u, config, true, false).h <= screen.h);
             CHECK(u >= 0.8f * density);
         }
     }

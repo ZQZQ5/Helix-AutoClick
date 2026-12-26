@@ -29,10 +29,11 @@ final class GalleryFile {
         this.uri = uri;
     }
 
-    static GalleryFile image(Context context) throws IOException {
+    static GalleryFile image(Context context, boolean lossless) throws IOException {
         return create(context,
                 MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),
-                Environment.DIRECTORY_PICTURES, "image/png", ".png");
+                Environment.DIRECTORY_PICTURES, lossless ? "image/png" : "image/jpeg",
+                lossless ? ".png" : ".jpg");
     }
 
     static GalleryFile video(Context context) throws IOException {

@@ -1,6 +1,5 @@
 #include "ui/panel_view.h"
 
-#include <cstdio>
 #include <string>
 
 #include "ui/icons.h"
@@ -28,21 +27,9 @@ Rect lerp(Rect a, Rect b, float t) {
     return {lerp(a.x, b.x, t), lerp(a.y, b.y, t), lerp(a.w, b.w, t), lerp(a.h, b.h, t)};
 }
 
-// « 0:07 », « 12:34 », « 1:02:03 ».
-std::string clock(int seconds) {
-    char text[40];
-    const int hours = seconds / 3600;
-    if (hours > 0) {
-        std::snprintf(text, sizeof text, "%d:%02d:%02d", hours, seconds / 60 % 60, seconds % 60);
-    } else {
-        std::snprintf(text, sizeof text, "%d:%02d", seconds / 60, seconds % 60);
-    }
-    return text;
-}
-
 }  // namespace
 
-std::vector<PanelView::Slot> PanelView::slots(const Config& config) {
+std::vector<PanelView::Slot> PanelView::slots(const Config& config, bool filming) {
     std::vector<Slot> all;
     float top = kMargin;
     const auto add = [&](Button button, float height) {
@@ -53,37 +40,39 @@ std::vector<PanelView::Slot> PanelView::slots(const Config& config) {
     if (config.tools.clicker) add(Button::Run, kRunHeight);
     if (config.tools.capture) add(Button::Capture, kIconHeight);
     if (config.tools.recorder) add(Button::Record, kIconHeight);
+    // Juste dessous : le bouton d'arrêt ne bouge pas quand celui-ci apparaît.
+    if (config.tools.recorder && filming) add(Button::Pause, kIconHeight);
     add(Button::Settings, kIconHeight);
     add(Button::Hide, kHideHeight);
     return all;
 }
 
-float PanelView::windowHeight(const Config& config) {
-    const Slot last = slots(config).back();
+float PanelView::windowHeight(const Config& config, bool filming) {
+    const Slot last = slots(config, filming).back();
     return last.top + last.height + kMargin;
 }
 
-float PanelView::unit(Size screen, float density, const Config& config) {
+float PanelView::unit(Size screen, float density, const Config& config, bool filming) {
     constexpr float kScale[] = {0.82f, 1.f, 1.25f};
     const float shortSideDp = std::min(screen.w, screen.h) / density;
     const float large = shortSideDp >= 600 ? 1.15f : 1.f;  // Tablettes et pliables ouverts.
     return std::min(density * kScale[config.panelSize] * large,
-                    screen.h * 0.92f / windowHeight(config));
+                    screen.h * 0.92f / windowHeight(config, filming));
 }
 
-Size PanelView::windowSize(float u, const Config& config, bool compact) {
+Size PanelView::windowSize(float u, const Config& config, bool filming, bool compact) {
     const float pill = kPill + 2 * kMargin;
     return {std::round((compact ? pill : kWindowWidth) * u),
-            std::round((compact ? pill : windowHeight(config)) * u)};
+            std::round((compact ? pill : windowHeight(config, filming)) * u)};
 }
 
 Rect PanelView::area(const Slot& slot, float u) {
     return {kMargin * u, slot.top * u, kBodyWidth * u, slot.height * u};
 }
 
-PanelView::Button PanelView::hit(Point p, float u, const Config& config) {
-    if (config.compact) return Button::Logo;
-    for (const Slot& slot : slots(config)) {
+PanelView::Button PanelView::hit(Point p, float u, const UiState& state) {
+    if (state.config.compact) return Button::Logo;
+    for (const Slot& slot : slots(state.config, state.recorder.filming())) {
         if (area(slot, u).contains(p)) return slot.button;
     }
     return Button::None;
@@ -94,26 +83,34 @@ bool PanelView::draw(Canvas& canvas, const Metrics& metrics, const UiState& stat
     active_.to(state.running ? 1.f : 0.f);
     folded_.to(state.config.compact ? 1.f : 0.f);
     badge_.to(state.update && state.update->pending() ? 1.f : 0.f);
+    const bool filming = state.recorder.filming();
+    filming_.to(filming ? 1.f : 0.f);
+    paused_.to(state.recorder.paused() ? 1.f : 0.f);
     if (first_ || !state.animate) {
         active_.snap(active_.target());
         folded_.snap(folded_.target());
         badge_.snap(badge_.target());
+        filming_.snap(filming_.target());
+        paused_.snap(paused_.target());
         first_ = false;
     } else {
         active_.step(dt);
         folded_.step(dt, 0.01f);
         badge_.step(dt);
+        filming_.step(dt);
+        paused_.step(dt);
     }
     for (Notice* notice : {&captured_, &recorded_}) notice->left = std::max(0.f, notice->left - dt);
     const float active = active_.value();
     // La fenêtre déjà réduite à la pastille ne contient plus la place du panneau ouvert.
-    const bool small = metrics.size.h < windowSize(u, state.config, false).h * 0.8f;
+    const bool small = metrics.size.h < windowSize(u, state.config, filming, false).h * 0.8f;
     const float folded = small ? 1.f : folded_.value();
 
     // La pastille reste contre le bord de l'écran où le panneau est rangé.
     const float pillX =
         !small && state.panelOnRight ? kMargin + kBodyWidth - kPill : kMargin;
-    const Rect open{kMargin * u, kMargin * u, kBodyWidth * u, (windowHeight(state.config) - 2 * kMargin) * u};
+    const Rect open{kMargin * u, kMargin * u, kBodyWidth * u,
+                    (windowHeight(state.config, filming) - 2 * kMargin) * u};
     const Rect pill{pillX * u, kMargin * u, kPill * u, kPill * u};
     const Rect body = lerp(open, pill, folded);
     const float radius = lerp(theme::kRadiusXl, 11, folded) * u;
@@ -129,7 +126,7 @@ bool PanelView::draw(Canvas& canvas, const Metrics& metrics, const UiState& stat
 
     // Les commandes s'effacent dans la première moitié du repli.
     const float shown = std::max(0.f, 1 - folded * 2.5f);
-    const std::vector<Slot> all = slots(state.config);
+    const std::vector<Slot> all = slots(state.config, filming);
     if (shown > 0) {
         for (const Slot& slot : all) {
             if (slot.button == Button::Logo) continue;
@@ -159,6 +156,14 @@ bool PanelView::draw(Canvas& canvas, const Metrics& metrics, const UiState& stat
                                    state.canRecord ? icon : icon.fade(0.4f));
                     }
                     break;
+                case Button::Pause:
+                    if (state.recorder.paused()) {
+                        canvas.triangle(c + Point{-4.4f, -6.4f} * u, c + Point{-4.4f, 6.4f} * u,
+                                        c + Point{6.8f, 0} * u, 1.8f * u, icon);
+                    } else {
+                        icons::pause(canvas, c, u, icon);
+                    }
+                    break;
                 case Button::Settings: {
                     icons::gear(canvas, c, 1.08f * u, icon);
                     if (badge_.value() <= 0) break;
@@ -177,8 +182,10 @@ bool PanelView::draw(Canvas& canvas, const Metrics& metrics, const UiState& stat
     const Point logoOpen = area(all.front(), u).center() + Point{0, u};
     const Point logo = logoOpen + (pill.center() - logoOpen) * folded;
     const float push = pressed_ == Button::Logo && !dragging_ ? 0.9f : 1.f;
-    drawLogo(canvas, Rect::around(logo, lerp(26, 21, folded) * u * push,
-                                  lerp(28, 23, folded) * u * push));
+    // Rouge tant qu'on filme, orange en pause : visible aussi quand le panneau est replié.
+    drawLogo(canvas,
+             Rect::around(logo, lerp(26, 21, folded) * u * push, lerp(28, 23, folded) * u * push),
+             mix(theme::kRed, theme::kAmber, paused_.value()), filming_.value());
 
     if (badge_.value() > 0) {
         // À cheval sur le coin, mais toujours dans la fenêtre.
@@ -189,15 +196,8 @@ bool PanelView::draw(Canvas& canvas, const Metrics& metrics, const UiState& stat
         icons::arrowDown(canvas, corner, 0.95f * s, theme::kWhite);
     }
 
-    // Replié, le chronomètre n'est plus visible : un point rouge dit que l'écran est filmé.
-    if (folded > 0 && state.recorder.recording()) {
-        const Point corner{body.right() - 6 * u, body.bottom() - 6 * u};
-        canvas.circle(corner, 6 * u * folded, theme::kSurface);
-        canvas.circle(corner, 4 * u * folded, theme::kRed);
-    }
-
-    return active_.moving() || folded_.moving() || badge_.moving() || captured_.left > 0 ||
-           recorded_.left > 0;
+    return active_.moving() || folded_.moving() || badge_.moving() || filming_.moving() ||
+           paused_.moving() || captured_.left > 0 || recorded_.left > 0;
 }
 
 void PanelView::drawRun(Canvas& canvas, Point center, bool running, float u, float shown) const {
@@ -218,18 +218,18 @@ void PanelView::drawRun(Canvas& canvas, Point center, bool running, float u, flo
 
 void PanelView::drawRecord(Canvas& canvas, Point center, const RecorderState& recorder, float u,
                            float shown, Color idle) {
-    if (!recorder.recording()) {
+    if (!recorder.filming()) {
         // Android demande l'accord, ou le fichier se termine : le bouton attend.
         const float wait = recorder.idle() ? 1.f : 0.4f;
         icons::record(canvas, center, u, idle.fade(wait), theme::kRed.fade(idle.a * wait));
         return;
     }
     canvas.roundRect(Rect::around(center - Point{0, 7 * u}, 13 * u, 13 * u), 3 * u,
-                     theme::kRed.fade(shown));
-    const std::string time = clock(recorder.seconds);
+                     mix(theme::kRed, theme::kAmber, paused_.value()).fade(shown));
+    const std::string time = clockTime(recorder.seconds);
     const TextStyle style = fitted(text_, time, theme::tag(11 * u), (kBodyWidth - 8) * u, 7 * u);
-    text_.draw(canvas, time, style, center + Point{0, 14.5f * u}, theme::kText.fade(shown),
-               Align::Center);
+    text_.draw(canvas, time, style, center + Point{0, 14.5f * u},
+               mix(theme::kText, theme::kTextDim, paused_.value()).fade(shown), Align::Center);
 }
 
 void PanelView::drawNotice(Canvas& canvas, Point center, const Notice& notice, float u,
@@ -250,13 +250,13 @@ void PanelView::touch(const TouchEvent& event, const Metrics& metrics, const UiS
             dragging_ = false;
             grabScreen_ = event.screen;
             grabOrigin_ = windowOrigin;
-            pressed_ = hit(event.local, u, state.config);
+            pressed_ = hit(event.local, u, state);
             // L'arrêt agit dès l'appui : un geste injecté au même moment pourrait annuler
             // le toucher avant que le doigt se lève.
             if (pressed_ == Button::Run && state.running) {
                 pressed_ = Button::None;
                 actions_.toggleRunning();
-            } else if (pressed_ == Button::Record && state.recorder.recording()) {
+            } else if (pressed_ == Button::Record && state.recorder.filming()) {
                 pressed_ = Button::None;
                 actions_.toggleRecording();
             }
@@ -280,12 +280,13 @@ void PanelView::touch(const TouchEvent& event, const Metrics& metrics, const UiS
             pressed_ = Button::None;
             if (dragged) {
                 actions_.dropPanel();
-            } else if (event.action == TouchAction::Up && button == hit(event.local, u, state.config)) {
+            } else if (event.action == TouchAction::Up && button == hit(event.local, u, state)) {
                 switch (button) {
                     case Button::Logo: actions_.toggleCompact(); break;
                     case Button::Run: actions_.toggleRunning(); break;
                     case Button::Capture: actions_.takeScreenshot(); break;
                     case Button::Record: actions_.toggleRecording(); break;
+                    case Button::Pause: actions_.togglePause(); break;
                     case Button::Settings: actions_.openMenu(); break;
                     case Button::Hide: actions_.toggleOverlay(); break;
                     case Button::None: break;

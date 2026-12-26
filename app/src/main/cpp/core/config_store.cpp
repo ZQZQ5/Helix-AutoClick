@@ -69,7 +69,8 @@ void visitGlobals(auto& file, auto& config) {
     file.flag("tool_clicker", config.tools.clicker);
     file.flag("tool_capture", config.tools.capture);
     file.flag("tool_recorder", config.tools.recorder);
-    file.number("record_quality", config.recording.quality, 0, 2);
+    file.number("capture_quality", config.captureQuality, kMinCaptureQuality, kLossless);
+    file.number("record_quality", config.recording.quality, 0, kBestVideo);
     file.flag("record_smooth", config.recording.smooth);
     file.choice("record_sound", config.recording.sound, kLastSound);
     file.number("panel_size", config.panelSize, 0, 2);
@@ -358,6 +359,11 @@ Config deserialize(const std::string& text, const Config& defaults) {
     // recouvrirait sinon une carte de l'écran principal.
     if (!file.globals.contains("tool_clicker") && globals.is("panel_y", "1400")) {
         config.panelY = kPanelY;
+    }
+
+    // Fichier d'avant le réglage des images : la qualité d'alors, jamais choisie, passe au mieux.
+    if (!file.globals.contains("capture_quality") && globals.is("record_quality", "1")) {
+        config.recording.quality = kBestVideo;
     }
 
     if (!file.profiles.empty()) config.profiles.clear();

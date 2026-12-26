@@ -6,10 +6,12 @@
 #include <atomic>
 #include <chrono>
 #include <memory>
+#include <mutex>
 #include <thread>
 
 #include "android/mp4_file.h"
 #include "android/sound_source.h"
+#include "core/pauses.h"
 #include "core/video_plan.h"
 
 namespace helix {
@@ -30,6 +32,8 @@ public:
     // Faux dès que la vidéo n'avance plus : fichier plein, ou encodeur repris par le système. Il
     // faut alors appeler finish(), pour sauver ce qui est déjà filmé.
     bool alive() const { return !videoEnded_ && file_->writable(); }
+    // Tout thread. Ce qui se passe pendant une pause n'est ni gardé, ni compté.
+    void pause(bool on);
     // Termine le fichier, ce qui prend un instant. Faux s'il n'est pas lisible. Une seule fois.
     bool finish();
 
@@ -46,6 +50,9 @@ private:
     void runVideo();
     void runSound();
     void feedSound(int bytes, std::int64_t timeUs, int& track);
+    void suspendVideo(bool on);
+    // Range l'image ou le son à sa place dans la vidéo. Faux s'il ne doit pas y être.
+    bool place(AMediaCodecBufferInfo& info, bool video);
     // Passe au fichier ce que l'encodeur a terminé.
     Pulled pull(AMediaCodec* codec, int& track, std::int64_t waitUs);
     // Attend la fin de l'encodeur, sans rester bloqué s'il ne la dit jamais.
@@ -58,6 +65,9 @@ private:
     Codec sound_;
     std::unique_ptr<SoundSource> source_;
     std::unique_ptr<Mp4File> file_;
+    std::mutex pausesMutex_;
+    Pauses pauses_;
+    bool needsKeyFrame_ = false;  // Thread de la vidéo seulement.
     std::atomic<bool> stopping_{false};
     std::atomic<bool> videoEnded_{false};
     std::atomic<bool> filmed_{false};  // Au moins une image est dans le fichier.

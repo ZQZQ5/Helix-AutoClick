@@ -33,10 +33,12 @@ void drawPieces(Canvas& canvas, const Placement& at, float inset, Color c) {
 
 }  // namespace
 
-void drawLogo(Canvas& canvas, Rect area) {
+void drawLogo(Canvas& canvas, Rect area) { drawLogo(canvas, area, theme::kWhite, 0); }
+
+void drawLogo(Canvas& canvas, Rect area, Color tint, float amount) {
     const Placement at(area);
-    drawPieces(canvas, at, 0, theme::kWhite);
-    canvas.circle(at(kAccent), kRadius * at.scale, theme::kBlue);
+    drawPieces(canvas, at, 0, mix(theme::kWhite, tint, amount));
+    canvas.circle(at(kAccent), kRadius * at.scale, mix(theme::kBlue, tint, amount));
 }
 
 void drawHeroBase(Canvas& canvas, Rect area, float u) {

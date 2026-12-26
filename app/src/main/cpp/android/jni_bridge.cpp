@@ -9,12 +9,13 @@
 #include <chrono>
 #include <iterator>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <vector>
 
+#include "android/image_file.h"
 #include "android/jvm.h"
-#include "android/png_file.h"
 #include "android/screen_recorder.h"
 #include "app/app.h"
 #include "engine/swipe_path.h"
@@ -27,6 +28,7 @@ jclass gBridge = nullptr;
 App* gApp = nullptr;  // Vit autant que le processus.
 Recording gRecording;  // Ce qui a été demandé, le temps qu'Android obtienne l'accord.
 std::unique_ptr<ScreenRecorder> gRecorder;
+std::mutex gRecorderMutex;  // Terminé sur un autre thread que celui qui le met en pause.
 
 struct Methods {
     jmethodID dispatchGesture;
@@ -139,7 +141,9 @@ public:
         call(gMethods.watchScreen, static_cast<jboolean>(on));
     }
     void captureForPick() override { call(gMethods.captureForPick); }
-    void takeScreenshot() override { call(gMethods.takeScreenshot); }
+    void takeScreenshot(int quality) override {
+        call(gMethods.takeScreenshot, static_cast<jint>(quality));
+    }
     bool canRecordScreen() const override {
         static const bool supported = android_get_device_api_level() >= 29;
         return supported;
@@ -149,6 +153,10 @@ public:
         call(gMethods.startRecording, static_cast<jint>(options.sound));
     }
     void stopRecording() override { call(gMethods.stopRecording); }
+    void pauseRecording(bool on) override {
+        const std::lock_guard lock(gRecorderMutex);
+        if (gRecorder) gRecorder->pause(on);
+    }
     void openServiceSettings() override { call(gMethods.openServiceSettings); }
     bool mayBlockAccess() const override {
         static const bool restricted = android_get_device_api_level() >= 33;
@@ -301,22 +309,23 @@ void screenshotTaken(JNIEnv*, jclass) { gApp->screenshotTaken(); }
 
 void screenshotDone(JNIEnv*, jclass, jboolean saved) { gApp->screenshotDone(saved); }
 
-jboolean writePngFrom(JNIEnv* env, jclass, jobject screen, jint dataSpace, jint fd) {
-    return writePng(env, screen, dataSpace, fd);
+jboolean writeScreen(JNIEnv* env, jclass, jobject screen, jint dataSpace, jint quality, jint fd) {
+    return writeImage(env, screen, dataSpace, quality, fd);
 }
 
-jboolean writePngCopy(JNIEnv* env, jclass, jobject bitmap, jint dataSpace, jint fd) {
+jboolean writeCopy(JNIEnv* env, jclass, jobject bitmap, jint dataSpace, jint quality, jint fd) {
     const LockedBitmap locked(env, bitmap);
     if (!locked.pixels()) return JNI_FALSE;
     AndroidBitmapInfo info = locked.info();
     info.flags = ANDROID_BITMAP_FLAGS_ALPHA_OPAQUE;
-    return writePng(info, locked.pixels(), dataSpace, fd);
+    return writeImage(info, locked.pixels(), dataSpace, quality, fd);
 }
 
 jobject startRecorder(JNIEnv* env, jclass, jint fd, jint width, jint height, jobject sound,
                       jintArray size) {
     std::unique_ptr<SoundSource> source;
     if (sound) source = std::make_unique<SoundSource>(env, sound);
+    const std::lock_guard lock(gRecorderMutex);
     gRecorder = ScreenRecorder::start(fd, {static_cast<float>(width), static_cast<float>(height)},
                                       gRecording, std::move(source));
     if (!gRecorder) return nullptr;
@@ -328,12 +337,18 @@ jobject startRecorder(JNIEnv* env, jclass, jint fd, jint width, jint height, job
     return nullptr;
 }
 
-jboolean recorderAlive(JNIEnv*, jclass) { return gRecorder && gRecorder->alive(); }
+jboolean recorderAlive(JNIEnv*, jclass) {
+    const std::lock_guard lock(gRecorderMutex);
+    return gRecorder && gRecorder->alive();
+}
 
 jboolean finishRecorder(JNIEnv*, jclass) {
-    const bool saved = gRecorder && gRecorder->finish();
-    gRecorder.reset();
-    return saved;
+    std::unique_ptr<ScreenRecorder> last;
+    {
+        const std::lock_guard lock(gRecorderMutex);
+        last = std::move(gRecorder);
+    }
+    return last && last->finish();  // Peut durer : sans bloquer le thread principal.
 }
 
 void recordingStarted(JNIEnv*, jclass) { gApp->recordingStarted(); }
@@ -398,8 +413,8 @@ extern "C" JNIEXPORT jint JNI_OnLoad(JavaVM* vm, void*) {
         native("pickCaptured", "(Landroid/graphics/Bitmap;)V", pickCaptured),
         native("screenshotTaken", "()V", screenshotTaken),
         native("screenshotDone", "(Z)V", screenshotDone),
-        native("writePng", "(Landroid/hardware/HardwareBuffer;II)Z", writePngFrom),
-        native("writePng", "(Landroid/graphics/Bitmap;II)Z", writePngCopy),
+        native("writeImage", "(Landroid/hardware/HardwareBuffer;III)Z", writeScreen),
+        native("writeImage", "(Landroid/graphics/Bitmap;III)Z", writeCopy),
         native("startRecorder", "(IIILandroid/media/AudioRecord;[I)Landroid/view/Surface;",
                startRecorder),
         native("recorderAlive", "()Z", recorderAlive),
@@ -424,7 +439,7 @@ extern "C" JNIEXPORT jint JNI_OnLoad(JavaVM* vm, void*) {
     gMethods.requestFrame = env->GetStaticMethodID(gBridge, "requestFrame", "(I)V");
     gMethods.watchScreen = env->GetStaticMethodID(gBridge, "watchScreen", "(Z)V");
     gMethods.captureForPick = env->GetStaticMethodID(gBridge, "captureForPick", "()V");
-    gMethods.takeScreenshot = env->GetStaticMethodID(gBridge, "takeScreenshot", "()V");
+    gMethods.takeScreenshot = env->GetStaticMethodID(gBridge, "takeScreenshot", "(I)V");
     gMethods.startRecording = env->GetStaticMethodID(gBridge, "startRecording", "(I)V");
     gMethods.stopRecording = env->GetStaticMethodID(gBridge, "stopRecording", "()V");
     gMethods.openServiceSettings = env->GetStaticMethodID(gBridge, "openServiceSettings", "()V");

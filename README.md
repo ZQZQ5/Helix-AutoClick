@@ -24,13 +24,15 @@ Allumez ceux que vous voulez sur l'écran principal : tous, ou un seul. Le panne
 
 ### Capture d'écran
 
-- **Chaque pixel de l'écran**, sans perte, en PNG, sans le panneau ni les curseurs.
-- L'image va dans l'album Helix de la galerie.
+- **Chaque pixel de l'écran**, sans perte, en PNG, sans le panneau ni les curseurs. Ou plus léger, en
+  JPEG, à la qualité de votre choix.
+- L'image va dans l'album Helix de la galerie, et une notif le confirme en haut de l'écran.
 
 ### Vidéo de l'écran
 
 - **MP4**, en trois qualités, à 30 ou 60 images par seconde.
 - Sans son, avec celui des applis, ou avec le micro.
+- **Pause et reprise** ; le logo du panneau est rouge quand Helix filme, orange en pause.
 - Android demande votre accord avant chaque vidéo.
 
 ### Partout

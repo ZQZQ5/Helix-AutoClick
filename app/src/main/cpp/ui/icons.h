@@ -10,6 +10,7 @@ void cross(Canvas& canvas, Point center, float s, Color c);
 void check(Canvas& canvas, Point center, float s, Color c);
 void camera(Canvas& canvas, Point center, float s, Color c);
 void record(Canvas& canvas, Point center, float s, Color ring, Color dot);
+void pause(Canvas& canvas, Point center, float s, Color c);
 void refresh(Canvas& canvas, Point center, float s, Color c);
 void arrowDown(Canvas& canvas, Point center, float s, Color c);
 void backspace(Canvas& canvas, Point center, float s, Color c);

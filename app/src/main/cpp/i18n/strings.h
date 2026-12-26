@@ -60,16 +60,26 @@ namespace helix {
       "When off, the cursors are hidden and nothing clicks.")                                     \
     /* Sur les cartes de l'écran principal. */                                                    \
     X(InProgress, "En cours", "Running")                                                          \
+    X(OnPause, "En pause", "Paused")                                                              \
     X(CaptureShort, "Capture", "Capture")                                                         \
     X(RecorderShort, "Vidéo", "Video")                                                            \
     X(ToolOn, "Activé", "On")                                                                     \
     X(ToolOff, "Éteint", "Off")                                                                   \
     X(NeedsAndroid, "Android {} ou plus", "Android {} or later")                                  \
     X(CaptureNote,                                                                                \
-      "Chaque pixel de l'écran, sans perte ni Helix dessus. L'image va dans l'album Helix de "    \
-      "votre galerie.",                                                                           \
-      "Every pixel of the screen, lossless and without Helix on top. The picture goes to the "    \
-      "Helix album of your gallery.")                                                             \
+      "À 100 %, chaque pixel est gardé tel quel, en PNG. En dessous, l'image est plus légère, "   \
+      "en JPEG. Elle va dans l'album Helix de votre galerie, sans Helix dessus.",                 \
+      "At 100%, every pixel is kept as it is, in PNG. Below, the picture is lighter, in JPEG. "   \
+      "It goes to the Helix album of your gallery, without Helix on top.")                        \
+    X(LosslessValue, "{}, sans perte", "{}, lossless")                                            \
+    /* La notif en haut de l'écran */                                                             \
+    X(CaptureSaved, "Capture réussie", "Screenshot saved")                                        \
+    X(CaptureFailed, "Capture ratée", "Screenshot failed")                                        \
+    X(VideoSaved, "Vidéo enregistrée", "Video saved")                                             \
+    X(VideoFailed, "Vidéo ratée", "Recording failed")                                             \
+    X(InAlbum, "Dans l'album Helix de la galerie", "In the Helix album of your gallery")          \
+    X(VideoInAlbum, "{}, dans l'album Helix", "{}, in the Helix album")                           \
+    X(NotSaved, "Rien n'a été enregistré. Réessayez.", "Nothing was saved. Try again.")           \
     X(ProtectedNote, "Ce qu'une appli protège, comme celle d'une banque, reste noir.",            \
       "Whatever an app protects, such as a banking app, stays black.")                            \
     X(CaptureNeedsNewerAndroid, "La capture demande Android 11 ou plus récent.",                  \
@@ -77,7 +87,7 @@ namespace helix {
     X(Quality, "Qualité", "Quality")                                                              \
     X(QualityLight, "Légère", "Light")                                                            \
     X(QualityNormal, "Normale", "Normal")                                                         \
-    X(QualityHigh, "Haute", "High")                                                               \
+    X(QualityHigh, "Max", "Max")                                                                  \
     X(FrameRate, "Images par seconde", "Frames per second")                                       \
     X(SoundLabel, "Son", "Sound")                                                                 \
     X(SoundNone, "Aucun", "None")                                                                 \

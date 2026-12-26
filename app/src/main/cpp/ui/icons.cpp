@@ -42,6 +42,12 @@ void record(Canvas& canvas, Point center, float s, Color ring, Color dot) {
     canvas.circle(center, 4.4f * s, dot);
 }
 
+void pause(Canvas& canvas, Point center, float s, Color c) {
+    for (const float x : {-3.6f, 3.6f}) {
+        canvas.roundRect(Rect::around(center + Point{x, 0} * s, 3.6f * s, 13 * s), 1.2f * s, c);
+    }
+}
+
 void refresh(Canvas& canvas, Point center, float s, Color c) {
     // Un tour presque complet, dont la flèche ferme l'ouverture en haut à droite.
     constexpr float kEnd = -0.6f;  // Radians, sens horaire depuis la droite.

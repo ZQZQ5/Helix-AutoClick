@@ -73,8 +73,9 @@ enum class Sound {
 };
 inline constexpr Sound kLastSound = Sound::Microphone;
 
+inline constexpr int kBestVideo = 2;
 struct Recording {
-    int quality = 1;  // 0 légère, 1 normale, 2 haute : voir core/video_plan.h.
+    int quality = kBestVideo;  // 0 légère, 1 normale, 2 au mieux : voir core/video_plan.h.
     bool smooth = true;  // 60 images par seconde au lieu de 30.
     Sound sound = Sound::None;
 
@@ -170,6 +171,8 @@ struct Cursor {
     friend bool operator==(const Cursor&, const Cursor&) = default;
 };
 
+inline constexpr int kLossless = 100;
+inline constexpr int kMinCaptureQuality = 10;
 inline constexpr float kPanelY = 0.37f;
 inline constexpr std::size_t kMaxCursors = 30;
 inline constexpr int kMinOpacity = 20;
@@ -244,6 +247,8 @@ struct Config : Setup {
     Version dismissedUpdate{};   // Dernière version annoncée et fermée par la croix.
 
     Tools tools;
+    // En pourcent. À kLossless, chaque pixel est gardé tel quel, en PNG ; en dessous, en JPEG.
+    int captureQuality = kLossless;
     Recording recording;
 
     int panelSize = 1;  // 0 petit, 1 moyen, 2 grand.

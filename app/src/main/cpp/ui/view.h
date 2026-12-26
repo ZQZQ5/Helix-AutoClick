@@ -37,13 +37,16 @@ struct RecorderState {
         Idle,
         Asking,  // Android demande son accord à l'utilisateur.
         Recording,
+        Paused,
         Saving,
     };
     Stage stage = Stage::Idle;
-    int seconds = 0;  // Depuis le début de la vidéo.
+    int seconds = 0;  // Durée de la vidéo jusqu'ici, sans les pauses.
 
     bool idle() const { return stage == Stage::Idle; }
-    bool recording() const { return stage == Stage::Recording; }
+    // Une vidéo est commencée, en pause ou non.
+    bool filming() const { return stage == Stage::Recording || paused(); }
+    bool paused() const { return stage == Stage::Paused; }
 };
 
 // Ce que les vues affichent. Elles ne modifient rien : elles passent par Actions.
@@ -111,6 +114,7 @@ public:
     // Capture et vidéo
     virtual void takeScreenshot() = 0;
     virtual void toggleRecording() = 0;
+    virtual void togglePause() = 0;  // De la vidéo en cours.
 
     // Menu
     virtual void openMenu() = 0;

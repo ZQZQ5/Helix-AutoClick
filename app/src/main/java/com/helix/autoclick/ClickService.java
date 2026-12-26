@@ -247,9 +247,9 @@ public final class ClickService extends AccessibilityService {
         if (captures != null) captures.watch(on);
     }
 
-    void saveScreenshot() {
+    void saveScreenshot(int quality) {
         if (captures != null) {
-            captures.save();
+            captures.save(quality);
         } else {
             main.post(() -> NativeBridge.screenshotDone(false));
         }

@@ -13,6 +13,7 @@ inline constexpr SurfaceId kPanelSurface = 1;
 inline constexpr SurfaceId kMenuSurface = 2;
 inline constexpr SurfaceId kPickerSurface = 3;
 inline constexpr SurfaceId kPathSurface = 4;  // Les trajectoires des glissements, sur tout l'écran.
+inline constexpr SurfaceId kBannerSurface = 5;  // « Capture réussie », en haut de l'écran.
 inline constexpr SurfaceId kFirstCursorSurface = 100;  // + Cursor::id
 // L'arrivée d'un glissement, + Cursor::id. Au-delà du plus grand identifiant accepté.
 inline constexpr SurfaceId kFirstSwipeSurface = 1'000'000'200;
@@ -46,7 +47,8 @@ public:
     virtual void captureForPick() = 0;
     // Une image de l'écran sans Helix dessus, dans la galerie : App::screenshotTaken() quand elle
     // est prise, puis App::screenshotDone() quand elle est enregistrée ou perdue. Toujours les deux.
-    virtual void takeScreenshot() = 0;
+    // `quality` : voir Config::captureQuality.
+    virtual void takeScreenshot(int quality) = 0;
 
     // Vidéo de l'écran (Android 10 ou plus récent).
     virtual bool canRecordScreen() const = 0;
@@ -54,6 +56,7 @@ public:
     // puis App::recordingStopped() à la fin. La seconde seule s'il refuse.
     virtual void startRecording(const Recording& options) = 0;
     virtual void stopRecording() = 0;
+    virtual void pauseRecording(bool on) = 0;  // Ce qui se passe pendant n'est pas dans la vidéo.
 
     virtual void openServiceSettings() = 0;
     virtual bool mayBlockAccess() const = 0;  // Voir UiState.

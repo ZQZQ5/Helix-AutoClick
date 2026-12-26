@@ -1,4 +1,4 @@
-#include "android/png_file.h"
+#include "android/image_file.h"
 
 #include <android/hardware_buffer.h>
 #include <android/hardware_buffer_jni.h>
@@ -8,6 +8,8 @@
 #include <cerrno>
 #include <cstddef>
 #include <cstdint>
+
+#include "core/config.h"
 
 namespace helix {
 namespace {
@@ -43,15 +45,18 @@ std::uint32_t describe(std::uint32_t format, AndroidBitmapInfo& info) {
 
 }  // namespace
 
-bool writePng(const AndroidBitmapInfo& info, const void* pixels, int dataSpace, int fd) {
+bool writeImage(const AndroidBitmapInfo& info, const void* pixels, int dataSpace, int quality,
+                int fd) {
     if (__builtin_available(android 30, *)) {
-        return AndroidBitmap_compress(&info, dataSpace, pixels, ANDROID_BITMAP_COMPRESS_FORMAT_PNG,
-                                      100, &fd, append) == ANDROID_BITMAP_RESULT_SUCCESS;
+        const auto format = quality >= kLossless ? ANDROID_BITMAP_COMPRESS_FORMAT_PNG
+                                                 : ANDROID_BITMAP_COMPRESS_FORMAT_JPEG;
+        return AndroidBitmap_compress(&info, dataSpace, pixels, format, quality, &fd, append) ==
+               ANDROID_BITMAP_RESULT_SUCCESS;
     }
     return false;
 }
 
-bool writePng(JNIEnv* env, jobject hardwareBuffer, int dataSpace, int fd) {
+bool writeImage(JNIEnv* env, jobject hardwareBuffer, int dataSpace, int quality, int fd) {
     if (__builtin_available(android 30, *)) {
         AHardwareBuffer* buffer = AHardwareBuffer_fromHardwareBuffer(env, hardwareBuffer);
         AHardwareBuffer_Desc screen{};
@@ -71,7 +76,7 @@ bool writePng(JNIEnv* env, jobject hardwareBuffer, int dataSpace, int fd) {
                                 screen.format, static_cast<unsigned long long>(screen.usage));
             return false;
         }
-        const bool written = writePng(info, pixels, dataSpace, fd);
+        const bool written = writeImage(info, pixels, dataSpace, quality, fd);
         AHardwareBuffer_unlock(buffer, nullptr);
         return written;
     }

@@ -19,6 +19,7 @@ inline constexpr Color kBlue = Color::hex(0x3D5AFE);         // --blue
 inline constexpr Color kBlueHigh = Color::hex(0x6B84FF);     // --blue-hi
 inline constexpr Color kBlueLow = Color::hex(0x2F48E0);      // --blue-lo
 inline constexpr Color kGreen = Color::hex(0x22C55E);        // « Disponible », sur le site.
+inline constexpr Color kAmber = Color::hex(0xF5A524);        // Vidéo en pause.
 inline constexpr Color kRed = Color::hex(0xFF4B5C);          // Enregistrement en cours, échec.
 
 // Arrondis, en dp.

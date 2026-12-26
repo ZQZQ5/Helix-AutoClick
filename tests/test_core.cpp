@@ -7,6 +7,7 @@
 #include <string>
 
 #include "core/config_store.h"
+#include "core/pauses.h"
 #include "core/video_plan.h"
 #include "i18n/strings.h"
 #include "support/check.h"
@@ -75,7 +76,8 @@ Config richConfig() {
     config.compact = true;
     config.keepAwake = true;
     config.tools = {false, false, false};
-    config.recording = {2, false, Sound::Microphone};
+    config.recording = {0, false, Sound::Microphone};
+    config.captureQuality = 65;
 
     Cursor& cursor = config.cursors[1];
     cursor.position = {0.25f, 0.75f};
@@ -579,6 +581,42 @@ TEST(anUntouchedPanelMovesOffTheCards) {
 }
 
 // --- Vidéo -----------------------------------------------------------------------------------------
+
+TEST(theBestQualityComesFirst) {
+    CHECK_EQ(Config{}.captureQuality, kLossless);
+    CHECK_EQ(Config{}.recording.quality, kBestVideo);
+    const auto video = [](const std::string& text) {
+        return deserialize("version=2\n" + text, {}).recording.quality;
+    };
+    CHECK_EQ(video("record_quality=1\n"), kBestVideo);  // L'ancienne valeur d'office.
+    CHECK_EQ(video("record_quality=0\n"), 0);           // Une valeur choisie.
+    CHECK_EQ(video("record_quality=1\ncapture_quality=100\n"), 1);
+    CHECK_EQ(deserialize("version=2\ncapture_quality=3\n", {}).captureQuality, kMinCaptureQuality);
+}
+
+TEST(pausesLeaveNoHole) {
+    Pauses pauses;
+    CHECK(!pauses.now() && *pauses.place(500) == 500);
+    pauses.end(100);  // Rien à finir.
+    pauses.begin(1000);
+    pauses.begin(1200);  // Déjà en pause.
+    CHECK(pauses.now());
+    CHECK_EQ(*pauses.place(999), 999);
+    CHECK(!pauses.place(1000) && !pauses.place(5000));
+    CHECK_EQ(pauses.before(1500), 500);  // Le chronomètre n'avance plus.
+    CHECK_EQ(1500 - pauses.before(1500), 3000 - pauses.before(3000));
+    pauses.end(4000);
+    CHECK(!pauses.now());
+    CHECK_EQ(*pauses.place(999), 999);  // Une image en retard garde sa place.
+    CHECK(!pauses.place(3999));
+    CHECK_EQ(*pauses.place(4000), 1000);  // La suite s'enchaîne.
+    pauses.begin(6000);
+    pauses.end(6500);
+    CHECK_EQ(*pauses.place(7000), 3500);
+    CHECK_EQ(clockTime(7), "0:07");
+    CHECK_EQ(clockTime(754), "12:34");
+    CHECK_EQ(clockTime(3723), "1:02:03");
+}
 
 TEST(videoFormatsGoFromBestToModest) {
     const Size phone{1080, 2460};

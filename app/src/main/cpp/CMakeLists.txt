@@ -22,6 +22,7 @@ add_library(helix_core STATIC
     core/config.cpp
     core/config_store.cpp
     core/duration.cpp
+    core/pauses.cpp
     core/update_flow.cpp
     core/version.cpp
     core/video_plan.cpp
@@ -35,6 +36,7 @@ add_library(helix_core STATIC
     gfx/canvas.cpp
     gfx/text.cpp
     i18n/strings.cpp
+    ui/banner_view.cpp
     ui/cursor_mark.cpp
     ui/cursor_view.cpp
     ui/home_view.cpp
@@ -69,10 +71,10 @@ if(ANDROID)
     set_target_properties(helix_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
     add_library(helix SHARED
+        android/image_file.cpp
         android/jni_bridge.cpp
         android/jvm.cpp
         android/mp4_file.cpp
-        android/png_file.cpp
         android/screen_recorder.cpp
         android/sound_source.cpp)
     target_compile_options(helix PRIVATE -Wall -Wextra -Wpedantic -Wshadow -fvisibility=hidden)

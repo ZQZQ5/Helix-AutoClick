@@ -170,6 +170,12 @@ public:
         }
         settle();
     }
+    void pause() { tapPanel(kPause); }
+    void finishVideo() {
+        tapPanel(kRecord);
+        app_->recordingStopped(App::RecordingEnd::Saved);
+        settle(30);
+    }
     void shoot(bool saved) {
         const Rect b = bounds(kPanelSurface);
         const Point at = kCapture * screen_.density;
@@ -177,6 +183,7 @@ public:
             app_->touch(kPanelSurface, {action, at, Point{b.x, b.y} + at});
         }
         app_->screenshotDone(saved);
+        settle(30);
     }
     // Les outils, en haut de la première page du menu.
     enum class Tool { Clicker = 267, Recorder = 320, Capture = 374 };  // Hauteur, en dp.
@@ -471,6 +478,15 @@ int main(int argc, char** argv) {
             stage.save(file);
         };
     };
+    const auto filmed = [](bool compact, bool ended) {
+        return [=](const std::string& file, const std::string& config) {
+            Stage stage(kPhone, sample(Language::French), config);
+            stage.record(3);
+            if (ended) stage.finishVideo(); else stage.pause();
+            if (compact) stage.tapPanel(kLogo);
+            stage.save(file);
+        };
+    };
     const auto shot = [](bool saved) {
         return [=](const std::string& file, const std::string& config) {
             Stage stage(kPhone, sample(Language::French), config);
@@ -489,6 +505,9 @@ int main(int argc, char** argv) {
         {"video", recording(kPhone, false, 7)},
         {"video_mini", recording(kPhone, true, 1)},
         {"video_paysage", recording(kLandscape, false, 2)},
+        {"video_pause", filmed(false, false)},
+        {"video_pause_mini", filmed(true, false)},
+        {"video_finie", filmed(false, true)},
         {"capture_ok", shot(true)},
         {"capture_ratee", shot(false)},
         {"autorisation", plain(kPhone, Language::French, false, false)},

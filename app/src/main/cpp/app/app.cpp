@@ -28,6 +28,10 @@ Config defaultsFor(Language language) {
     return config;
 }
 
+std::int64_t microseconds(std::chrono::steady_clock::time_point at) {
+    return std::chrono::duration_cast<std::chrono::microseconds>(at.time_since_epoch()).count();
+}
+
 SurfaceId surfaceOf(int cursorId) { return kFirstCursorSurface + cursorId; }
 SurfaceId swipeSurfaceOf(int cursorId) { return kFirstSwipeSurface + cursorId; }
 bool isSwipeEnd(SurfaceId surface) { return surface >= kFirstSwipeSurface; }
@@ -47,6 +51,7 @@ App::App(std::unique_ptr<Platform> platform, std::unique_ptr<TextRasterizer> ras
       text_(std::move(rasterizer)),
       home_(text_, *this),
       panel_(text_, *this),
+      banner_(text_),
       menu_(text_, *this),
       picker_(text_, *this,
               [](const Layer& image, Point at) {
@@ -74,6 +79,7 @@ void App::setServiceConnected(bool connected) {
         fingers_.clear();
         stopPicking();
         shooting_ = savingShot_ = false;
+        banner_.hide();
         stopRecording();  // Le bouton pour l'arrêter disparaît avec le panneau.
         updateHold();
         updateWatch();
@@ -170,7 +176,7 @@ void App::takeScreenshot() {
     shooting_ = savingShot_ = true;
     platform_->hapticTick();
     refresh();
-    platform_->takeScreenshot();
+    platform_->takeScreenshot(config_.captureQuality);
 }
 
 void App::screenshotTaken() {
@@ -182,13 +188,15 @@ void App::screenshotDone(bool saved) {
     if (!savingShot_) return;
     shooting_ = savingShot_ = false;
     panel_.showCaptured(saved);
+    announce(saved, saved ? Text::CaptureSaved : Text::CaptureFailed,
+             strings_(saved ? Text::InAlbum : Text::NotSaved));
     platform_->hapticTick();
     refresh();
 }
 
 void App::toggleRecording() {
     using Stage = RecorderState::Stage;
-    if (recorder_ == Stage::Recording) {
+    if (filming()) {
         stopRecording();
         platform_->hapticTick();
         return;
@@ -203,25 +211,70 @@ void App::toggleRecording() {
     platform_->startRecording(config_.recording);
 }
 
+void App::togglePause() {
+    if (!filming()) return;
+    const bool pause = recorder_ == RecorderState::Stage::Recording;
+    const std::int64_t now = microseconds(std::chrono::steady_clock::now());
+    if (pause) {
+        pauses_.begin(now);
+    } else {
+        pauses_.end(now);
+    }
+    recorder_ = pause ? RecorderState::Stage::Paused : RecorderState::Stage::Recording;
+    platform_->pauseRecording(pause);
+    platform_->hapticTick();
+    refresh();
+}
+
+int App::filmedSeconds() const {
+    const std::int64_t now = microseconds(std::chrono::steady_clock::now());
+    return static_cast<int>((now - microseconds(recordingSince_) - pauses_.before(now)) / 1'000'000);
+}
+
 void App::stopRecording() {
-    if (recorder_ != RecorderState::Stage::Recording) return;
+    if (!filming()) return;
+    filmed_ = filmedSeconds();
     recorder_ = RecorderState::Stage::Saving;
     platform_->stopRecording();
+    placePanel(false);  // Le bouton de pause s'en va.
     refresh();
+}
+
+void App::announce(bool good, Text title, std::string detail) {
+    if (!serviceConnected_) return;  // Personne pour l'afficher.
+    banner_.show({good, strings_(title), std::move(detail)});
+}
+
+// Vrai si la notif cacherait l'écran là où un curseur en marche le lit.
+bool App::bannerBlursColor() const {
+    const Rect banner = BannerView::bounds(screen_, cutout_, density_);
+    return engine_.running() &&
+           std::any_of(config_.cursors.begin(), config_.cursors.end(), [&](const Cursor& cursor) {
+               return cursor.enabled && cursor.color.active() &&
+                      banner.contains(onScreen(cursor, screen_));
+           });
 }
 
 void App::recordingStarted() {
     recorder_ = RecorderState::Stage::Recording;
     recordingSince_ = std::chrono::steady_clock::now();
+    pauses_ = {};
+    placePanel(false);  // Un bouton de plus : la pause.
     // Panneau masqué pendant qu'Android demandait son accord : plus rien ne pourrait l'arrêter.
     if (!overlayShown() || updateAfterRecording_) stopRecording();
     refresh();
 }
 
 void App::recordingStopped(RecordingEnd end) {
+    if (filming()) filmed_ = filmedSeconds();  // Android l'a arrêtée de lui-même.
     recorder_ = RecorderState::Stage::Idle;
+    placePanel(false);
     if (end != RecordingEnd::Cancelled) {
-        panel_.showRecorded(end == RecordingEnd::Saved);
+        const bool saved = end == RecordingEnd::Saved;
+        panel_.showRecorded(saved);
+        announce(saved, saved ? Text::VideoSaved : Text::VideoFailed,
+                 saved ? strings_(Text::VideoInAlbum, clockTime(filmed_))
+                       : std::string(strings_(Text::NotSaved)));
         platform_->hapticTick();
     }
     refresh();
@@ -395,6 +448,10 @@ std::vector<WindowSpec> App::windows() const {
                        config_.keepAwake});
     }
     if (menuOpen_) all.push_back({kMenuSurface, {0, 0, screen_.w, screen_.h}, true, 100});
+    if (banner_.visible()) {
+        all.push_back({kBannerSurface, BannerView::bounds(screen_, cutout_, density_), false,
+                       bannerBlursColor() ? 0 : 100});
+    }
     // Le temps de lire l'écran, rien de Helix ne doit le cacher.
     if (shooting_ || picking_ == Picking::Automatic || picking_ == Picking::OpeningPicker) {
         for (WindowSpec& window : all) window.opacity = 0;
@@ -414,6 +471,11 @@ bool App::draw(SurfaceId surface, Canvas& canvas, float density, float fontScale
         case kHomeSurface: return home_.draw(canvas, metrics, state(), dt);
         case kPanelSurface: return drawPanel(canvas, metrics, dt);
         case kPathSurface: drawPaths(canvas); return false;
+        case kBannerSurface: {
+            const bool more = banner_.draw(canvas, metrics, animate_, dt);
+            if (!banner_.visible()) platform_->syncWindows();  // Sa fenêtre peut partir.
+            return more;
+        }
         case kMenuSurface: return menu_.draw(canvas, metrics, state(), dt);
         case kPickerSurface: picker_.draw(canvas, metrics, state()); return false;
         default: break;
@@ -668,11 +730,7 @@ void App::applyConfig(const Config& config, bool final) {
 
 UiState App::state() const {
     RecorderState recorder{recorder_};
-    if (recorder.recording()) {
-        const auto elapsed = std::chrono::steady_clock::now() - recordingSince_;
-        recorder.seconds =
-            static_cast<int>(std::chrono::duration_cast<std::chrono::seconds>(elapsed).count());
-    }
+    if (recorder.filming()) recorder.seconds = filmedSeconds();
     return {serviceConnected_, engine_.running(), animate_,        platform_->canCaptureScreen(),
             config_,           strings_,          &update_,
             dock_.onRight(),   platform_->mayBlockAccess(),
@@ -703,7 +761,7 @@ void App::requestCursorFrames(int id) {
     platform_->requestFrame(kPathSurface);
 }
 
-float App::panelUnit() const { return PanelView::unit(screen_, density_, config_); }
+float App::panelUnit() const { return PanelView::unit(screen_, density_, config_, filming()); }
 
 void App::updateHold() {
     engine_.setHeld(helixInTheWay());
@@ -773,7 +831,7 @@ void App::drawPaths(Canvas& canvas) const {
 
 void App::placePanel(bool animate) {
     if (screen_.w <= 0) return;
-    dock_.setSize(PanelView::windowSize(panelUnit(), config_, pillWindow_));
+    dock_.setSize(PanelView::windowSize(panelUnit(), config_, filming(), pillWindow_));
     dock_.settle(config_, cursorPoints(), animate && animate_);
     updatePlan();
     platform_->syncWindows();
@@ -833,7 +891,8 @@ void App::refresh() {
     }
     updateHold();
     platform_->syncWindows();
-    for (const SurfaceId s : {kHomeSurface, kPanelSurface, kMenuSurface, kPickerSurface}) {
+    for (const SurfaceId s :
+         {kHomeSurface, kPanelSurface, kMenuSurface, kPickerSurface, kBannerSurface}) {
         platform_->requestFrame(s);
     }
     for (const int id : visible) requestCursorFrames(id);

@@ -123,8 +123,51 @@ bool ScreenRecorder::openSound(std::unique_ptr<SoundSource> source) {
     return true;
 }
 
+void ScreenRecorder::pause(bool on) {
+    {
+        const std::lock_guard lock(pausesMutex_);
+        if (on) {
+            pauses_.begin(nowUs());
+        } else {
+            pauses_.end(nowUs());
+        }
+    }
+    suspendVideo(on);
+}
+
+void ScreenRecorder::suspendVideo(bool on) {
+    if (__builtin_available(android 26, *)) {
+        const Format change(AMediaFormat_new());
+        AMediaFormat_setInt32(change.get(), "drop-input-frames", on ? 1 : 0);
+        // Au retour, une image complète : la première gardée ne peut pas dépendre d'une autre.
+        if (!on) AMediaFormat_setInt32(change.get(), "request-sync", 0);
+        AMediaCodec_setParameters(video_.get(), change.get());
+    }
+}
+
+bool ScreenRecorder::place(AMediaCodecBufferInfo& info, bool video) {
+    std::optional<std::int64_t> at;
+    {
+        const std::lock_guard lock(pausesMutex_);
+        at = pauses_.place(info.presentationTimeUs);
+    }
+    if (!at) {
+        // Une image retirée manque à celles qui la suivent, jusqu'à la prochaine complète.
+        if (video) needsKeyFrame_ = true;
+        return false;
+    }
+    constexpr std::uint32_t kKeyFrame = 1;  // MediaCodec.BUFFER_FLAG_KEY_FRAME
+    if (video && needsKeyFrame_) {
+        if ((info.flags & kKeyFrame) == 0) return false;
+        needsKeyFrame_ = false;
+    }
+    info.presentationTimeUs = *at;
+    return true;
+}
+
 bool ScreenRecorder::finish() {
     if (!file_ || stopping_.exchange(true)) return false;
+    suspendVideo(false);  // Arrêtée en pause, l'encodeur doit encore dire sa fin.
     if (__builtin_available(android 26, *)) AMediaCodec_signalEndOfInputStream(video_.get());
     if (source_) source_->stop();
     videoThread_.join();
@@ -148,9 +191,10 @@ ScreenRecorder::Pulled ScreenRecorder::pull(AMediaCodec* codec, int& track, std:
         AMediaCodec_getOutputBuffer(codec, static_cast<std::size_t>(index), &capacity);
     // Les réglages de l'encodeur sont déjà dans le format de la piste.
     const bool sample = info.size > 0 && (info.flags & AMEDIACODEC_BUFFER_FLAG_CODEC_CONFIG) == 0;
-    if (data && sample) {
+    const bool video = codec == video_.get();
+    if (data && sample && place(info, video)) {
         file_->write(track, data, info);
-        if (codec == video_.get()) filmed_ = true;
+        if (video) filmed_ = true;
     }
     AMediaCodec_releaseOutputBuffer(codec, static_cast<std::size_t>(index), false);
     return (info.flags & AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM) ? Pulled::End : Pulled::Something;

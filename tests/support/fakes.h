@@ -40,6 +40,7 @@ struct NoActions : Actions {
     void closeColorPicker(std::optional<std::uint32_t>) override {}
     void takeScreenshot() override {}
     void toggleRecording() override {}
+    void togglePause() override {}
     void openMenu() override {}
     void openToolMenu(Tool) override {}
     void openCursorMenu(int) override {}
@@ -58,10 +59,11 @@ struct NoPlatform : Platform {
     bool canCaptureScreen() const override { return true; }
     void watchScreen(bool) override {}
     void captureForPick() override {}
-    void takeScreenshot() override {}
+    void takeScreenshot(int) override {}
     bool canRecordScreen() const override { return true; }
     void startRecording(const Recording&) override {}
     void stopRecording() override {}
+    void pauseRecording(bool) override {}
     void openServiceSettings() override {}
     bool mayBlockAccess() const override { return true; }
     void openAppInfo() override {}
@@ -96,6 +98,8 @@ inline constexpr Point kLogo{36, 32};
 inline constexpr Point kRun{36, 84};
 inline constexpr Point kCapture{36, 135};
 inline constexpr Point kRecord{36, 181};
+inline constexpr Point kPause{36, 227};    // Pendant une vidéo seulement ;
+inline constexpr Point kFilming{0, 46};    // les suivants descendent d'autant.
 inline constexpr Point kSettings{36, 227};
 inline constexpr Point kHide{36, 272};
 }  // namespace panel

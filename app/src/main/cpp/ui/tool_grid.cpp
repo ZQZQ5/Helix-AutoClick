@@ -123,7 +123,10 @@ ToolGrid::Status ToolGrid::statusOf(Tool tool, const UiState& state) {
     }
     if (!state.config.tools.uses(tool)) return {t(Text::ToolOff), kAsleepDot};
     if (tool == Tool::Clicker && state.running) return {t(Text::InProgress), theme::kBlueHigh};
-    if (tool == Tool::Recorder && state.recorder.recording()) {
+    if (tool == Tool::Recorder && state.recorder.paused()) {
+        return {t(Text::OnPause), theme::kAmber};
+    }
+    if (tool == Tool::Recorder && state.recorder.filming()) {
         return {t(Text::InProgress), theme::kRed};
     }
     return {t(Text::ToolOn), theme::kGreen};

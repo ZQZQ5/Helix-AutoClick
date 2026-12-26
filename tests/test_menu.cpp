@@ -220,19 +220,36 @@ TEST(general_lists_the_tools_in_both_languages) {
     }
 }
 
+TEST(capture_quality) {
+    for (const Language language : kBoth) {
+        Fixture f(1, language);
+        f.openGeneral();
+        f.tap(Text::Capture, 0);
+        const std::string full = Strings(language).percent(100);
+        CHECK_EQ(f.row(Text::Quality).value, Strings(language)(Text::LosslessValue, full));
+        const Point at = f.reveal(f.t(Text::Quality));
+        const Rect track = f.layout().find(f.t(Text::Quality))->control;
+        f.tapAt({track.x + track.w / 2, at.y});
+        CHECK_EQ(f.config().captureQuality, 55);
+        CHECK_EQ(f.row(Text::Quality).value, Strings(language).percent(55));
+        f.tapAt({track.right(), at.y});
+        CHECK_EQ(f.config().captureQuality, kLossless);
+    }
+}
+
 TEST(recorder_options) {
     for (const Language language : kBoth) {
         Fixture f(1, language);
         f.openGeneral();
         f.tap(Text::Recorder);
         CHECK(f.has(Text::RecorderNote));
-        CHECK_EQ(f.row(Text::Quality).current, 1);
-        f.tap(Text::Quality, 2);
+        CHECK_EQ(f.row(Text::Quality).current, 2);  // Au mieux, d'office.
+        f.tap(Text::Quality, 1);
         f.tap(Text::FrameRate, 0);
         CHECK(!f.has(Text::SoundAppsNote));
         f.tap(Text::SoundLabel, 1);
         CHECK(f.has(Text::SoundAppsNote));
-        CHECK(f.config().recording == (Recording{2, false, Sound::Apps}));
+        CHECK(f.config().recording == (Recording{1, false, Sound::Apps}));
         f.tap(Text::SoundLabel, 2);
         CHECK(f.config().recording.sound == Sound::Microphone);
         CHECK(!f.has(Text::SoundAppsNote));

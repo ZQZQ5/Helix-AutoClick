@@ -35,6 +35,8 @@ final class NativeBridge {
     static final int TOUCH_UP = 2;
     static final int TOUCH_CANCEL = 3;
 
+    static final int LOSSLESS = 100;  // helix::kLossless
+
     // Mêmes valeurs que helix::App::RecordingEnd.
     static final int RECORDING_SAVED = 0;
     static final int RECORDING_CANCELLED = 1;
@@ -140,12 +142,13 @@ final class NativeBridge {
     static native void screenshotDone(boolean saved);
 
     /**
-     * Écrit l'image en PNG. dataSpace : une constante de DataSpace. Renvoie false si cette mémoire
-     * graphique n'est pas lisible par le processeur : passer alors par une copie.
+     * Écrit l'image, en PNG si quality vaut LOSSLESS, sinon en JPEG. dataSpace : une constante de
+     * DataSpace. Renvoie false si cette mémoire graphique n'est pas lisible par le processeur :
+     * passer alors par une copie.
      */
-    static native boolean writePng(HardwareBuffer screen, int dataSpace, int fd);
+    static native boolean writeImage(HardwareBuffer screen, int dataSpace, int quality, int fd);
 
-    static native boolean writePng(Bitmap copy, int dataSpace, int fd);
+    static native boolean writeImage(Bitmap copy, int dataSpace, int quality, int fd);
 
     // Vidéo : thread principal, sauf finishRecorder().
 
@@ -218,10 +221,10 @@ final class NativeBridge {
         }
     }
 
-    static void takeScreenshot() {
+    static void takeScreenshot(int quality) {
         ClickService service = ClickService.instance();
         if (service != null) {
-            service.saveScreenshot();
+            service.saveScreenshot(quality);
         } else {
             main.post(() -> screenshotDone(false));
         }

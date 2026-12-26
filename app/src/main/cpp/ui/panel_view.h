@@ -15,8 +15,9 @@ public:
     PanelView(TextEngine& text, Actions& actions) : text_(text), actions_(actions) {}
 
     // Pixels par dp du panneau, réduits si l'écran est trop court pour lui.
-    static float unit(Size screen, float density, const Config& config);
-    static Size windowSize(float u, const Config& config, bool compact);
+    // `filming` : une vidéo est commencée, un bouton de plus la met en pause.
+    static float unit(Size screen, float density, const Config& config, bool filming);
+    static Size windowSize(float u, const Config& config, bool filming, bool compact);
 
     // Vrai une fois l'animation de repli terminée : la fenêtre peut alors rétrécir.
     bool collapsed(const Config& config) const {
@@ -33,7 +34,7 @@ public:
                Point windowOrigin, float u);
 
 private:
-    enum class Button { None, Logo, Run, Capture, Record, Settings, Hide };
+    enum class Button { None, Logo, Run, Capture, Record, Pause, Settings, Hide };
 
     // Un bouton et sa place, en dp depuis le haut de la fenêtre.
     struct Slot {
@@ -48,10 +49,10 @@ private:
     };
     static constexpr float kNoticeTime = 1.4f;
 
-    static std::vector<Slot> slots(const Config& config);
-    static float windowHeight(const Config& config);  // En dp, panneau ouvert.
+    static std::vector<Slot> slots(const Config& config, bool filming);
+    static float windowHeight(const Config& config, bool filming);  // En dp, panneau ouvert.
     static Rect area(const Slot& slot, float u);
-    static Button hit(Point p, float u, const Config& config);
+    static Button hit(Point p, float u, const UiState& state);
 
     // Le bouton d'un outil ou de la roue crantée ; `shown` : 0 = caché, 1 = visible.
     void drawRun(Canvas& canvas, Point center, bool running, float u, float shown) const;
@@ -66,6 +67,8 @@ private:
     Eased active_{0, 12};  // 0 = prêt, 1 = en train de cliquer.
     Eased folded_{0, 16};  // 0 = ouvert, 1 = pastille.
     Eased badge_{0, 12};   // 1 = une nouvelle version est annoncée.
+    Eased filming_{0, 12};  // 1 = le logo dit qu'on filme : rouge, ou orange en pause.
+    Eased paused_{0, 12};
     Notice captured_;
     Notice recorded_;
     bool first_ = true;

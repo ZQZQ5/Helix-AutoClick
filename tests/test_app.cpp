@@ -63,7 +63,8 @@ public:
         for (std::thread& answer : pending) answer.join();
     }
     void captureForPick() override { ++picks; }
-    void takeScreenshot() override { ++shots; }
+    void takeScreenshot(int quality) override { ++shots, shotQuality = quality; }
+    void pauseRecording(bool on) override { pauses.push_back(on); }
     bool canRecordScreen() const override { return canRecord; }
     void startRecording(const Recording& options) override { recordings.push_back(options); }
     void stopRecording() override { ++recordingStops; }
@@ -85,6 +86,8 @@ public:
     std::atomic<DirectResult> directResult{DirectResult::Clicked};
     int picks = 0;
     int shots = 0;
+    int shotQuality = 0;
+    std::vector<bool> pauses;
     bool canRecord = true;
     std::vector<Recording> recordings;
     int recordingStops = 0;
@@ -1010,11 +1013,86 @@ TEST(recordingTheScreen) {
     CHECK_EQ(f.platform->recordings.size(), 3u);
 }
 
+TEST(everyPictureAndVideoIsAnnounced) {
+    Config config = Fixture::visible();
+    config.captureQuality = 80;
+    Fixture f(config);
+    const auto finish = [&] {
+        for (int i = 0; i < 400 && f.window(kBannerSurface); ++i) {
+            const Rect b = f.window(kBannerSurface)->bounds;
+            f.paint(kBannerSurface, {b.w, b.h});
+            std::this_thread::sleep_for(8ms);
+        }
+        CHECK(f.window(kBannerSurface) == nullptr);
+    };
+    CHECK(f.window(kBannerSurface) == nullptr);
+    f.tapPanel(kCapture);
+    CHECK_EQ(f.platform->shotQuality, 80);
+    f.app->screenshotTaken();
+    CHECK(f.window(kBannerSurface) == nullptr);  // Pas avant que l'image soit enregistrée.
+    f.app->screenshotDone(true);
+    const WindowSpec* banner = f.window(kBannerSurface);
+    CHECK(banner != nullptr && !banner->touchable && banner->opacity == 100);
+    CHECK(banner->bounds.y < 60 * kDensity);
+    f.tapPanel(kCapture);  // La suivante ne montre pas la notif de la précédente.
+    CHECK_EQ(f.window(kBannerSurface)->opacity, 0);
+    f.app->screenshotDone(false);
+    finish();
+
+    f.tapPanel(kRecord);
+    f.app->recordingStopped(App::RecordingEnd::Cancelled);
+    CHECK(f.window(kBannerSurface) == nullptr);  // Refusée : l'utilisateur le sait déjà.
+    f.tapPanel(kRecord);
+    f.app->recordingStarted();
+    f.redraw();
+    f.tapPanel(kHide + kFilming);  // Masquer enregistre, et le dit encore.
+    CHECK(f.window(kPanelSurface) == nullptr);
+    f.app->recordingStopped(App::RecordingEnd::Saved);
+    CHECK(f.window(kBannerSurface) != nullptr);
+    f.app->setServiceConnected(false);
+    f.app->setServiceConnected(true);
+    CHECK(f.window(kBannerSurface) == nullptr);
+}
+
+TEST(theBannerNeverHidesAWatchedColor) {
+    Config config = Fixture::visible();
+    config.cursors.front().position = {0.5f, 60 * kDensity / kPhone.h};
+    config.cursors.front().color = {ColorRule::Is, 0x112233, 10, true, true};
+    Fixture f(config);
+    f.tapPanel(kCapture);
+    f.app->screenshotDone(true);
+    CHECK_EQ(f.window(kBannerSurface)->opacity, 100);
+    f.tapPanel(kRun);
+    CHECK_EQ(f.window(kBannerSurface)->opacity, 0);
+}
+
+TEST(pausingAVideo) {
+    Fixture f;
+    f.tapPanel(kRecord);
+    f.app->recordingStarted();
+    f.redraw();
+    const float tall = f.window(kPanelSurface)->bounds.h;
+    f.tapPanel(kPause);
+    f.tapPanel(kPause);
+    f.tapPanel(kPause);
+    CHECK(f.platform->pauses == (std::vector<bool>{true, false, true}));
+    f.tapPanel(kRecord);  // Arrêtée depuis la pause.
+    CHECK_EQ(f.platform->recordingStops, 1);
+    f.redraw();
+    CHECK(f.window(kPanelSurface)->bounds.h < tall);  // Son bouton est parti avec elle.
+    f.app->recordingStopped(App::RecordingEnd::Saved);
+    f.redraw();
+    f.tapPanel(kSettings);
+    CHECK(f.window(kMenuSurface) != nullptr);
+    CHECK_EQ(f.platform->pauses.size(), 3u);
+}
+
 TEST(nothingRecordsWithoutThePanel) {
     Fixture f;
     f.tapPanel(kRecord);
     f.app->recordingStarted();
-    f.tapPanel(kHide);
+    f.redraw();
+    f.tapPanel(kHide + kFilming);
     CHECK_EQ(f.platform->recordingStops, 1);
     f.app->recordingStopped(App::RecordingEnd::Saved);
 

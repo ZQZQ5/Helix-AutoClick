@@ -42,6 +42,7 @@ final class ScreenCapture {
     private final Handler handler;
     private final Runnable request = this::request;
     private volatile boolean watching;
+    private volatile int saveQuality = NativeBridge.LOSSLESS;
 
     // Le reste n'est touché que par le thread des captures.
     private Request current;
@@ -71,8 +72,12 @@ final class ScreenCapture {
         ask(Purpose.PICK);
     }
 
-    /** Tout thread. Une capture, sans Helix dessus, pour la galerie. Rappelle screenshotDone(). */
-    void save() {
+    /**
+     * Tout thread. Une capture, sans Helix dessus, pour la galerie. Rappelle screenshotDone().
+     * quality : de 1 à NativeBridge.LOSSLESS.
+     */
+    void save(int quality) {
+        saveQuality = quality;
         ask(Purpose.SAVE);
     }
 
@@ -178,17 +183,19 @@ final class ScreenCapture {
 
     private boolean write(AccessibilityService.ScreenshotResult result) {
         GalleryFile file = null;
+        int quality = saveQuality;
         try (HardwareBuffer screen = result.getHardwareBuffer()) {
-            file = GalleryFile.image(service);
+            file = GalleryFile.image(service, quality >= NativeBridge.LOSSLESS);
             boolean written;
             try (ParcelFileDescriptor out = file.open()) {
                 int dataSpace = dataSpaceOf(result.getColorSpace());
                 // Le C++ lit chaque pixel là où Android l'a posé. Certains téléphones réservent
                 // cette mémoire à la puce graphique : il en lit alors une copie.
-                written = NativeBridge.writePng(screen, dataSpace, out.getFd());
+                written = NativeBridge.writeImage(screen, dataSpace, quality, out.getFd());
                 if (!written && out.getStatSize() == 0) {
                     Bitmap copy = readable(result);
-                    written = copy != null && NativeBridge.writePng(copy, dataSpace, out.getFd());
+                    written = copy != null
+                            && NativeBridge.writeImage(copy, dataSpace, quality, out.getFd());
                     if (copy != null) copy.recycle();
                 }
             }

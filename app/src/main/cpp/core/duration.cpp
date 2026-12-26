@@ -1,5 +1,6 @@
 #include "core/duration.h"
 
+#include <cstdio>
 #include <algorithm>
 
 namespace helix {
@@ -36,6 +37,17 @@ std::string formatNumber(Duration duration, char decimalSeparator) {
     std::string decimals = std::to_string(1000 + thousandths).substr(1);  // Garde les zéros de tête.
     decimals.erase(decimals.find_last_not_of('0') + 1);
     return text + decimalSeparator + decimals;
+}
+
+std::string clockTime(int seconds) {
+    char text[40];
+    const int hours = seconds / 3600;
+    if (hours > 0) {
+        std::snprintf(text, sizeof text, "%d:%02d:%02d", hours, seconds / 60 % 60, seconds % 60);
+    } else {
+        std::snprintf(text, sizeof text, "%d:%02d", seconds / 60, seconds % 60);
+    }
+    return text;
 }
 
 Duration parseDuration(const std::string& text, Unit unit) {

@@ -12,10 +12,12 @@
 #include "app/platform.h"
 #include "core/config.h"
 #include "core/config_store.h"
+#include "core/pauses.h"
 #include "engine/click_engine.h"
 #include "engine/color_watch.h"
 #include "gfx/text.h"
 #include "i18n/strings.h"
+#include "ui/banner_view.h"
 #include "ui/cursor_view.h"
 #include "ui/home_view.h"
 #include "ui/menu/menu_view.h"
@@ -110,6 +112,7 @@ private:
     void closeColorPicker(std::optional<std::uint32_t> rgb) override;
     void takeScreenshot() override;
     void toggleRecording() override;
+    void togglePause() override;
     void openMenu() override;
     void openToolMenu(Tool tool) override;
     void openCursorMenu(int id) override;
@@ -138,7 +141,12 @@ private:
         return !fingers_.empty() || menuOpen_ || picking_ != Picking::None || shooting_ ||
                recorder_ == RecorderState::Stage::Asking;
     }
+    bool filming() const { return RecorderState{recorder_}.filming(); }
+    int filmedSeconds() const;
     void stopRecording();
+    // La notif en haut de l'écran.
+    void announce(bool good, Text title, std::string detail);
+    bool bannerBlursColor() const;
     void updateHold();
     void trackFinger(SurfaceId surface, const TouchEvent& event);
     bool cancelledByUs(SurfaceId surface, const TouchEvent& event) const;
@@ -184,6 +192,8 @@ private:
     bool savingShot_ = false;   // L'image n'est pas encore dans la galerie.
     RecorderState::Stage recorder_ = RecorderState::Stage::Idle;
     Time recordingSince_{};
+    Pauses pauses_;
+    int filmed_ = 0;  // Durée de la dernière vidéo, en secondes.
     bool updateAfterRecording_ = false;  // Installer tuerait l'appli, et la vidéo avec.
 
     // Les doigts posés sur Helix, un par fenêtre : plusieurs peuvent l'être à la fois.
@@ -201,6 +211,7 @@ private:
     HomeView home_;
     PanelView panel_;
     PanelDock dock_;
+    BannerView banner_;
     MenuView menu_;
     PickerView picker_;
     std::map<SurfaceId, CursorView> cursors_;

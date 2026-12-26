@@ -5,10 +5,19 @@ namespace helix::menu {
 std::vector<Row> CapturePage::rows(const UiState& state) {
     const Strings& t = state.strings;
     if (!state.canCapture) return {note(t(Text::CaptureNeedsNewerAndroid))};
-    return {toggle(t(Text::UseTool), state.config.tools.capture,
-                   [](Config& next, int on) { next.tools.capture = on != 0; }),
-            note(t(state.config.tools.capture ? Text::CaptureNote : Text::ToolNote)),
-            note(t(Text::ProtectedNote))};
+    const int quality = state.config.captureQuality;
+    const std::string percent = t.percent(quality);
+    std::vector<Row> rows{
+        toggle(t(Text::UseTool), state.config.tools.capture,
+               [](Config& next, int on) { next.tools.capture = on != 0; }),
+        slider(t(Text::Quality),
+               quality >= kLossless ? t(Text::LosslessValue, percent) : percent,
+               {kMinCaptureQuality, kLossless, 5}, quality,
+               [](Config& next, int value) { next.captureQuality = value; }),
+        note(t(Text::CaptureNote))};
+    if (!state.config.tools.capture) rows.push_back(note(t(Text::ToolNote)));
+    rows.push_back(note(t(Text::ProtectedNote)));
+    return rows;
 }
 
 std::vector<Row> RecorderPage::rows(const UiState& state) {

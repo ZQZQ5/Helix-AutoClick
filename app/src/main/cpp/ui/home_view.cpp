@@ -252,7 +252,9 @@ bool HomeView::draw(Canvas& canvas, const Metrics& metrics, const UiState& state
     canvas.clear(theme::kBackground);
 
     if (l.hero.w > 72 * l.u) drawHero(canvas, l);
-    drawLogo(canvas, l.logo);
+    // Comme dans le panneau : rouge tant qu'on filme, orange en pause.
+    drawLogo(canvas, l.logo, state.recorder.paused() ? theme::kAmber : theme::kRed,
+             state.recorder.filming() ? 1.f : 0.f);
     if (l.titleSize > 0) {
         text_.draw(canvas, kAppName, theme::strong(l.titleSize), l.title, theme::kText);
     }
