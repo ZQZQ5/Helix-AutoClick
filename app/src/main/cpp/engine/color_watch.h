@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <mutex>
+#include <optional>
 #include <vector>
 
 #include "core/config.h"
@@ -12,13 +13,18 @@
 
 namespace helix {
 
-// Ce qu'une capture montre à un curseur : une couleur, ou la meilleure ressemblance avec son image.
+// Ce qu'une capture montre à un curseur : une couleur, la meilleure ressemblance avec son image, si son
+// texte est là (1 ou 0), ou un nombre.
 struct ScreenSample {
     int cursorId = 0;
     std::uint32_t rgb = 0;
     float score = 0;  // De 0 à 1.
-    Point at{};       // Où cliquer sur cette image, en pixels d'écran.
+    Point at{};       // Où cliquer sur cette image ou ce texte, en pixels d'écran.
+    std::optional<double> number{};
 };
+
+// Seul endroit où se décide si une capture remplit une condition active.
+bool fits(const ScreenCondition& wanted, const ScreenSample& seen);
 
 // Écart maximal par composante, comparé à la tolérance.
 bool matches(std::uint32_t rgb, std::uint32_t wanted, int tolerancePercent);

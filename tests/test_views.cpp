@@ -13,6 +13,7 @@
 #include "ui/home_view.h"
 #include "ui/banner_view.h"
 #include "ui/crop_view.h"
+#include "ui/text_pick_view.h"
 #include "ui/panel_view.h"
 #include "ui/picker_view.h"
 #include "ui/theme.h"
@@ -29,6 +30,7 @@ constexpr float kFrame = 1.f / 60;
 struct Recorder final : Actions {
     std::vector<std::string> calls;
     Point moved{};
+    Piece piece{};
     ImagePick pick{};
     Config applied;
     Tools tools;  // Ceux de la vue : ce qui en diffère a été basculé.
@@ -73,7 +75,13 @@ struct Recorder final : Actions {
         calls.push_back(p ? "image" : "annuler");
         if (p) pick = *p;
     }
-    void testImage(int id) override { calls.push_back("testImage " + std::to_string(id)); }
+    void addTextCursor() override { calls.push_back("texte"); }
+    void chooseText(int id) override { calls.push_back("chooseText " + std::to_string(id)); }
+    void closeTextPicker(std::optional<Piece> pick) override {
+        calls.push_back(pick ? "lu " + pick->text : "annuler");
+        if (pick) piece = *pick;
+    }
+    void testWatch(int id) override { calls.push_back("testWatch " + std::to_string(id)); }
     void openMenu() override { calls.push_back("menu"); }
     void openToolMenu(Tool tool) override { calls.push_back(std::string("réglages ") + name(tool)); }
     void openCursorMenu(int id) override { calls.push_back("cursorMenu " + std::to_string(id)); }
@@ -759,16 +767,135 @@ TEST(aTapAlreadyFrames) {
         CHECK(f.drawn().pixels != plain.pixels);
         // Un trait minuscule reste une image assez grande pour être cherchée, et dans l'écran.
         f.drag({screen.size.w - 2, 3}, {screen.size.w - 2 - 12 * screen.density, 4});
-        // « Valider », à droite dans la barre du bas, aux cotes de CropView.
-        const float u = std::min({screen.density, screen.size.w / 332, screen.size.h / (2.2f * 122)});
-        const float bar = std::min(420 * u, screen.size.w - 32 * u);
-        const Point confirm{screen.size.w / 2 + bar / 4, screen.size.h - (48 + 14 + 23) * u};
+        const Point confirm = PickBar::layout(f.metrics(), false, std::nullopt).confirm.center();
         f.touch(TouchAction::Down, confirm);
         f.touch(TouchAction::Up, confirm);
         CHECK(f.actions.take().starts_with("image"));
         const Rect area = f.actions.pick.area;
         CHECK(area.w >= kMinPicture && area.h >= kMinPicture);
         CHECK(area.x >= 0 && area.y >= 0 && area.right() <= screen.size.w && area.bottom() <= screen.size.h);
+    }
+}
+
+TEST(touchingAText) {
+    const Screen phone{{1080, 2408}, 3, 1, {}};
+    Recorder actions;
+    TextEngine text{std::make_unique<testing::BlockText>()};
+    TextPickView view{text, actions};
+    const Metrics metrics{phone.size, phone.density, phone.fontScale};
+    Config config;
+    const auto drawn = [&] {
+        Image image(phone.size);
+        const Strings strings(config.language);
+        Canvas canvas = image.canvas();
+        view.draw(canvas, metrics, {true, false, false, true, config, strings});
+        return image;
+    };
+    const auto tap = [&](Point p) {
+        view.touch({TouchAction::Down, p, p}, metrics);
+        view.touch({TouchAction::Up, p, p}, metrics);
+    };
+    const Point cancel{300, 2408 - (48 + 14 + 23) * 3};
+    const Point confirm{780, 2408 - (48 + 14 + 23) * 3};
+    Layer frozen;
+    frozen.resize(1080, 2408);
+    view.open(std::move(frozen));
+    const Image reading = drawn();
+    tap(confirm);
+    CHECK_EQ(actions.take(), "");  // Rien n'est encore lu.
+    view.show({{"Or", {100, 300, 60, 40}, 0},
+               {"1", {180, 300, 20, 40}, 0},
+               {"250", {210, 300, 60, 40}, 0},
+               {"Acheter", {400, 900, 200, 60}, 1}},
+              metrics);
+    CHECK(drawn().pixels != reading.pixels);
+    tap(confirm);
+    CHECK_EQ(actions.take(), "");
+    tap({800, 1500});  // Loin de tout.
+    tap(confirm);
+    CHECK_EQ(actions.take(), "");
+
+    tap({500, 990});  // Juste sous le bouton : un doigt n'est pas précis.
+    tap(confirm);
+    CHECK_EQ(actions.take(), "lu Acheter");
+    CHECK(actions.piece.box == (Rect{400, 900, 200, 60}));
+    const Point number{230, 320};
+    tap(number);
+    tap(confirm);
+    CHECK_EQ(actions.take(), "lu Or 1 250");
+    tap(number);  // Un second appui n'en garde que le nombre, entier.
+    tap(confirm);
+    CHECK_EQ(actions.take(), "lu 1 250");
+    CHECK(actions.piece.box == (Rect{180, 300, 90, 40}));
+    tap(number);
+    tap(confirm);
+    CHECK_EQ(actions.take(), "lu Or 1 250");
+    view.touch({TouchAction::Down, {500, 930}, {500, 930}}, metrics);  // Un glissement ne choisit rien.
+    view.touch({TouchAction::Move, {500, 1400}, {500, 1400}}, metrics);
+    view.touch({TouchAction::Up, {500, 930}, {500, 930}}, metrics);
+    tap(confirm);
+    CHECK_EQ(actions.take(), "lu Or 1 250");
+    tap(cancel);
+    CHECK_EQ(actions.take(), "annuler");
+
+    // Écran sans texte, puis vue fermée : rien ne casse.
+    view.show({}, metrics);
+    drawn();
+    tap(confirm);
+    CHECK_EQ(actions.take(), "");
+    view.close();
+    drawn();
+    tap(cancel);
+    CHECK_EQ(actions.take(), "");
+}
+
+// Un bouton de jeu est souvent en bas de l'écran, là où se pose la barre.
+TEST(theBarMakesRoom) {
+    for (const Screen& screen : kScreens) {
+        const Metrics metrics{screen.size, screen.density, screen.fontScale};
+        const PickBar low = PickBar::layout(metrics, false, std::nullopt);
+        const PickBar high = PickBar::layout(metrics, true, std::nullopt);
+        CHECK(high.bar.bottom() < low.bar.y);  // Jamais les deux côtés à la fois.
+        CHECK(low.hit(low.move.center(), true) == PickBar::Button::Move);
+        CHECK(low.bar.contains(low.move.center()) && !low.confirm.contains(low.move.center()));
+        // Ce qui est choisi reste visible, quel que soit le côté voulu.
+        CHECK(PickBar::layout(metrics, false, low.bar).onTop);
+        CHECK(!PickBar::layout(metrics, true, high.bar).onTop);
+
+        Recorder actions;
+        TextEngine text{std::make_unique<testing::BlockText>()};
+        TextPickView view{text, actions};
+        const auto tap = [&](Point p) {
+            view.touch({TouchAction::Down, p, p}, metrics);
+            view.touch({TouchAction::Up, p, p}, metrics);
+        };
+        const auto open = [&](const Words& words) {
+            Layer frozen;
+            frozen.resize(static_cast<int>(screen.size.w), static_cast<int>(screen.size.h));
+            view.open(std::move(frozen));
+            view.show(words, metrics);
+        };
+        const Rect button = Rect::around(low.bar.center(), 40 * low.u, 16 * low.u);
+        const Rect title = Rect::around(high.bar.center(), 40 * low.u, 16 * low.u);
+        open({{"Acheter", button, 0}});  // Elle s'est mise en haut d'elle-même.
+        tap(button.center());
+        tap(high.confirm.center());
+        CHECK_EQ(actions.take(), "lu Acheter");
+        open({{"Titre", title, 0}, {"Acheter", button, 1}});  // Aux deux endroits : la flèche.
+        tap(low.move.center());
+        tap(button.center());
+        tap(high.confirm.center());
+        CHECK_EQ(actions.take(), "lu Acheter");
+
+        CropFixture f(screen);  // De même pour entourer une image.
+        f.touch(TouchAction::Down, low.move.center());
+        f.touch(TouchAction::Up, low.move.center());
+        f.touch(TouchAction::Down, button.center());
+        f.touch(TouchAction::Up, button.center());
+        f.touch(TouchAction::Down, high.confirm.center());
+        f.touch(TouchAction::Up, high.confirm.center());
+        CHECK_EQ(f.actions.take(), "image");
+        CHECK(f.actions.pick.area.contains(button.center()));
     }
 }
 

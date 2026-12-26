@@ -14,10 +14,11 @@ inline const std::vector<Unit> kAllUnits{Unit::Milliseconds, Unit::Seconds, Unit
 struct NumberSpec {
     Text title;
     Text hint;                // Sous la valeur : ce que veut dire 0, ou une précision.
-    std::vector<Unit> units;  // Vide : un nombre de clics, rangé tel quel dans Duration::ms.
+    std::vector<Unit> units;  // Vide : un nombre entier, rangé tel quel dans Duration::ms.
     Duration value;
     std::int64_t max = kMaxDurationMs;
     std::function<void(Config&, Duration)> store;
+    bool countsClicks = true;  // Sans unité : écrire « clics » après ce nombre.
 };
 
 // Une ligne qui montre `shown` et ouvre le clavier.
@@ -70,6 +71,7 @@ private:
 
     // Une durée est en millisecondes entières : pas de décimales dans cette unité.
     bool allowsDecimals() const { return !spec_.units.empty() && unit_ != Unit::Milliseconds; }
+    std::size_t maxDigits() const;
     void typeDigit(int digit);
     void typeSeparator(char separator);
     void erase();

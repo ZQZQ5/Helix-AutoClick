@@ -19,7 +19,12 @@ std::string summary(const Cursor& cursor, const UiState& state) {
         return t(active ? Text::SummaryAfter : Text::SummaryLeaderOff, std::to_string(leader));
     }
     if (cursor.watch.active()) {
-        return t(cursor.watch.seeksImage() ? Text::SummaryImage : Text::SummaryColor);
+        switch (cursor.watch.target) {
+            case Target::Color: return t(Text::SummaryColor);
+            case Target::Image: return t(Text::SummaryImage);
+            case Target::Text: break;
+        }
+        return t(cursor.watch.readsNumber ? Text::SummaryNumber : Text::SummaryText);
     }
     const Timing& timing = config.timingOf(cursor);
     return t.wait(timing.interval, timing.intervalSpread);
@@ -51,14 +56,15 @@ void ClickerPage::addCursors(std::vector<Row>& rows, const UiState& state) {
     const Strings& t = state.strings;
     rows.push_back(section(t(Text::Cursors)));
     for (const Cursor& cursor : config.cursors) rows.push_back(cursorRow(cursor, state));
-    Row add = button(t(Text::AddCursor), [this] { actions_.addCursor(); });
-    add.enabled = config.cursors.size() < kMaxCursors;
-    rows.push_back(std::move(add));
-    if (state.canCapture) {
-        Row image = button(t(Text::AddImage), [this] { actions_.addImageCursor(); });
-        image.enabled = config.cursors.size() < kMaxCursors;
-        rows.push_back(std::move(image));
-    }
+    const auto add = [&](Text label, Action action) {
+        Row row = button(t(label), std::move(action));
+        row.enabled = config.cursors.size() < kMaxCursors;
+        rows.push_back(std::move(row));
+    };
+    add(Text::AddCursor, [this] { actions_.addCursor(); });
+    if (!state.canCapture) return;
+    add(Text::AddImage, [this] { actions_.addImageCursor(); });
+    add(Text::AddText, [this] { actions_.addTextCursor(); });
 }
 
 void ClickerPage::addYourFinger(std::vector<Row>& rows, const UiState& state) {

@@ -197,10 +197,12 @@ void NumberPage::draw(const Painter& painter, Rect area, int pressed, const UiSt
 void NumberPage::drawValue(const Painter& painter, Rect box, const UiState& state) const {
     TextEngine& text = painter.text;
     const std::string number = input_.empty() ? "0" : input_;
-    const std::string suffix = spec_.units.empty() ? state.strings(Text::Clicks) : unitLabel(unit_);
+    const std::string suffix = !spec_.units.empty() ? unitLabel(unit_)
+                               : spec_.countsClicks ? std::string(state.strings(Text::Clicks))
+                                                    : std::string();
     const TextStyle small = theme::body(18 * painter.su);
-    const float gap = 9 * painter.u;
-    const float suffixW = text.mask(suffix, small).advance;
+    const float gap = suffix.empty() ? 0 : 9 * painter.u;
+    const float suffixW = suffix.empty() ? 0 : text.mask(suffix, small).advance;
 
     TextStyle big = theme::display(38 * painter.su);
     const float room = box.w - gap - suffixW;
@@ -210,7 +212,9 @@ void NumberPage::drawValue(const Painter& painter, Rect box, const UiState& stat
     const float x = box.center().x - (numberW + gap + suffixW) / 2;
     const float base = box.center().y + 0.342f * big.size;
     text.draw(painter.canvas, number, big, {x, base}, replace_ ? theme::kBlueHigh : theme::kText);
-    text.draw(painter.canvas, suffix, small, {x + numberW + gap, base}, theme::kTextDim);
+    if (!suffix.empty()) {
+        text.draw(painter.canvas, suffix, small, {x + numberW + gap, base}, theme::kTextDim);
+    }
 }
 
 void NumberPage::drawKey(const Painter& painter, const Body::Zone& zone, bool pressed,
@@ -264,11 +268,15 @@ void NumberPage::typeSeparator(char separator) {
     input_ += separator;
 }
 
+std::size_t NumberPage::maxDigits() const {
+    return spec_.units.empty() ? std::to_string(spec_.max).size() : kMaxDigits;
+}
+
 void NumberPage::typeDigit(int digit) {
     if (replace_ || input_ == "0") input_.clear();
     replace_ = false;
     const auto separator = input_.find_first_not_of("0123456789");
-    const bool full = separator == std::string::npos ? input_.size() >= kMaxDigits
+    const bool full = separator == std::string::npos ? input_.size() >= maxDigits()
                                                      : input_.size() - separator > kMaxDecimals;
     if (!full) input_ += static_cast<char>('0' + digit);
 }

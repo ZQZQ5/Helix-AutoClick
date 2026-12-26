@@ -50,6 +50,16 @@ std::string Strings::percent(int value) const {
     return std::to_string(value) + (language_ == Language::French ? " %" : "%");
 }
 
+std::string Strings::count(std::int64_t value) const {
+    std::string digits = std::to_string(value);
+    const std::size_t first = value < 0 ? 1 : 0;
+    for (std::size_t i = digits.size(); i > first + 3;) {
+        i -= 3;
+        digits.insert(i, language_ == Language::French ? "\u00A0" : ",");
+    }
+    return digits;
+}
+
 std::string Strings::clickRate(std::int64_t intervalMs) const {
     const bool french = language_ == Language::French;
     if (intervalMs <= 0) return french ? "vitesse max" : "max speed";

@@ -27,6 +27,19 @@ bool matches(std::uint32_t rgb, std::uint32_t wanted, int tolerancePercent) {
     return gap * 100 <= tolerancePercent * 255;
 }
 
+bool fits(const ScreenCondition& wanted, const ScreenSample& seen) {
+    const bool is = wanted.rule == ScreenRule::Is;
+    switch (wanted.target) {
+        case Target::Color: return matches(seen.rgb, wanted.rgb, wanted.tolerance) == is;
+        case Target::Image: return (seen.score * 100 >= static_cast<float>(wanted.likeness)) == is;
+        case Target::Text: break;
+    }
+    if (!wanted.readsNumber) return (seen.score > 0.5f) == is;
+    if (!seen.number) return false;  // Illisible : ne rien faire, dans un sens comme dans l'autre.
+    const auto limit = static_cast<double>(wanted.limit);
+    return is ? *seen.number >= limit : *seen.number <= limit;
+}
+
 std::uint32_t colorAt(const ScreenImage& image, Point at) {
     if (!image.readable()) return 0;
     const int cx = pixelIndex(at.x, image.width);

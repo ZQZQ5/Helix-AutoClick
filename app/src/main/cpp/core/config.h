@@ -87,8 +87,9 @@ struct Recording {
 enum class Target {
     Color = 0,  // Une couleur, sous le curseur.
     Image = 1,  // Une image, où qu'elle soit : le clic se fait dessus.
+    Text = 2,   // Un texte, de même ; ou un nombre, lu toujours au même endroit.
 };
-inline constexpr Target kLastTarget = Target::Image;
+inline constexpr Target kLastTarget = Target::Text;
 
 // Condition sur ce que montre l'écran.
 struct ScreenCondition {
@@ -114,10 +115,25 @@ struct ScreenCondition {
     int likeness = 90;    // Ressemblance demandée, en pourcent.
     Point clickAt{0.5f, 0.5f};  // Où cliquer sur l'image, en fraction de sa taille.
 
+    std::string text;          // Le texte choisi, tel qu'il a été lu ; vide = pas encore choisi.
+    // Comparer son nombre plutôt que le chercher : au moins `limit` si la règle est Is, au plus sinon.
+    // Le clic reste alors sous le curseur.
+    bool readsNumber = false;
+    std::int64_t limit = 0;
+    Rect zone{};               // Où ce texte se trouvait, en fraction de l'écran.
+
     bool active() const { return rule != ScreenRule::Off; }
     bool seeksImage() const { return active() && target == Target::Image; }
-    // Le clic suit l'image. Attendre qu'elle parte laisse le clic sous le curseur.
-    bool clicksOnImage() const { return seeksImage() && rule == ScreenRule::Is; }
+    bool seeksText() const { return active() && target == Target::Text; }
+    // Le clic suit l'image ou le texte. Attendre qu'ils partent laisse le clic sous le curseur.
+    bool clicksOnTarget() const {
+        return rule == ScreenRule::Is && (seeksImage() || (seeksText() && !readsNumber));
+    }
+    // Un relevé de l'écran fait pour l'une vaut encore pour l'autre.
+    bool seeksSameAs(const ScreenCondition& other) const {
+        return target == other.target && image == other.image && clickAt == other.clickAt &&
+               text == other.text && readsNumber == other.readsNumber && zone == other.zone;
+    }
     void choose(std::uint32_t color) {
         rgb = color;
         chosen = true;
@@ -200,6 +216,7 @@ inline constexpr int kMinOpacity = 20;
 inline constexpr std::int64_t kMaxPressMs = 60'000;  // Limite d'Android pour un geste.
 inline constexpr std::int64_t kMinSwipeMs = 20;  // En dessous, les applis voient un appui.
 inline constexpr std::int64_t kMaxClickLimit = 999'999;
+inline constexpr std::int64_t kMaxNumber = 999'999'999'999;  // Lu à l'écran.
 
 inline constexpr std::size_t kMaxGeneralConfigs = 9;
 inline constexpr std::size_t kMaxAppConfigs = 60;

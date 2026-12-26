@@ -25,6 +25,7 @@ add_library(helix_core STATIC
     core/duration.cpp
     core/pauses.cpp
     core/picture.cpp
+    core/screen_text.cpp
     core/update_flow.cpp
     core/version.cpp
     core/video_plan.cpp
@@ -37,6 +38,7 @@ add_library(helix_core STATIC
     engine/planner.cpp
     engine/planner_direct.cpp
     engine/swipe_path.cpp
+    engine/text_watch.cpp
     gfx/canvas.cpp
     gfx/text.cpp
     i18n/strings.cpp
@@ -49,8 +51,10 @@ add_library(helix_core STATIC
     ui/logo.cpp
     ui/painter.cpp
     ui/panel_view.cpp
+    ui/pick_bar.cpp
     ui/picker_view.cpp
     ui/scroller.cpp
+    ui/text_pick_view.cpp
     ui/tool_grid.cpp
     ui/trajectory.cpp
     ui/update_dialog.cpp

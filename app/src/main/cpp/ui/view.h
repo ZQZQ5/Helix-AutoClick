@@ -6,6 +6,7 @@
 #include "core/config.h"
 #include "core/geometry.h"
 #include "core/picture.h"
+#include "core/screen_text.h"
 #include "core/update_flow.h"
 #include "gfx/text.h"
 #include "i18n/strings.h"
@@ -131,7 +132,12 @@ public:
     virtual void addImageCursor() = 0;
     virtual void chooseImage(int id) = 0;  // L'image d'un curseur, à entourer sur l'écran figé.
     virtual void closeImagePicker(std::optional<ImagePick> pick) = 0;  // Vide : annulé.
-    virtual void testImage(int id) = 0;  // Cherche tout de suite son image, et dit si elle y est.
+    // De même pour un texte.
+    virtual void addTextCursor() = 0;
+    virtual void chooseText(int id) = 0;
+    virtual void closeTextPicker(std::optional<Piece> pick) = 0;  // Vide : annulé.
+    // Cherche tout de suite l'image ou le texte de ce curseur, et dit s'il y est.
+    virtual void testWatch(int id) = 0;
 
     // Capture et vidéo
     virtual void takeScreenshot() = 0;

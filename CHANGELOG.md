@@ -1,5 +1,21 @@
 # Journal des modifications
 
+## 0.0.14 — 26 décembre 2026
+
+### Nouveau
+- **Cliquer sur un texte** : dans la page Autoclick, touchez ce bouton. L'écran se fige, touchez le texte
+  voulu, validez. Helix le cherche ensuite sur tout l'écran et clique dessus, même s'il s'est déplacé.
+- **Attendre un nombre** : si vous choisissez un nombre, Helix clique « à partir de » la valeur voulue, ou
+  « jusqu'à » elle. Il comprend « 1 250 », « 1.2K » ou « 3,5M ».
+- **Tester maintenant** dit si le texte est là, ou quel nombre est lu.
+- En entourant une image ou en choisissant un texte, une flèche déplace la barre qui cache le bas de
+  l'écran.
+
+### Changé
+- Helix demande maintenant un téléphone 64 bits.
+- Le texte est lu sur votre téléphone par un outil de Google. Il envoie à Google des statistiques
+  d'utilisation, jamais votre écran ni le texte. Sans curseur réglé sur un texte, il ne démarre pas.
+
 ## 0.0.13 — 26 décembre 2026
 
 ### Nouveau

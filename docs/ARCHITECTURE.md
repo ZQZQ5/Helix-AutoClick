@@ -177,8 +177,8 @@ touchable. Elle s'efface pendant une capture, et tant qu'un curseur en marche li
 
 ## Recherche d'image
 
-- `ScreenCondition` dit ce qu'un curseur attend à l'écran : une couleur (`ColorWatch`) ou une image
-  (`ImageWatch`). Les deux rendent un `ScreenSample` ; `Planner::screenAllows()` en décide, et
+- `ScreenCondition` dit ce qu'un curseur attend à l'écran : une couleur (`ColorWatch`), une image
+  (`ImageWatch`) ou un texte (`TextWatch`). Tous rendent un `ScreenSample` ; `Planner::screenAllows()` en décide, et
   `Planner::spotOf()` dit où cliquer.
 - `engine/image_search` compare d'abord l'écran et l'image réduits, à la clarté seule et partout, puis
   examine les meilleurs endroits en couleur, de plus en plus près. Même taille seulement. `tests/test_image`
@@ -191,3 +191,20 @@ touchable. Elle s'efface pendant une capture, et tant qu'un curseur en marche li
   des réglages, sous un numéro qui ne resservira pas, et supprime celles dont plus rien ne se sert.
 - Pendant la recherche, les curseurs s'effacent : ils couvriraient ce qu'on cherche. Un endroit sous le
   panneau n'est jamais cliqué.
+
+## Lecture de texte
+
+- La lecture elle-même vient de ML Kit, modèle compris dans l'APK. Il ne s'appelle qu'en Java :
+  `TextReader` rend des mots et leurs places, et rien d'autre. Tout le reste est en C++ : `core/screen_text`
+  retrouve un texte et comprend un nombre, `engine/text_watch` dit quoi lire et rend un `ScreenSample`.
+- `essence()` retire d'un texte ce qu'une lecture confond d'une fois sur l'autre. Pas de ressemblance
+  réglable : « Vendre » ne doit jamais passer pour « Rendre », ni « Niveau 2 » pour « Niveau 3 ».
+- Un nombre est lu toujours au même endroit, et seule cette partie de l'écran est lue : bien plus rapide.
+  Illisible, il ne déclenche jamais de clic, ni dans un sens ni dans l'autre.
+- `ui/text_pick_view` montre l'écran figé dès la capture ; les textes arrivent ensuite, par
+  `App::pickRead()`.
+- ML Kit envoie à Google des statistiques d'utilisation. Il ne se met donc en route qu'à la première
+  lecture : son démarrage automatique est retiré du manifeste. Tout changement ici doit rester vrai dans
+  `service_description`, le README et `Text::ReaderNote`.
+- Une seule architecture est livrée, et les bibliothèques sont compressées : l'APK reste léger. R8 retire
+  le code inutile de ML Kit ; `proguard-rules.pro` garde les classes que le C++ appelle par leur nom.

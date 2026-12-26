@@ -40,6 +40,7 @@ struct Rect {
     Rect inset(float d) const { return {x + d, y + d, w - 2 * d, h - 2 * d}; }
 
     static Rect around(Point c, float w, float h) { return {c.x - w / 2, c.y - h / 2, w, h}; }
+    friend bool operator==(const Rect&, const Rect&) = default;
 };
 
 struct Insets {

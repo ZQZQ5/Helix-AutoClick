@@ -140,7 +140,9 @@ public:
     void watchScreen(bool on) override {
         call(gMethods.watchScreen, static_cast<jboolean>(on));
     }
-    void captureForPick() override { call(gMethods.captureForPick); }
+    void captureForPick(bool withText) override {
+        call(gMethods.captureForPick, static_cast<jboolean>(withText));
+    }
     void takeScreenshot(int quality) override {
         call(gMethods.takeScreenshot, static_cast<jint>(quality));
     }
@@ -312,6 +314,51 @@ void pickCaptured(JNIEnv* env, jclass, jobject bitmap) {
     gApp->pickCaptured(locked.isRgba() ? &image : nullptr);
 }
 
+// Cinq entiers par mot : sa ligne, puis gauche, haut, droite et bas, en pixels d'écran.
+Words toWords(JNIEnv* env, jobjectArray texts, jintArray places) {
+    constexpr std::size_t kFields = 5;
+    const auto count = static_cast<std::size_t>(env->GetArrayLength(texts));
+    std::vector<jint> at(count * kFields);
+    if (static_cast<std::size_t>(env->GetArrayLength(places)) < at.size()) return {};
+    env->GetIntArrayRegion(places, 0, static_cast<jsize>(at.size()), at.data());
+    Words words;
+    words.reserve(count);
+    for (std::size_t i = 0; i < count; ++i) {
+        const jvm::LocalRef text(
+            env, static_cast<jstring>(env->GetObjectArrayElement(texts, static_cast<jsize>(i))));
+        const jint* p = &at[i * kFields];
+        const auto x = static_cast<float>(p[1]), y = static_cast<float>(p[2]);
+        words.push_back({toString(env, text.get()),
+                         {x, y, static_cast<float>(p[3]) - x, static_cast<float>(p[4]) - y},
+                         p[0]});
+    }
+    return words;
+}
+
+jintArray textArea(JNIEnv* env, jclass, jint width, jint height) {
+    const std::optional<Rect> area =
+        gApp->textArea({static_cast<float>(width), static_cast<float>(height)});
+    if (!area) return nullptr;
+    const jint flat[] = {static_cast<jint>(area->x), static_cast<jint>(area->y),
+                         static_cast<jint>(area->w), static_cast<jint>(area->h)};
+    jintArray out = env->NewIntArray(4);
+    if (out) env->SetIntArrayRegion(out, 0, 4, flat);
+    return out;
+}
+
+void textRead(JNIEnv* env, jclass, jobjectArray texts, jintArray places, jint width, jint height,
+              jlong requestedAtNanos) {
+    const std::chrono::nanoseconds requestedAt{requestedAtNanos};
+    gApp->textRead(toWords(env, texts, places), {static_cast<float>(width), static_cast<float>(height)},
+                   App::Time{std::chrono::duration_cast<App::Time::duration>(requestedAt)});
+}
+
+void pickRead(JNIEnv* env, jclass, jobjectArray texts, jintArray places) {
+    if (texts == nullptr) return gApp->pickRead(nullptr);
+    const Words words = toWords(env, texts, places);
+    gApp->pickRead(&words);
+}
+
 void screenshotTaken(JNIEnv*, jclass) { gApp->screenshotTaken(); }
 
 void screenshotDone(JNIEnv*, jclass, jboolean saved) { gApp->screenshotDone(saved); }
@@ -418,6 +465,9 @@ extern "C" JNIEXPORT jint JNI_OnLoad(JavaVM* vm, void*) {
         native("userTouched", "()V", userTouched),
         native("watchCaptured", "(Landroid/graphics/Bitmap;J)V", watchCaptured),
         native("pickCaptured", "(Landroid/graphics/Bitmap;)V", pickCaptured),
+        native("textArea", "(II)[I", textArea),
+        native("textRead", "([Ljava/lang/String;[IIIJ)V", textRead),
+        native("pickRead", "([Ljava/lang/String;[I)V", pickRead),
         native("screenshotTaken", "()V", screenshotTaken),
         native("screenshotDone", "(Z)V", screenshotDone),
         native("writeImage", "(Landroid/hardware/HardwareBuffer;III)Z", writeScreen),
@@ -445,7 +495,7 @@ extern "C" JNIEXPORT jint JNI_OnLoad(JavaVM* vm, void*) {
     gMethods.syncWindows = env->GetStaticMethodID(gBridge, "syncWindows", "()V");
     gMethods.requestFrame = env->GetStaticMethodID(gBridge, "requestFrame", "(I)V");
     gMethods.watchScreen = env->GetStaticMethodID(gBridge, "watchScreen", "(Z)V");
-    gMethods.captureForPick = env->GetStaticMethodID(gBridge, "captureForPick", "()V");
+    gMethods.captureForPick = env->GetStaticMethodID(gBridge, "captureForPick", "(Z)V");
     gMethods.takeScreenshot = env->GetStaticMethodID(gBridge, "takeScreenshot", "(I)V");
     gMethods.startRecording = env->GetStaticMethodID(gBridge, "startRecording", "(I)V");
     gMethods.stopRecording = env->GetStaticMethodID(gBridge, "stopRecording", "()V");

@@ -21,13 +21,6 @@ Millis pressOf(const CursorPlan& plan) {
     return std::clamp(plan.interval / 2, Millis{1}, kMaxAutoPress);
 }
 
-bool fits(const ScreenCondition& wanted, const ScreenSample& seen) {
-    const bool there = wanted.target == Target::Image
-                           ? seen.score * 100 >= static_cast<float>(wanted.likeness)
-                           : matches(seen.rgb, wanted.rgb, wanted.tolerance);
-    return there == (wanted.rule == ScreenRule::Is);
-}
-
 bool isFollower(const CursorPlan& plan) { return plan.after != 0; }
 
 bool contains(const ClickPlan& plan, int id) {
@@ -68,8 +61,8 @@ bool Planner::screenAllows(const Progress& cursor, Time at) {
 }
 
 Point Planner::spotOf(const Progress& cursor) {
-    return cursor.plan.watch.clicksOnImage() && cursor.reading ? cursor.reading->seen.at
-                                                               : cursor.plan.at;
+    return cursor.plan.watch.clicksOnTarget() && cursor.reading ? cursor.reading->seen.at
+                                                                : cursor.plan.at;
 }
 
 // Un appui long demandé n'a pas d'équivalent en direct.
@@ -253,9 +246,7 @@ Planner::Progress Planner::added(const CursorPlan& plan, Time firstClick) {
 void Planner::adapt(Progress& cursor, const CursorPlan& plan, bool leaderPresent, Time now) {
     const CursorPlan previous = std::exchange(cursor.plan, plan);
     if (plan.inRounds() != previous.inRounds()) cursor.done = 0;  // Un autre décompte.
-    const bool otherTarget = plan.watch.target != previous.watch.target ||
-                             plan.watch.image != previous.watch.image ||
-                             !(plan.watch.clickAt == previous.watch.clickAt);
+    const bool otherTarget = !plan.watch.seeksSameAs(previous.watch);
     if (plan.at.x != previous.at.x || plan.at.y != previous.at.y || otherTarget) {
         cursor.reading.reset();
         cursor.movedAt = now;

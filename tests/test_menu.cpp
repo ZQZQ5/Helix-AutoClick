@@ -35,6 +35,8 @@ struct FakeActions final : testing::NoActions {
     int imagesAdded = 0;
     int chosen = 0;
     int tested = 0;
+    int textsAdded = 0;
+    int chosenText = 0;
     int closed = 0;
     int shown = 0;
     int searches = 0;
@@ -51,7 +53,9 @@ struct FakeActions final : testing::NoActions {
     void openColorPicker(int id) override { picked = id; }
     void addImageCursor() override { ++imagesAdded; }
     void chooseImage(int id) override { chosen = id; }
-    void testImage(int id) override { tested = id; }
+    void addTextCursor() override { ++textsAdded; }
+    void chooseText(int id) override { chosenText = id; }
+    void testWatch(int id) override { tested = id; }
     void closeMenu() override { ++closed; }
     void showUpdate() override { ++shown; }
     void searchUpdate() override { ++searches; }
@@ -961,7 +965,7 @@ TEST(looking_for_a_picture) {
             return placed.row.kind == Row::Kind::Picture;
         });
         CHECK(shown != rows.end() && shown->row.showsClick);
-        f.tap(Text::TestImage);
+        f.tap(Text::TestWatch);
         CHECK_EQ(f.actions.tested, 2);
         f.actions.chosen = 0;
         f.tap(Text::ChangeImage);
@@ -975,6 +979,50 @@ TEST(looking_for_a_picture) {
         CHECK(f.has(Text::ImageGoneNote));
         f.tapAt(f.layout().back.center());
         CHECK_EQ(f.row(Strings(language)(Text::CursorNumber, "2")).value, f.t(Text::SummaryImage));
+    }
+}
+
+TEST(looking_for_a_text) {
+    for (const Language language : kBoth) {
+        Fixture f(2, language);
+        f.tap(Text::AddText);
+        CHECK_EQ(f.actions.textsAdded, 1);
+
+        f.openCursor(2);
+        f.tap(Text::ColorRuleLabel, 1);
+        f.tap(Text::TargetLabel, 2);
+        CHECK(f.cursor(2).watch.seeksText());
+        CHECK(f.has(Text::NoTextYet) && f.has(Text::ReaderNote) && !f.has(Text::TestWatch));
+        f.tap(Text::ChooseText);
+        CHECK_EQ(f.actions.chosenText, 2);
+
+        f.cursor(2).watch.text = "Récupérer";
+        CHECK(!f.has(Text::NoTextYet) && f.has(Text::TextNote) && f.has(Text::ReaderNote));
+        CHECK(!f.has(Text::TextUse));  // Pas de nombre : rien à demander.
+        f.actions.chosenText = 0;
+        f.tap(Text::ChosenText);
+        CHECK_EQ(f.actions.chosenText, 2);
+        f.tap(Text::ColorRuleLabel, 2);
+        CHECK(f.has(Text::TextGoneNote));
+        f.tap(Text::ColorRuleLabel, 1);
+        f.tap(Text::TestWatch);
+        CHECK_EQ(f.actions.tested, 2);
+
+        f.cursor(2).watch.text = "Or : 1 250";
+        CHECK(!f.has(Text::NumberLimit));
+        f.tap(Text::TextUse, 1);
+        CHECK(f.cursor(2).watch.readsNumber);
+        CHECK(f.has(Text::NumberNote) && !f.has(Text::TextNote));
+        CHECK_EQ(f.row(f.t(Text::ColorRuleLabel)).options[1], f.t(Text::NumberFrom));
+        f.cursor(2).watch.limit = 1250;
+        CHECK_EQ(f.row(f.t(Text::NumberLimit)).value,
+                 language == Language::French ? "1\u00A0250" : "1,250");
+        f.tap(Text::NumberLimit);
+        f.type("1000000");
+        f.key(menu::NumberPage::kConfirm);
+        CHECK_EQ(f.cursor(2).watch.limit, 1'000'000);
+        f.tapAt(f.layout().back.center());
+        CHECK_EQ(f.row(Strings(language)(Text::CursorNumber, "2")).value, f.t(Text::SummaryNumber));
     }
 }
 
@@ -1396,10 +1444,20 @@ TEST(every_page_fits_every_screen) {
                 checkScreen(f, where + "façon de cliquer");
                 f.cursor(1).watch.target = Target::Image;
                 f.cursor(1).watch.image = 1;
-                f.reveal(f.t(Text::TestImage));
+                f.reveal(f.t(Text::TestWatch));
                 checkScreen(f, where + "image");
                 f.reveal(f.t(Text::Likeness));
                 checkScreen(f, where + "image, ressemblance");
+                f.cursor(1).watch.target = Target::Text;
+                f.reveal(f.t(Text::ChooseText));
+                checkScreen(f, where + "aucun texte");
+                f.cursor(1).watch.text = "Récupérer tout de suite 1 250 pièces d'or";
+                f.cursor(1).watch.readsNumber = true;
+                f.cursor(1).watch.limit = kMaxNumber;
+                f.reveal(f.t(Text::NumberLimit));
+                checkScreen(f, where + "nombre");
+                f.reveal(f.t(Text::TestWatch));
+                checkScreen(f, where + "nombre, essai");
                 f.tap(Text::CustomColor);
                 checkScreen(f, where + "teinte");
                 f.app = AppInfo{"com.jeu", "Un jeu au nom vraiment très long, comme il y en a"};

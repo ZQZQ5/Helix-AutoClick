@@ -93,6 +93,10 @@ Config richConfig() {
     cursor.watch.image = 7;
     cursor.watch.likeness = 83;
     cursor.watch.clickAt = {0.25f, 0.75f};
+    cursor.watch.text = "Récupérer = 1 250 [ok]";
+    cursor.watch.readsNumber = true;
+    cursor.watch.limit = 123'456'789'012;
+    cursor.watch.zone = {0.1f, 0.2f, 0.3f, 0.05f};
     config.nextImage = 9;
     cursor.method = ClickMethod::Direct;
     cursor.motion = Motion::Swipe;

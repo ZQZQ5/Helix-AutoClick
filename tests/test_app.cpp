@@ -62,7 +62,10 @@ public:
         }
         for (std::thread& answer : pending) answer.join();
     }
-    void captureForPick() override { ++picks; }
+    void captureForPick(bool withText) override {
+        ++picks;
+        textAsked = withText;
+    }
     void takeScreenshot(int quality) override { ++shots, shotQuality = quality; }
     void pauseRecording(bool on) override { pauses.push_back(on); }
     bool canRecordScreen() const override { return canRecord; }
@@ -85,6 +88,7 @@ public:
     std::atomic<int> directClicks{0};
     std::atomic<DirectResult> directResult{DirectResult::Clicked};
     int picks = 0;
+    bool textAsked = false;
     int shots = 0;
     int shotQuality = 0;
     std::vector<bool> pauses;
@@ -1166,7 +1170,7 @@ TEST(aCursorThatFollowsAPicture) {
     const Config saved = f.saved();
     CHECK_EQ(saved.cursors.size(), 2u);
     const Cursor& added = saved.cursors.back();
-    CHECK(added.watch.clicksOnImage() && added.watch.image == 1);
+    CHECK(added.watch.clicksOnTarget() && added.watch.image == 1);
     CHECK(length(onScreen(added, f.screen) - Point{550, 960}) < 2);
     CHECK(loadPicture(f.path + ".image1").has_value());
 
@@ -1198,6 +1202,96 @@ TEST(aCursorThatFollowsAPicture) {
     CHECK(saveConfig(without, f.path));
     f.launch();
     CHECK(!loadPicture(f.path + ".image1").has_value());
+}
+
+TEST(aCursorThatFollowsAText) {
+    Fixture f;
+    std::vector<std::uint32_t> pixels;
+    const ScreenImage image = solid(pixels, f.screen, 0x202428);
+    const Point confirm{780, f.screen.h - (48 + 14 + 23) * kDensity};
+    const auto add = [&](const Words& words, Point at) {
+        f.openClicker();
+        f.press(kMenuSurface, f.menuRow(Fixture::Page::Clicker, Text::AddText));
+        CHECK(f.platform->textAsked);
+        for (const WindowSpec& w : f.app->windows()) CHECK_EQ(w.opacity, 0);
+        f.app->pickCaptured(&image);
+        CHECK(f.window(kPickerSurface) != nullptr);  // L'écran figé s'affiche avant la fin de la lecture.
+        f.paint(kPickerSurface, f.screen);
+        f.app->pickRead(&words);
+        f.press(kPickerSurface, at);
+        f.press(kPickerSurface, confirm);
+        CHECK(f.window(kPickerSurface) == nullptr);
+    };
+    add({{"Récupérer", {400, 900, 300, 60}, 0}}, {500, 930});
+    Config saved = f.saved();
+    CHECK_EQ(saved.cursors.size(), 2u);
+    const ScreenCondition text = saved.cursors.back().watch;
+    CHECK(text.clicksOnTarget() && text.text == "Récupérer" && !text.readsNumber);
+    CHECK(length(onScreen(saved.cursors.back(), f.screen) - Point{550, 930}) < 2);
+
+    // Un nombre seul : le clic reste sous le curseur, qui n'est pas posé dessus.
+    f.press(kMenuSurface, {5, 5});
+    add({{"1", {700, 200, 20, 40}, 0}, {"250", {730, 200, 60, 40}, 0}}, {740, 220});
+    saved = f.saved();
+    CHECK_EQ(saved.cursors.size(), 3u);
+    const ScreenCondition number = saved.cursors.back().watch;
+    CHECK(number.readsNumber && number.limit == 1250 && !number.clicksOnTarget());
+    const Point under = onScreen(saved.cursors.back(), f.screen);
+    CHECK(length(under - Point{740, 220}) > 300);
+    CHECK(length(under - onScreen(saved.cursors.front(), f.screen)) > 60);  // Ni sur un autre curseur.
+
+    // En marche.
+    f.press(kMenuSurface, {5, 5});
+    f.redraw();
+    f.tapPanel(kRun);
+    CHECK(f.platform->watching);
+    for (const WindowSpec& w : f.cursorWindows()) CHECK_EQ(w.opacity, 0);
+    CHECK(f.app->textArea(f.screen) == (Rect{0, 0, f.screen.w, f.screen.h}));
+    std::this_thread::sleep_for(700ms);
+    const auto clicksAt = [&](Point wanted) {
+        int count = 0;
+        for (const Stroke& s : f.platform->strokes()) count += length(s.at - wanted) < 2 ? 1 : 0;
+        return count;
+    };
+    f.app->textRead({{"RECUPERER", {100, 1500, 300, 60}, 0}, {"999", {720, 200, 60, 40}, 1}}, f.screen,
+                    std::chrono::steady_clock::now());
+    std::this_thread::sleep_for(250ms);
+    CHECK_EQ(clicksAt({250, 1530}), 1);
+    CHECK_EQ(clicksAt(under), 0);
+    f.app->textRead({{"2.5K", {720, 200, 80, 40}, 0}}, f.screen, std::chrono::steady_clock::now());
+    std::this_thread::sleep_for(250ms);
+    CHECK_EQ(clicksAt({250, 1530}), 1);
+    CHECK_EQ(clicksAt(under), 1);
+    f.app->stopClicking();
+}
+
+TEST(aTextReadTooLateIsIgnored) {
+    Fixture f;
+    std::vector<std::uint32_t> pixels;
+    const ScreenImage image = solid(pixels, f.screen, 0x202428);
+    const Words words{{"Acheter", {400, 900, 300, 60}, 0}};
+    f.app->pickRead(&words);  // Personne n'attend rien.
+    f.openClicker();
+    f.press(kMenuSurface, f.menuRow(Fixture::Page::Clicker, Text::AddText));
+    f.app->pickRead(&words);  // Celui d'une demande abandonnée.
+    f.app->pickCaptured(&image);
+    f.paint(kPickerSurface, f.screen);
+    f.press(kPickerSurface, {300, f.screen.h - (48 + 14 + 23) * kDensity});  // Annulé pendant la lecture.
+    CHECK(f.window(kPickerSurface) == nullptr);
+    f.app->pickRead(&words);
+    f.app->pickRead(nullptr);
+    CHECK(f.window(kPickerSurface) == nullptr);
+    CHECK_EQ(f.saved().cursors.size(), 1u);
+
+    // Capture ratée, puis lecture ratée : le menu revient, ou la vue dit qu'il n'y a rien.
+    f.press(kMenuSurface, f.menuRow(Fixture::Page::Clicker, Text::AddText));
+    f.app->pickCaptured(nullptr);
+    CHECK(f.window(kPickerSurface) == nullptr);
+    f.press(kMenuSurface, f.menuRow(Fixture::Page::Clicker, Text::AddText));
+    f.app->pickCaptured(&image);
+    f.app->pickRead(nullptr);
+    f.paint(kPickerSurface, f.screen);
+    CHECK(f.window(kPickerSurface) != nullptr);
 }
 
 TEST(givingUpAPictureLeavesNothing) {

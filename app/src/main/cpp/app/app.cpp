@@ -60,6 +60,7 @@ App::App(std::unique_ptr<Platform> platform, std::unique_ptr<TextRasterizer> ras
                                  at);
               }),
       crop_(text_, *this),
+      textPick_(text_, *this),
       pictures_(configPath_),
       engine_(
           [this](const Gesture& gesture) {
@@ -150,8 +151,13 @@ void App::watchCaptured(const ScreenImage& image, Time requestedAt) {
     engine_.setSamples(samples, requestedAt);
 }
 
+void App::textRead(const Words& words, Size image, Time requestedAt) {
+    if (requestedAt < colorsValidFrom_.load()) return;
+    engine_.setSamples(texts_.sample(words, image), requestedAt);
+}
+
 void App::pickCaptured(const ScreenImage* image) {
-    if (picking_ == Picking::None || picking_ == Picking::InPicker || picking_ == Picking::InCrop) return;
+    if (!capturing() || shooting_) return;
     Cursor* cursor = config_.find(pickingFor_);
     // Une image d'une autre taille date d'avant une rotation : elle montrerait un autre endroit.
     const bool usable = image != nullptr && static_cast<float>(image->width) == screen_.w &&
@@ -161,6 +167,14 @@ void App::pickCaptured(const ScreenImage* image) {
         frozen.assign(image->pixels, image->width, image->height, image->stride);
         crop_.open(std::move(frozen));
         picking_ = Picking::InCrop;
+        refresh();
+        return;
+    }
+    if (usable && picking_ == Picking::OpeningText) {
+        Layer frozen;
+        frozen.assign(image->pixels, image->width, image->height, image->stride);
+        textPick_.open(std::move(frozen));
+        picking_ = Picking::InText;
         refresh();
         return;
     }
@@ -175,6 +189,11 @@ void App::pickCaptured(const ScreenImage* image) {
         frozen.assign(image->pixels, image->width, image->height, image->stride);
         picker_.open(std::move(frozen), at);
         picking_ = Picking::InPicker;
+        refresh();
+        return;
+    }
+    if (picking_ == Picking::Testing && cursor->watch.target == Target::Text) {
+        picking_ = Picking::TestingText;
         refresh();
         return;
     }
@@ -208,7 +227,7 @@ void App::screenshotDone(bool saved) {
     if (!savingShot_) return;
     shooting_ = savingShot_ = false;
     panel_.showCaptured(saved);
-    announce(saved, saved ? Text::CaptureSaved : Text::CaptureFailed,
+    announce(saved, strings_(saved ? Text::CaptureSaved : Text::CaptureFailed),
              strings_(saved ? Text::InAlbum : Text::NotSaved));
     platform_->hapticTick();
     refresh();
@@ -260,9 +279,9 @@ void App::stopRecording() {
     refresh();
 }
 
-void App::announce(bool good, Text title, std::string detail) {
+void App::announce(bool good, std::string title, std::string detail) {
     if (!serviceConnected_) return;  // Personne pour l'afficher.
-    banner_.show({good, strings_(title), std::move(detail)});
+    banner_.show({good, std::move(title), std::move(detail)});
 }
 
 // Vrai si la notif cacherait l'écran là où un curseur en marche le lit.
@@ -292,7 +311,7 @@ void App::recordingStopped(RecordingEnd end) {
     if (end != RecordingEnd::Cancelled) {
         const bool saved = end == RecordingEnd::Saved;
         panel_.showRecorded(saved);
-        announce(saved, saved ? Text::VideoSaved : Text::VideoFailed,
+        announce(saved, strings_(saved ? Text::VideoSaved : Text::VideoFailed),
                  saved ? strings_(Text::VideoInAlbum, clockTime(filmed_))
                        : std::string(strings_(Text::NotSaved)));
         platform_->hapticTick();
@@ -442,8 +461,9 @@ std::vector<WindowSpec> App::windows() const {
     std::vector<WindowSpec> all;
     if (!serviceConnected_ || screen_.w <= 0) return all;
     if (cursorsShown()) {
-        // Une image peut être n'importe où : aucun curseur ne doit la couvrir pendant qu'on la cherche.
-        const bool seeking = images_.active();
+        // Une image ou un texte peut être n'importe où : aucun curseur ne doit le couvrir pendant qu'on
+        // le cherche.
+        const bool seeking = images_.active() || texts_.active();
         if (pathsShown()) {
             const int opacity = engine_.running() && (seeking || pathsBlurColor()) ? 0 : 100;
             all.push_back({kPathSurface, {0, 0, screen_.w, screen_.h}, false, opacity});
@@ -485,7 +505,7 @@ std::vector<WindowSpec> App::windows() const {
             window.touchable = false;
         }
     }
-    if (picking_ == Picking::InPicker || picking_ == Picking::InCrop) {
+    if (choosing()) {
         all.push_back({kPickerSurface, {0, 0, screen_.w, screen_.h}, true, 100});
     }
     return all;
@@ -507,7 +527,9 @@ bool App::draw(SurfaceId surface, Canvas& canvas, float density, float fontScale
         }
         case kMenuSurface: return menu_.draw(canvas, metrics, state(), dt);
         case kPickerSurface:
-            if (picking_ == Picking::InCrop) {
+            if (picking_ == Picking::InText) {
+                textPick_.draw(canvas, metrics, state());
+            } else if (picking_ == Picking::InCrop) {
                 crop_.draw(canvas, metrics, state());
             } else {
                 picker_.draw(canvas, metrics, state());
@@ -561,7 +583,9 @@ void App::touch(SurfaceId surface, TouchEvent event) {
         case kHomeSurface: home_.touch(event, metrics, state()); break;
         case kMenuSurface: menu_.touch(event, metrics, state()); break;
         case kPickerSurface:
-            if (picking_ == Picking::InCrop) {
+            if (picking_ == Picking::InText) {
+                textPick_.touch(event, metrics);
+            } else if (picking_ == Picking::InCrop) {
                 crop_.touch(event, metrics);
             } else {
                 picker_.touch(event, metrics);
@@ -637,10 +661,14 @@ void App::dropPanel() {
 
 // --- Curseurs ---------------------------------------------------------------------------------
 
+Point App::freeSpotInFraction() const {
+    const Point spot = freeSpot(screen_, kCursorSpacing * density_, cursorPoints(), dock_.bounds());
+    return {spot.x / screen_.w, spot.y / screen_.h};
+}
+
 void App::addCursor() {
     if (screen_.w <= 0) return;
-    const Point spot = freeSpot(screen_, kCursorSpacing * density_, cursorPoints(), dock_.bounds());
-    if (config_.addCursor({spot.x / screen_.w, spot.y / screen_.h}) == nullptr) return;
+    if (config_.addCursor(freeSpotInFraction()) == nullptr) return;
     platform_->hapticTick();
     configChanged(true);
 }
@@ -730,11 +758,89 @@ void App::closeImagePicker(std::optional<ImagePick> pick) {
         if (create) menu_.openCursor(cursor->id);  // Pour la tester ou l'ajuster.
     }
     stopPicking();
-    if (pick && !image) announce(false, Text::CaptureFailed, strings_(Text::NotSaved));
+    if (pick && !image) announce(false, strings_(Text::CaptureFailed), strings_(Text::NotSaved));
     configChanged(true);
 }
 
-void App::testImage(int id) {
+// --- Texte à l'écran ---------------------------------------------------------------------------
+
+void App::addTextCursor() {
+    platform_->hapticTick();
+    startPicking(Picking::OpeningText, kNewCursor);
+}
+
+void App::chooseText(int id) {
+    platform_->hapticTick();
+    startPicking(Picking::OpeningText, id);
+}
+
+void App::closeTextPicker(std::optional<Piece> pick) {
+    const bool create = pickingFor_ == kNewCursor;
+    Cursor* cursor = nullptr;
+    if (pick) cursor = create ? config_.addCursor(freeSpotInFraction()) : config_.find(pickingFor_);
+    if (cursor != nullptr) {
+        ScreenCondition& watch = cursor->watch;
+        if (!watch.active()) watch.rule = ScreenRule::Is;
+        watch.target = Target::Text;
+        watch.text = pick->text;
+        watch.zone = {pick->box.x / screen_.w, pick->box.y / screen_.h, pick->box.w / screen_.w,
+                      pick->box.h / screen_.h};
+        // Un compteur va changer : le chercher tel quel ne servirait à rien.
+        const std::vector<Number> numbers = numbersIn(pick->text);
+        watch.readsNumber = !numbers.empty() && (isCounter(pick->text) || watch.readsNumber);
+        if (watch.readsNumber) {
+            watch.limit = static_cast<std::int64_t>(
+                std::clamp(numbers[0].value, 0.0, static_cast<double>(kMaxNumber)));
+        } else {
+            const Point at = pick->box.center();
+            cursor->moveStart({at.x / screen_.w, at.y / screen_.h});
+        }
+        platform_->hapticTick();
+        if (create) menu_.openCursor(cursor->id);  // Pour le tester ou l'ajuster.
+    }
+    stopPicking();
+    configChanged(true);
+}
+
+void App::pickRead(const Words* words) {
+    if (picking_ == Picking::InText) {
+        textPick_.show(words ? *words : Words{}, {screen_, density_, 1});
+        refresh();
+    } else if (picking_ == Picking::TestingText) {
+        if (const Cursor* cursor = config_.find(pickingFor_)) {
+            tellWhatIsRead(*cursor, words ? *words : Words{});
+        }
+        stopPicking();
+        refresh();
+    }
+}
+
+void App::tellWhatIsRead(const Cursor& cursor, const Words& words) {
+    const ScreenCondition& watch = cursor.watch;
+    if (!watch.readsNumber) {
+        const bool found = findText(words, watch.text).has_value();
+        announce(found, strings_(found ? Text::TextFound : Text::TextMissing),
+                 strings_(Text::Quoted, watch.text));
+    } else {
+        const Rect zone{watch.zone.x * screen_.w, watch.zone.y * screen_.h, watch.zone.w * screen_.w,
+                        watch.zone.h * screen_.h};
+        const std::optional<double> number = numberAt(words, zone);
+        if (number) {
+            ScreenSample seen;
+            seen.number = number;
+            const bool clicks = fits(watch, seen);
+            announce(clicks, strings_(Text::NumberRead, strings_.count(std::llround(*number))),
+                     strings_(clicks ? Text::WouldClick : Text::WouldNotClick));
+        } else {
+            announce(false, strings_(Text::NumberMissing), strings_(Text::NumberMissingHint));
+        }
+    }
+    platform_->hapticTick();
+}
+
+// --- Essai -------------------------------------------------------------------------------------
+
+void App::testWatch(int id) {
     platform_->hapticTick();
     startPicking(Picking::Testing, id);
 }
@@ -748,18 +854,20 @@ void App::tellIfFound(const Cursor& cursor, const ScreenImage& image) {
     }
     const int likeness = match ? static_cast<int>(match->score * 100) : 0;
     const bool found = match && likeness >= cursor.watch.likeness;
-    announce(found, found ? Text::ImageFound : Text::ImageMissing,
+    announce(found, strings_(found ? Text::ImageFound : Text::ImageMissing),
              strings_(found ? Text::ImageLikeness : Text::ImageBest, strings_.percent(likeness)));
     platform_->hapticTick();
 }
 
 void App::startPicking(Picking how, int id) {
     if (picking_ != Picking::None || shooting_ || !platform_->canCaptureScreen()) return;
-    if (screen_.w <= 0 || (id != kNewCursor && config_.find(id) == nullptr)) return;
+    const Cursor* cursor = config_.find(id);
+    if (screen_.w <= 0 || (id != kNewCursor && cursor == nullptr)) return;
     picking_ = how;
     pickingFor_ = id;
     refresh();
-    platform_->captureForPick();
+    platform_->captureForPick(how == Picking::OpeningText ||
+                              (how == Picking::Testing && cursor->watch.target == Target::Text));
 }
 
 void App::stopPicking() {
@@ -767,11 +875,14 @@ void App::stopPicking() {
     pickingFor_ = 0;
     picker_.close();
     crop_.close();
+    textPick_.close();
 }
 
 void App::pickMissingColor() {
     for (const Cursor& cursor : config_.cursors) {
-        if (!cursor.watch.active() || cursor.watch.seeksImage() || cursor.watch.chosen) continue;
+        if (!cursor.watch.active() || cursor.watch.target != Target::Color || cursor.watch.chosen) {
+            continue;
+        }
         startPicking(Picking::Automatic, cursor.id);
         return;
     }
@@ -941,8 +1052,9 @@ ClickPlan App::plan() const {
     ClickPlan plan = makePlan(config_, screen_);
     if (overlayShown()) {
         std::erase_if(plan, [panel = dock_.bounds()](const CursorPlan& cursor) {
-            // Celui qui suit une image clique ailleurs que sous lui : ImageWatch y veille.
-            return panel.contains(cursor.at) && !cursor.watch.clicksOnImage();
+            // Celui qui suit une image ou un texte clique ailleurs que sous lui : ImageWatch et
+            // TextWatch y veillent.
+            return panel.contains(cursor.at) && !cursor.watch.clicksOnTarget();
         });
     }
     return plan;
@@ -960,6 +1072,7 @@ void App::updatePlan() {
     colors_.setPlan(next, screen_);
     images_.setPlan(next, screen_, overlayShown() ? dock_.bounds() : Rect{},
                     [this](int id) { return pictures_.find(id); });
+    texts_.setPlan(next, screen_, overlayShown() ? dock_.bounds() : Rect{});
     engine_.update(std::move(next));
     updateWatch();
 }

@@ -17,8 +17,8 @@ import android.view.Display;
 import java.io.IOException;
 
 /**
- * Captures d'écran, une à la fois, au rythme qu'Android accepte : pour les conditions de couleur, et
- * pour la galerie. Android n'a pas d'autre porte pour lire l'écran d'une autre appli : même en C++,
+ * Captures d'écran, une à la fois, au rythme qu'Android accepte : pour ce que les curseurs attendent à
+ * l'écran, et pour la galerie. Android n'a pas d'autre porte pour lire l'écran d'une autre appli : même en C++,
  * une appli n'accède pas à la mémoire de l'affichage.
  * Créée seulement à partir d'Android 11 : avant, les classes qu'elle utilise n'existent pas.
  */
@@ -41,6 +41,7 @@ final class ScreenCapture {
     private final HandlerThread thread = new HandlerThread("helix-captures");
     private final Handler handler;
     private final Runnable request = this::request;
+    private final TextReader reader;  // Touché par le seul thread des captures.
     private volatile boolean watching;
     private volatile int saveQuality = NativeBridge.LOSSLESS;
 
@@ -51,13 +52,17 @@ final class ScreenCapture {
     private long wantedFrom;
     private boolean stopped;
 
-    /** WATCH : couleurs surveillées ; PICK : la pipette ; SAVE : une image pour la galerie. */
-    private enum Purpose { WATCH, PICK, SAVE }
+    /**
+     * WATCH : ce que les curseurs surveillent ; PICK : pour y choisir une couleur ou une image ;
+     * PICK_TEXT : de même, avec son texte ; SAVE : une image pour la galerie.
+     */
+    private enum Purpose { WATCH, PICK, PICK_TEXT, SAVE }
 
     ScreenCapture(AccessibilityService service) {
         this.service = service;
         thread.start();
         handler = new Handler(thread.getLooper());
+        reader = new TextReader(service, handler);
     }
 
     /** Tout thread. Captures répétées vers NativeBridge.watchCaptured(). */
@@ -67,9 +72,12 @@ final class ScreenCapture {
         if (starting) handler.post(this::schedule);
     }
 
-    /** Tout thread. Une capture, sans Helix dessus. Rappelle toujours pickCaptured(). */
-    void pick() {
-        ask(Purpose.PICK);
+    /**
+     * Tout thread. Une capture, sans Helix dessus. Rappelle toujours pickCaptured() ; si elle a
+     * réussi et que withText est vrai, rappelle ensuite pickRead().
+     */
+    void pick(boolean withText) {
+        ask(withText ? Purpose.PICK_TEXT : Purpose.PICK);
     }
 
     /**
@@ -93,6 +101,7 @@ final class ScreenCapture {
         handler.post(() -> {
             stopped = true;
             answer(null);
+            reader.close();
             thread.quitSafely();
         });
     }
@@ -145,10 +154,23 @@ final class ScreenCapture {
             boolean retry = tooSoon && now < wantedFrom + ANSWER_TIMEOUT_MS;
             if (!retry && done.purpose == wanted) answer(image);
         } else if (image != null) {
-            if (watching) NativeBridge.watchCaptured(image, done.requestedAtNanos);
+            if (watching) {
+                NativeBridge.watchCaptured(image, done.requestedAtNanos);
+                readWatched(image, done.requestedAtNanos);
+            }
             image.recycle();
         }
         schedule();
+    }
+
+    /** Après les couleurs et les images : lire est plus long, et elles n'ont pas à l'attendre. */
+    private void readWatched(Bitmap image, long requestedAtNanos) {
+        int[] area = NativeBridge.textArea(image.getWidth(), image.getHeight());
+        if (area == null) return;
+        TextReader.Found found = reader.read(image, area);
+        if (found == null) return;
+        NativeBridge.textRead(found.words, found.places, image.getWidth(), image.getHeight(),
+                requestedAtNanos);
     }
 
     /** Répond à la demande en cours, s'il y en a une. image vaut null en cas d'échec. */
@@ -158,16 +180,20 @@ final class ScreenCapture {
         if (image == null) {
             main.post(() -> giveUp(purpose));
         } else {
-            main.post(() -> {
-                NativeBridge.pickCaptured(image);
-                image.recycle();
-            });
+            // L'image d'abord : la lecture prend un instant, et l'utilisateur voit déjà son écran.
+            main.post(() -> NativeBridge.pickCaptured(image));
+            if (purpose == Purpose.PICK_TEXT) {
+                TextReader.Found found = reader.read(image, null);
+                main.post(() -> NativeBridge.pickRead(found == null ? null : found.words,
+                        found == null ? null : found.places));
+            }
+            main.post(image::recycle);
         }
     }
 
     /** Thread principal. */
     private static void giveUp(Purpose purpose) {
-        if (purpose == Purpose.PICK) NativeBridge.pickCaptured(null);
+        if (purpose == Purpose.PICK || purpose == Purpose.PICK_TEXT) NativeBridge.pickCaptured(null);
         if (purpose == Purpose.SAVE) NativeBridge.screenshotDone(false);
     }
 

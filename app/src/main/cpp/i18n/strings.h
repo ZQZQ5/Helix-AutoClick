@@ -118,6 +118,7 @@ namespace helix {
     X(CursorNumber, "Curseur {}", "Cursor {}")                                                    \
     X(AddCursor, "Ajouter un curseur", "Add a cursor")                                            \
     X(AddImage, "Cliquer sur une image", "Click on a picture")                                    \
+    X(AddText, "Cliquer sur un texte", "Click on a text")                                         \
     /* Choisir une image sur l'écran figé */                                                      \
     X(CropTitle, "Entourez le bouton", "Frame the button")                                        \
     X(CropHint, "Glissez le doigt autour, ou touchez-le", "Drag around it, or tap it")            \
@@ -127,6 +128,22 @@ namespace helix {
     X(ImageMissing, "Image introuvable", "Picture not found")                                     \
     X(ImageLikeness, "Ressemblance : {}", "Likeness: {}")                                         \
     X(ImageBest, "Au mieux {} de ressemblance", "{} likeness at best")                            \
+    X(TextPickTitle, "Touchez un texte", "Tap a text")                                            \
+    X(TextPickHint, "Un bouton, un mot ou un nombre", "A button, a word or a number")             \
+    X(TextPickNarrow, "Retouchez pour ne garder qu'un mot", "Tap again to keep a single word")    \
+    X(TextPickDone, "Validez, ou touchez un autre texte", "Confirm, or tap another text")         \
+    X(TextReading, "Lecture de l'écran…", "Reading the screen…")                                  \
+    X(TextReadingHint, "Un instant", "One moment")                                                \
+    X(TextNone, "Aucun texte lisible", "No readable text")                                        \
+    X(TextNoneHint, "Essayez plutôt « Cliquer sur une image »", "Try “Click on a picture” instead") \
+    X(TextFound, "Texte trouvé", "Text found")                                                    \
+    X(TextMissing, "Texte introuvable", "Text not found")                                         \
+    X(NumberRead, "Nombre lu : {}", "Number read: {}")                                            \
+    X(NumberMissing, "Aucun nombre lu", "No number read")                                         \
+    X(NumberMissingHint, "Il n'est plus à cet endroit", "It is no longer at that spot")           \
+    X(WouldClick, "Helix cliquerait", "Helix would click")                                        \
+    X(WouldNotClick, "Helix ne cliquerait pas", "Helix would not click")                          \
+    X(Quoted, "« {} »", "“{}”")                                                                   \
     /* Configs */                                                                                 \
     X(Configuration, "Configuration", "Setup")                                                    \
     X(Configurations, "Configurations", "Setups")                                                 \
@@ -181,8 +198,8 @@ namespace helix {
     X(SearchFailed, "Échec", "Failed")                                                            \
     X(SearchFailedNote, "GitHub ne répond pas. Vérifiez votre connexion, puis réessayez.",        \
       "GitHub does not answer. Check your connection, then try again.")                           \
-    X(CheckUpdatesNote, "Internet ne sert qu'à consulter GitHub.",                                \
-      "The Internet is only used to check GitHub.")                                               \
+    X(CheckUpdatesNote, "Helix consulte GitHub, et ne lui envoie rien.",                          \
+      "Helix checks GitHub, and sends it nothing.")                                               \
     X(WhatsNew, "Nouveautés", "What's new")                                                       \
     X(NoNotes, "Pas de journal pour cette version.", "No notes for this version.")                \
     X(NewVersion, "Nouvelle version", "New version")                                              \
@@ -200,6 +217,8 @@ namespace helix {
     X(SummaryLeaderOff, "Le {} est désactivé", "{} is off")                                       \
     X(SummaryColor, "Couleur", "Colour")                                                          \
     X(SummaryImage, "Image", "Picture")                                                           \
+    X(SummaryText, "Texte", "Text")                                                               \
+    X(SummaryNumber, "Nombre", "Number")                                                          \
     /* Menu : page d'un curseur */                                                                \
     X(CursorEnabled, "Actif", "Active")                                                           \
     X(WhenToClick, "Quand cliquer", "When to click")                                              \
@@ -218,9 +237,10 @@ namespace helix {
     X(TargetLabel, "Chercher", "Look for")                                                        \
     X(TargetColor, "Une couleur", "A colour")                                                     \
     X(TargetImage, "Une image", "A picture")                                                      \
+    X(TargetText, "Un texte", "A text")                                                           \
     X(ChooseImage, "Entourer l'image à l'écran", "Frame the picture on screen")                   \
     X(ChangeImage, "Changer d'image", "Change the picture")                                       \
-    X(TestImage, "Tester maintenant", "Test now")                                                 \
+    X(TestWatch, "Tester maintenant", "Test now")                                                 \
     X(Likeness, "Ressemblance", "Likeness")                                                       \
     X(ImageNote,                                                                                  \
       "Helix la cherche sur tout l'écran et clique dessus, même si elle s'est déplacée. "         \
@@ -231,6 +251,36 @@ namespace helix {
       "While it is not on screen, Helix clicks under the cursor.")                                \
     X(NoImageYet, "Aucune image choisie : ce curseur ne clique pas.",                             \
       "No picture chosen: this cursor does not click.")                                           \
+    X(ChooseText, "Toucher un texte à l'écran", "Tap a text on screen")                           \
+    X(ChosenText, "Texte", "Text")                                                                \
+    X(TextUse, "Regarder", "Use")                                                                 \
+    X(TextUseWords, "Le texte", "The text")                                                       \
+    X(TextUseNumber, "Son nombre", "Its number")                                                  \
+    X(TextIs, "Si présent", "If there")                                                           \
+    X(TextIsNot, "Si absent", "If gone")                                                          \
+    X(NumberFrom, "À partir de", "From")                                                          \
+    X(NumberUpTo, "Jusqu'à", "Up to")                                                             \
+    X(NumberLimit, "Nombre", "Number")                                                            \
+    X(HintNumber, "Comparé à celui qui est lu à l'écran", "Compared with the one read on screen") \
+    X(TextNote,                                                                                   \
+      "Helix le cherche sur tout l'écran et clique dessus, même s'il s'est déplacé. "             \
+      "Il ne le voit pas sous son propre panneau.",                                               \
+      "Helix looks for it on the whole screen and clicks on it, even if it has moved. "           \
+      "It cannot see it under its own panel.")                                                    \
+    X(TextGoneNote, "Tant qu'il n'est pas à l'écran, Helix clique sous le curseur.",              \
+      "While it is not on screen, Helix clicks under the cursor.")                                \
+    X(NumberNote,                                                                                 \
+      "Helix lit ce nombre toujours au même endroit, et clique sous le curseur : posez-le sur "   \
+      "le bouton.",                                                                               \
+      "Helix always reads this number at the same spot, and clicks under the cursor: put it on "  \
+      "the button.")                                                                              \
+    X(NoTextYet, "Aucun texte choisi : ce curseur ne clique pas.",                                \
+      "No text chosen: this cursor does not click.")                                              \
+    X(ReaderNote,                                                                                 \
+      "La lecture se fait sur le téléphone, avec un outil de Google. Il envoie à Google des "     \
+      "statistiques d'utilisation, jamais votre écran ni le texte lu.",                           \
+      "Reading happens on the phone, with a tool from Google. It sends Google usage "             \
+      "statistics, never your screen or the text it reads.")                                      \
     X(ColorRuleLabel, "Cliquer", "Click")                                                         \
     X(ColorOff, "Toujours", "Always")                                                             \
     X(ColorIs, "Si présente", "If there")                                                         \
@@ -256,6 +306,7 @@ namespace helix {
     X(AtATime, "{} à la fois", "{} at a time")                                                    \
     X(AgainWhileThere, "Recommencer tant qu'elle est là", "Repeat while it is there")             \
     X(AgainWhileGone, "Recommencer tant qu'elle est absente", "Repeat while it is gone")          \
+    X(AgainWhileSo, "Recommencer tant que c'est le cas", "Repeat while it is so")                 \
     X(AgainNote,                                                                                  \
       "Une fois le nombre de clics atteint, Helix regarde l'écran et recommence. Désactivé, le "  \
       "curseur s'arrête pour de bon.",                                                            \
@@ -323,6 +374,7 @@ public:
     // « 100 ms », ou « 100–300 ms » et « 800 ms – 2 s » pour une attente au hasard.
     std::string wait(Duration duration, const Spread& spread) const;
     std::string percent(int value) const;           // « 60 % » ou « 60% »
+    std::string count(std::int64_t value) const;    // « 1 250 » ou « 1,250 »
     // « 10 clics/s », « 12 clics/min »… vide quand le rythme n'a rien d'instructif.
     std::string clickRate(std::int64_t intervalMs) const;
     char decimalSeparator() const { return language_ == Language::French ? ',' : '.'; }

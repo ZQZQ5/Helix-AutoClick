@@ -44,7 +44,10 @@ struct NoActions : Actions {
     void addImageCursor() override {}
     void chooseImage(int) override {}
     void closeImagePicker(std::optional<ImagePick>) override {}
-    void testImage(int) override {}
+    void addTextCursor() override {}
+    void chooseText(int) override {}
+    void closeTextPicker(std::optional<Piece>) override {}
+    void testWatch(int) override {}
     void openMenu() override {}
     void openToolMenu(Tool) override {}
     void openCursorMenu(int) override {}
@@ -62,7 +65,7 @@ struct NoPlatform : Platform {
     void requestFrame(SurfaceId) override {}
     bool canCaptureScreen() const override { return true; }
     void watchScreen(bool) override {}
-    void captureForPick() override {}
+    void captureForPick(bool) override {}
     void takeScreenshot(int) override {}
     bool canRecordScreen() const override { return true; }
     void startRecording(const Recording&) override {}

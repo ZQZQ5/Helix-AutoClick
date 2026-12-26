@@ -2,18 +2,12 @@
 
 #include <utility>
 
-#include "ui/painter.h"
 #include "ui/theme.h"
 
 namespace helix {
 namespace {
 
 // Cotes en dp.
-constexpr float kBarWidth = 420;
-constexpr float kBarHeight = 122;
-constexpr float kBarMargin = 16;
-constexpr float kButton = 46;
-constexpr float kPadding = 14;
 constexpr float kReach = 24;     // Autour d'un coin ou du point de clic, pour l'attraper.
 constexpr float kHandle = 6.5f;  // Rayon.
 constexpr float kTapWidth = 96;  // Le cadre posé par un simple appui.
@@ -37,39 +31,14 @@ void CropView::open(Layer image) {
     image_ = std::move(image);
     frame_.reset();
     click_ = {0.5f, 0.5f};
-    pressed_ = Button::None;
+    barOnTop_ = false;
+    pressed_ = PickBar::Button::None;
     hold_ = Hold::None;
 }
 
 void CropView::close() {
     image_ = Layer{};
     dimmed_ = Layer{};
-}
-
-CropView::Layout CropView::layout(const Metrics& metrics) const {
-    Layout l;
-    const Size size = metrics.size;
-    // Un écran très étroit réduit tout, plutôt que de couper un bouton.
-    l.u = std::min({metrics.density, size.w / (300 + 2 * kBarMargin), size.h / (2.2f * kBarHeight)});
-    const float u = l.u;
-    const float width = std::min(kBarWidth * u, size.w - 2 * kBarMargin * u);
-    l.bar = {(size.w - width) / 2, size.h - (kBarHeight + 3 * kBarMargin) * u, width, kBarHeight * u};
-    // La barre laisse la place quand le cadre est en bas de l'écran.
-    if (frame_ && frame_->bottom() > l.bar.y - 12 * u && frame_->y > size.h * 0.3f) {
-        l.bar.y = 3 * kBarMargin * u;
-    }
-    const float left = l.bar.x + kPadding * u;
-    const float half = (width - 2 * kPadding * u - 10 * u) / 2;
-    const float buttonY = l.bar.bottom() - (kPadding + kButton) * u;
-    l.cancel = {left, buttonY, half, kButton * u};
-    l.confirm = {left + half + 10 * u, buttonY, half, kButton * u};
-    return l;
-}
-
-CropView::Button CropView::hit(const Layout& l, Point p) const {
-    if (frame_ && l.confirm.contains(p)) return Button::Confirm;
-    if (l.cancel.contains(p)) return Button::Cancel;
-    return Button::None;
 }
 
 Point CropView::clickPoint() const {
@@ -91,8 +60,8 @@ Rect CropView::bounded(Rect r) const {
 void CropView::draw(Canvas& canvas, const Metrics& metrics, const UiState& state) {
     canvas.clear(theme::kBackground);
     if (image_.width() == 0) return;
-    const Layout l = layout(metrics);
-    const float u = l.u;
+    const PickBar bar = PickBar::layout(metrics, barOnTop_, frame_);
+    const float u = bar.u;
     canvas.copy(frame_ ? dimmed_ : image_, 0, 0);
     if (frame_) {
         canvas.copyPart(image_, *frame_);
@@ -109,32 +78,9 @@ void CropView::draw(Canvas& canvas, const Metrics& metrics, const UiState& state
         canvas.circle(at, 4.6f * u, theme::kBackground.fade(0.7f));
         canvas.circle(at, 3.2f * u, theme::kBlueHigh);
     }
-    drawBar(canvas, l, state);
-}
-
-void CropView::drawBar(Canvas& canvas, const Layout& l, const UiState& state) {
-    const float u = l.u;
     const Strings& t = state.strings;
-    canvas.shadow({l.bar.x, l.bar.y + 3 * u, l.bar.w, l.bar.h}, theme::kRadiusXl * u, 16 * u,
-                  Color{0, 0, 0, 0.5f});
-    const Painter p{canvas, text_, u, u};
-    p.framed(l.bar, theme::kRadiusXl, theme::kSurface);
-    const Rect words{l.bar.x + kPadding * u, l.bar.y + 11 * u, l.bar.w - 2 * kPadding * u, 0};
-    p.label(t(frame_ ? Text::CropDone : Text::CropTitle), theme::strong(15 * u),
-            {words.x, words.y, words.w, 20 * u}, theme::kText);
-    p.label(t(frame_ ? Text::CropClick : Text::CropHint), theme::body(13 * u),
-            {words.x, words.y + 20 * u, words.w, 18 * u}, theme::kTextDim);
-
-    p.framed(l.cancel, theme::kRadiusLg,
-             pressed_ == Button::Cancel ? theme::kSurface3 : theme::kSurface2);
-    p.label(t(Text::Cancel), theme::strong(15 * u), l.cancel.inset(6 * u), theme::kText, Align::Center);
-    if (frame_) {
-        p.primary(l.confirm, t(Text::Confirm), 15, pressed_ == Button::Confirm);
-    } else {
-        p.framed(l.confirm, theme::kRadiusLg, theme::kSurface2, theme::kLine);
-        p.label(t(Text::Confirm), theme::strong(15 * u), l.confirm.inset(6 * u),
-                theme::kTextDim.fade(0.5f), Align::Center);
-    }
+    bar.draw(canvas, text_, t, t(frame_ ? Text::CropDone : Text::CropTitle),
+             t(frame_ ? Text::CropClick : Text::CropHint), frame_.has_value(), pressed_);
 }
 
 // --- Toucher -----------------------------------------------------------------------------------
@@ -200,21 +146,27 @@ void CropView::release(float u) {
 
 void CropView::touch(const TouchEvent& event, const Metrics& metrics) {
     if (image_.width() == 0) return;
-    const Layout l = layout(metrics);
+    using Button = PickBar::Button;
+    const PickBar bar = PickBar::layout(metrics, barOnTop_, frame_);
+    const auto hit = [&] { return bar.hit(event.local, frame_.has_value()); };
     switch (event.action) {
         case TouchAction::Down:
-            pressed_ = hit(l, event.local);
-            if (pressed_ == Button::None && !l.bar.contains(event.local)) grab(event.local, l.u);
+            pressed_ = hit();
+            if (pressed_ == Button::None && !bar.bar.contains(event.local)) grab(event.local, bar.u);
             break;
         case TouchAction::Move:
-            drag(event.local, l.u);
-            if (pressed_ != Button::None && hit(l, event.local) != pressed_) pressed_ = Button::None;
+            drag(event.local, bar.u);
+            if (hit() != pressed_) pressed_ = Button::None;
             break;
         case TouchAction::Up:
         case TouchAction::Cancel: {
-            if (hold_ != Hold::None) release(l.u);
+            if (hold_ != Hold::None) release(bar.u);
             const Button button = std::exchange(pressed_, Button::None);
             if (event.action == TouchAction::Cancel || button == Button::None) break;
+            if (button == Button::Move) {
+                barOnTop_ = !bar.onTop;
+                break;
+            }
             // En dernier : l'appli ferme cette vue pendant cet appel.
             if (button == Button::Confirm) {
                 actions_.closeImagePicker(ImagePick{*frame_, click_});

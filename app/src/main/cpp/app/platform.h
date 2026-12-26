@@ -44,7 +44,8 @@ public:
     // Répétées aussi vite que le système l'accepte tant que `on` : App::watchCaptured().
     virtual void watchScreen(bool on) = 0;
     // Une seule, une fois les fenêtres de Helix effacées : App::pickCaptured().
-    virtual void captureForPick() = 0;
+    // `withText` : lire aussi son texte, qui arrive ensuite par App::pickRead().
+    virtual void captureForPick(bool withText) = 0;
     // Une image de l'écran sans Helix dessus, dans la galerie : App::screenshotTaken() quand elle
     // est prise, puis App::screenshotDone() quand elle est enregistrée ou perdue. Toujours les deux.
     // `quality` : voir Config::captureQuality.

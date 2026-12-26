@@ -107,6 +107,13 @@ void visitCursor(auto& file, auto& cursor) {
     file.number("image_likeness", cursor.watch.likeness, kMinLikeness, 100);
     file.fraction("image_click_x", cursor.watch.clickAt.x);
     file.fraction("image_click_y", cursor.watch.clickAt.y);
+    file.text("text", cursor.watch.text);
+    file.flag("text_number", cursor.watch.readsNumber);
+    file.number("text_limit", cursor.watch.limit, 0, kMaxNumber);
+    file.fraction("text_x", cursor.watch.zone.x);
+    file.fraction("text_y", cursor.watch.zone.y);
+    file.fraction("text_w", cursor.watch.zone.w);
+    file.fraction("text_h", cursor.watch.zone.h);
     file.choice("method", cursor.method, kLastClickMethod);
     file.choice("motion", cursor.motion, kLastMotion);
     file.offset("swipe_x", cursor.swipeBy.x);

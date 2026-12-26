@@ -17,6 +17,7 @@
 #include "engine/click_engine.h"
 #include "engine/color_watch.h"
 #include "engine/image_watch.h"
+#include "engine/text_watch.h"
 #include "gfx/text.h"
 #include "i18n/strings.h"
 #include "ui/banner_view.h"
@@ -26,6 +27,7 @@
 #include "ui/menu/menu_view.h"
 #include "ui/panel_view.h"
 #include "ui/picker_view.h"
+#include "ui/text_pick_view.h"
 
 namespace helix {
 
@@ -67,6 +69,13 @@ public:
     // `requestedAt` : instant où la capture a été demandée.
     void watchCaptured(const ScreenImage& image, Time requestedAt);  // Tout thread.
     void pickCaptured(const ScreenImage* image);  // Thread principal ; nullptr = échec.
+    // Le texte de cette même image, un peu plus tard, s'il a été demandé. nullptr = échec.
+    void pickRead(const Words* words);
+
+    // Lecture du texte des captures surveillées. Tout thread. La partie à lire, vide s'il n'y a rien à
+    // lire ; puis ce qui y a été lu.
+    std::optional<Rect> textArea(Size image) const { return texts_.area(image); }
+    void textRead(const Words& words, Size image, Time requestedAt);
 
     // Capture et vidéo. Thread principal.
     void screenshotTaken();  // L'image est prise : Helix peut réapparaître.
@@ -90,9 +99,11 @@ public:
 private:
     // Lecture d'une couleur à l'écran : Helix s'efface, une capture arrive, puis la couleur sous
     // le curseur est prise d'office, ou la pipette s'ouvre.
-    // `Testing` : l'image d'un curseur est cherchée une fois, pour dire si elle est là.
+    // `Testing` : ce qu'attend un curseur est cherché une fois, pour dire s'il est là. Un texte se lit
+    // ensuite, dans `TestingText` : la capture est faite, Helix peut réapparaître.
     enum class Picking {
-        None, Automatic, OpeningPicker, InPicker, OpeningCrop, InCrop, Testing
+        None, Automatic, OpeningPicker, InPicker, OpeningCrop, InCrop, OpeningText, InText, Testing,
+        TestingText
     };
 
     void installUpdate() override;
@@ -122,7 +133,10 @@ private:
     void addImageCursor() override;
     void chooseImage(int id) override;
     void closeImagePicker(std::optional<ImagePick> pick) override;
-    void testImage(int id) override;
+    void addTextCursor() override;
+    void chooseText(int id) override;
+    void closeTextPicker(std::optional<Piece> pick) override;
+    void testWatch(int id) override;
     void openMenu() override;
     void openToolMenu(Tool tool) override;
     void openCursorMenu(int id) override;
@@ -135,6 +149,7 @@ private:
         return overlayShown() && config_.tools.clicker && !config_.compact;
     }
     std::vector<Point> cursorPoints() const;  // Arrivées des glissements comprises.
+    Point freeSpotInFraction() const;  // Où poser un nouveau curseur sans en couvrir un autre.
     CursorView& cursorView(SurfaceId surface);
     void requestCursorFrames(int id);  // Tout thread.
     bool drawPanel(Canvas& canvas, const Metrics& metrics, float dt);
@@ -146,9 +161,15 @@ private:
     // La capture est en route, et rien de Helix ne doit y paraître.
     bool capturing() const {
         return shooting_ || picking_ == Picking::Automatic || picking_ == Picking::OpeningPicker ||
-               picking_ == Picking::OpeningCrop || picking_ == Picking::Testing;
+               picking_ == Picking::OpeningCrop || picking_ == Picking::OpeningText ||
+               picking_ == Picking::Testing;
+    }
+    // Une vue plein écran montre la capture.
+    bool choosing() const {
+        return picking_ == Picking::InPicker || picking_ == Picking::InCrop || picking_ == Picking::InText;
     }
     void tellIfFound(const Cursor& cursor, const ScreenImage& image);
+    void tellWhatIsRead(const Cursor& cursor, const Words& words);
     // Prend la couleur sous un curseur qui en surveille une sans qu'elle ait été choisie.
     void pickMissingColor();
     // Pendant ce temps, aucun clic ne part : il tomberait sur Helix, ou accepterait à la place de
@@ -161,7 +182,7 @@ private:
     int filmedSeconds() const;
     void stopRecording();
     // La notif en haut de l'écran.
-    void announce(bool good, Text title, std::string detail);
+    void announce(bool good, std::string title, std::string detail);
     bool bannerBlursColor() const;
     void updateHold();
     void trackFinger(SurfaceId surface, const TouchEvent& event);
@@ -202,7 +223,7 @@ private:
     bool menuOpen_ = false;
     bool pillWindow_ = false;  // La fenêtre du panneau est réduite à la pastille.
     Picking picking_ = Picking::None;
-    static constexpr int kNewCursor = -1;  // Celui que créera l'image choisie.
+    static constexpr int kNewCursor = -1;  // Celui que créera l'image ou le texte choisi.
     int pickingFor_ = 0;  // Identifiant du curseur, ou kNewCursor.
 
     bool shooting_ = false;     // Helix s'efface le temps d'une capture.
@@ -232,6 +253,7 @@ private:
     MenuView menu_;
     PickerView picker_;
     CropView crop_;
+    TextPickView textPick_;
     PictureStore pictures_;
     std::map<SurfaceId, CursorView> cursors_;
     std::map<SurfaceId, Metrics> metrics_;
@@ -240,6 +262,7 @@ private:
     ClickFeedback feedback_;
     ColorWatch colors_;
     ImageWatch images_;
+    TextWatch texts_;
     std::atomic<bool> wantsScreen_{false};
     std::atomic<bool> wantsNodes_{false};
     // Les captures demandées avant cet instant montrent peut-être encore Helix.

@@ -183,7 +183,7 @@ public:
         Image under(screen_.w, screen_.h);
         Canvas canvas = under.canvas();
         app_->draw(kHomeSurface, canvas, screen_.density, 1);
-        touchCenterOf(Text::AddImage);
+        touchCenterOf(false);
         const ScreenImage image{under.px.data(), under.w, under.h, static_cast<std::size_t>(under.w) * 4};
         app_->pickCaptured(&image);
         settle(2);
@@ -197,12 +197,43 @@ public:
         const Point valid{screen_.w * 0.72f, screen_.h - (48 + 14 + 23) * screen_.density};
         tap(kPickerSurface, valid);
     }
-    // Le bouton du menu qui ajoute une image, tout en bas de la page Autoclick, avant « Votre doigt ».
-    void touchCenterOf(Text) {
+    // « Cliquer sur un texte » : ce qui est lu sur l'écran principal, puis un appui, et peut-être
+    // « Valider ». `gold` : un nombre en plus, en bas.
+    void read(std::optional<Point> tap1, bool again, bool confirm, bool gold = false) {
+        openTool(Tool::Clicker);
+        scrollMenu(5000);
+        Image under(screen_.w, screen_.h);
+        Canvas canvas = under.canvas();
+        app_->draw(kHomeSurface, canvas, screen_.density, 1);
+        touchCenterOf(true);
+        const ScreenImage image{under.px.data(), under.w, under.h, static_cast<std::size_t>(under.w) * 4};
+        app_->pickCaptured(&image);
+        settle(2);
+        if (!tap1) return;
+        const float d = screen_.density;
+        const auto box = [d](float x, float y, float w, float h) { return Rect{x * d, y * d, w * d, h * d}; };
+        Words words{{"Helix", box(58, 62, 44, 18), 0},      {"Autoclick", box(66, 207, 72, 16), 1},
+                    {"Activé", box(88, 229, 38, 12), 2},    {"Vidéo", box(243, 207, 46, 16), 3},
+                    {"Capture", box(72, 400, 60, 16), 4}};
+        if (gold) words = {{"1", box(72, 400, 10, 16), 0}, {"250", box(86, 400, 40, 16), 0}};
+        app_->pickRead(&words);
+        settle(2);
+        for (int i = 0; i < (again ? 2 : 1); ++i) tap(kPickerSurface, *tap1 * d);
+        settle(2);
+        if (!confirm) return;
+        tap(kPickerSurface, {screen_.w * 0.72f, screen_.h - (48 + 14 + 23) * d});
+    }
+    // Un des boutons d'ajout, en bas de la page Autoclick, avant « Votre doigt ».
+    void touchCenterOf(bool text) {
         for (float y = screen_.h * 0.95f; y > screen_.h * 0.3f && !picking(); y -= 14 * screen_.density) {
             const Point at{screen_.w * 0.5f, y};
             app_->touch(kMenuSurface, {TouchAction::Down, at, at});
             app_->touch(kMenuSurface, {TouchAction::Up, at, at});
+            if (!text && picking()) {  // Le premier trouvé en remontant est celui du texte.
+                app_->pickCaptured(nullptr);
+                text = true;
+                y -= 40 * screen_.density;
+            }
         }
     }
     bool picking() const {
@@ -538,7 +569,21 @@ int main(int argc, char** argv) {
             for (int i = 1; i < 4; ++i) std::remove((config + ".image" + std::to_string(i)).c_str());
         };
     };
+    const auto text = [](Language language, std::optional<Point> at, bool confirm, bool gold = false) {
+        return [=](const std::string& file, const std::string& config) {
+            Config c = sample(language);
+            c.cursors.resize(1);
+            Stage stage(kPhone, c, config);
+            stage.read(at, false, confirm, gold);
+            stage.save(file);
+        };
+    };
     const Scene scenes[] = {
+        {"texte_lecture", text(Language::French, std::nullopt, false)},
+        {"texte_choix", text(Language::French, Point{100, 214}, false)},
+        {"texte_reglages", text(Language::French, Point{100, 214}, true)},
+        {"nombre_reglages", text(Language::French, Point{100, 408}, true, true)},
+        {"nombre_reglages_en", text(Language::English, Point{100, 408}, true, true)},
         {"image_debut", image(Language::French, false, false)},
         {"image_cadre", image(Language::French, false)},
         {"image_reglages", image(Language::French, true)},

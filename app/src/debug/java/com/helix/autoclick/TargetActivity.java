@@ -14,6 +14,7 @@ import android.util.Log;
 import android.view.MotionEvent;
 import android.view.View;
 
+import java.util.Locale;
 import java.util.Random;
 
 /**
@@ -28,7 +29,8 @@ import java.util.Random;
  * avance sans cesse, pour vérifier les images, le son et les pauses d'une vidéo.
  *
  * Avec --ez moving true : un bouton « Récupérer » qui saute ailleurs après chaque clic, dans un décor
- * chargé, à côté d'un « Acheter » de même forme, pour la recherche d'image.
+ * chargé, à côté d'un « Acheter » de même forme, pour la recherche d'image. En haut, un compteur d'or
+ * monte sans cesse, et « Acheter » le remet à zéro : pour la lecture de texte et de nombres.
  */
 public final class TargetActivity extends Activity {
     private static final int[] COLORS = {0xFFD87330, 0xFFDBD0BD, 0xFF2F7DE1};
@@ -85,6 +87,11 @@ public final class TargetActivity extends Activity {
         private int decoys;
         private int others;
         private long waited;
+        private long goldSince = SystemClock.uptimeMillis();
+
+        private long gold() {
+            return (SystemClock.uptimeMillis() - goldSince) / 4;  // 250 par seconde.
+        }
 
         Moving(Context context) {
             super(context);
@@ -102,6 +109,13 @@ public final class TargetActivity extends Activity {
                         top + 40 + scenery[i + 4] * 200, 24, 24, paint);
             }
             button(canvas, 330, 2050, "Acheter");
+            paint.setColor(0xFF1A1A22);
+            canvas.drawRoundRect(20, 150, 480, 250, 20, 20, paint);
+            paint.setColor(0xFFFFE070);
+            paint.setTextSize(52);
+            paint.setTextAlign(Paint.Align.LEFT);
+            canvas.drawText("Or : " + String.format(Locale.FRANCE, "%,d", gold()), 50, 218, paint);
+            postInvalidateDelayed(100);
             if (shown) button(canvas, x, y, "Récupérer");
         }
 
@@ -130,7 +144,7 @@ public final class TargetActivity extends Activity {
                 Log.i("HelixCible", "touche en " + (int) dx + "," + (int) dy);
                 postDelayed(() -> {
                     x = 20 + random.nextInt(getWidth() - WIDTH - 40);
-                    y = 160 + random.nextInt(1200);  // Jamais sous le panneau de Helix.
+                    y = 280 + random.nextInt(1080);  // Jamais sous le panneau de Helix.
                     shown = true;
                     shownAt = SystemClock.uptimeMillis();
                     invalidate();
@@ -138,6 +152,8 @@ public final class TargetActivity extends Activity {
                 postDelayed(this::invalidate, 60);
             } else if (onDecoy) {
                 decoys++;
+                Log.i("HelixCible", "achat avec " + gold() + " d'or");
+                goldSince = SystemClock.uptimeMillis();
             } else {
                 others++;
             }

@@ -1011,6 +1011,77 @@ TEST(anotherPictureForgetsTheOldOne) {
     CHECK(!p.nextDue());
 }
 
+// ==== Planner : texte ====
+
+TEST(clicksLandOnTheText) {
+    CursorPlan c = onColor(cursor(1, 50ms, 10ms), ScreenRule::Is, true);
+    c.watch.target = Target::Text;
+    c.watch.text = "Acheter";
+    Planner p;
+    p.start({c}, at(0));
+    ScreenSample seen;
+    seen.cursorId = 1;
+    p.setSamples({seen}, at(0));
+    CHECK(p.plan(at(20)).empty());
+    seen.score = 1;
+    seen.at = {300, 400};
+    p.setSamples({seen}, at(100));
+    const auto strokes = p.plan(at(140));
+    CHECK_EQ(strokes.size(), 1u);
+    CHECK(strokes[0].at == (Point{300, 400}));
+}
+
+TEST(anotherTextForgetsTheOldOne) {
+    CursorPlan c = onColor(cursor(1, 50ms, 10ms), ScreenRule::Is, false);
+    c.watch.target = Target::Text;
+    c.watch.text = "Acheter";
+    ScreenSample seen;
+    seen.cursorId = 1;
+    seen.score = 1;
+    seen.number = 5000;
+    for (const int change : {0, 1, 2}) {
+        Planner p;
+        p.start({c}, at(0));
+        p.setSamples({seen}, at(0));
+        CHECK(!p.plan(at(0)).empty());
+        CursorPlan next = c;
+        if (change == 0) next.watch.text = "Vendre";
+        if (change == 1) next.watch.readsNumber = true;
+        if (change == 2) next.watch.zone = {0.1f, 0.1f, 0.2f, 0.1f};
+        p.update({next}, at(100));
+        CHECK(!p.nextDue());
+        p.setSamples({seen}, at(90));  // Une lecture d'avant le changement.
+        CHECK(!p.nextDue());
+        p.setSamples({seen}, at(110));
+        CHECK(p.nextDue().has_value());
+    }
+}
+
+TEST(clicksWaitForTheNumber) {
+    for (const ScreenRule rule : {ScreenRule::Is, ScreenRule::IsNot}) {
+        const bool from = rule == ScreenRule::Is;
+        CursorPlan c = onColor(cursor(1, 50ms, 10ms), rule, true);
+        c.watch.target = Target::Text;
+        c.watch.text = "950";
+        c.watch.readsNumber = true;
+        c.watch.limit = 1000;
+        Planner p;
+        p.start({c}, at(0));
+        ScreenSample seen;
+        seen.cursorId = 1;
+        p.setSamples({seen}, at(0));
+        CHECK(p.plan(at(20)).empty());  // Illisible : jamais de clic.
+        seen.number = from ? 999.9 : 1000.1;
+        p.setSamples({seen}, at(100));
+        CHECK(p.plan(at(140)).empty());
+        seen.number = 1000;  // Atteint pile : oui, dans les deux sens.
+        p.setSamples({seen}, at(200));
+        const auto strokes = p.plan(at(240));
+        CHECK_EQ(strokes.size(), 1u);
+        CHECK(strokes[0].at == c.at);  // Sous le curseur, pas sur le nombre.
+    }
+}
+
 // ==== Planner : fin ====
 
 TEST(limitsAreExact) {

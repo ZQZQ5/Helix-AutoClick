@@ -134,6 +134,19 @@ final class NativeBridge {
     /** Thread principal. image vaut null si la capture a échoué. */
     static native void pickCaptured(Bitmap image);
 
+    /**
+     * Depuis n'importe quel thread. La partie d'une capture de cette taille où lire du texte :
+     * gauche, haut, largeur, hauteur. null s'il n'y a rien à lire.
+     */
+    static native int[] textArea(int width, int height);
+
+    /** Depuis n'importe quel thread. words et places : voir TextReader.Found. */
+    static native void textRead(String[] words, int[] places, int width, int height,
+            long requestedAtNanos);
+
+    /** Thread principal, après pickCaptured() si le texte était demandé. null si c'est raté. */
+    static native void pickRead(String[] words, int[] places);
+
     // Capture : les deux premières sur le thread principal, les deux autres sur n'importe lequel.
 
     /** L'image est prise, Helix peut réapparaître. */
@@ -212,10 +225,10 @@ final class NativeBridge {
         if (service != null) service.watchScreen(on);
     }
 
-    static void captureForPick() {
+    static void captureForPick(boolean withText) {
         ClickService service = ClickService.instance();
         if (service != null) {
-            service.captureForPick();
+            service.captureForPick(withText);
         } else {
             main.post(() -> pickCaptured(null));
         }

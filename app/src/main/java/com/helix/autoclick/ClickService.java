@@ -255,9 +255,9 @@ public final class ClickService extends AccessibilityService {
         }
     }
 
-    void captureForPick() {
+    void captureForPick(boolean withText) {
         if (captures != null) {
-            captures.pick();
+            captures.pick(withText);
         } else {
             main.post(() -> NativeBridge.pickCaptured(null));
         }

@@ -30,10 +30,11 @@ android {
         applicationId = "com.helix.autoclick"
         minSdk = 24  // Android 7 : première version qui permet d'envoyer des gestes.
         targetSdk = 36
-        versionCode = 13
-        versionName = "0.0.13"
+        versionCode = 14
+        versionName = "0.0.14"
         ndk {
-            abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
+            // La lecture de texte pèse environ 4 Mo par architecture : une seule est livrée.
+            abiFilters += "arm64-v8a"
         }
         externalNativeBuild {
             cmake {
@@ -56,8 +57,10 @@ android {
 
     buildTypes {
         release {
-            // Le Java tient en quelques classes appelées depuis le C++ : rien à gagner à le réduire.
-            isMinifyEnabled = false
+            // Retire tout ce que Helix n'utilise pas des bibliothèques de Google.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.findByName("release")
         }
     }
@@ -69,10 +72,20 @@ android {
         }
     }
 
+    packaging {
+        // Compressées dans l'APK : il pèse moitié moins à télécharger.
+        jniLibs.useLegacyPackaging = true
+    }
+
     compileOptions {
         // Le Java se limite au pont vers le C++ : Java 8 suffit, et évite d'exiger un JDK
         // complet (cibler 9 ou plus demande jlink, absent du Java livré avec CLion).
         sourceCompatibility = JavaVersion.VERSION_1_8
         targetCompatibility = JavaVersion.VERSION_1_8
     }
+}
+
+dependencies {
+    // Lecture de texte, modèle compris : rien à télécharger, pas besoin des services Google Play.
+    implementation("com.google.mlkit:text-recognition:16.0.1")
 }
