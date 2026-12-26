@@ -27,6 +27,9 @@ public:
     ANativeWindow* surface() const { return surface_; }
     const VideoFormat& format() const { return format_; }
 
+    // Faux dès que la vidéo n'avance plus : fichier plein, ou encodeur repris par le système. Il
+    // faut alors appeler finish(), pour sauver ce qui est déjà filmé.
+    bool alive() const { return !videoEnded_ && file_->writable(); }
     // Termine le fichier, ce qui prend un instant. Faux s'il n'est pas lisible. Une seule fois.
     bool finish();
 
@@ -56,6 +59,8 @@ private:
     std::unique_ptr<SoundSource> source_;
     std::unique_ptr<Mp4File> file_;
     std::atomic<bool> stopping_{false};
+    std::atomic<bool> videoEnded_{false};
+    std::atomic<bool> filmed_{false};  // Au moins une image est dans le fichier.
     std::thread videoThread_;
     std::thread soundThread_;
 };

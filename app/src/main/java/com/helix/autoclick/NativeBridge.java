@@ -156,6 +156,9 @@ final class NativeBridge {
     static native Surface startRecorder(int fd, int width, int height, AudioRecord sound,
             int[] size);
 
+    /** Renvoie false si la vidéo n'avance plus : il faut la terminer. */
+    static native boolean recorderAlive();
+
     /** Bloque jusqu'à la fin du fichier. Renvoie false s'il n'est pas lisible. */
     static native boolean finishRecorder();
 

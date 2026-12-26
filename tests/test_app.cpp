@@ -1035,6 +1035,23 @@ TEST(nothingRecordsWithoutThePanel) {
     CHECK_EQ(f.platform->recordingStops, 3);
 }
 
+TEST(anUpdateNeverCutsARecording) {
+    const Release release{{9, 0, 0}, "- Nouveau", "https://exemple/helix.apk", 100};
+    const Metrics metrics{kPhone, kDensity, 1};
+    Fixture f;
+    f.app->releaseFound(release);
+    f.redraw();
+    f.tapPanel(kRecord);
+    f.app->recordingStarted();
+    f.tap(kHomeSurface, testing::update::announcement(metrics, f.saved(), release).action);
+    CHECK_EQ(f.platform->recordingStops, 1);
+    CHECK(f.platform->installed.empty());  // La vidéo d'abord.
+    f.app->recordingStopped(App::RecordingEnd::Saved);
+    CHECK_EQ(f.platform->installed.size(), 1u);
+    f.tapPanel(kRecord);  // Pendant le téléchargement, rien ne commence.
+    CHECK_EQ(f.platform->recordings.size(), 1u);
+}
+
 TEST(removingAToolStopsIt) {
     Fixture f;
     f.tapPanel(kRun);

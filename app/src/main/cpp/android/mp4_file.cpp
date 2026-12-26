@@ -1,8 +1,18 @@
 #include "android/mp4_file.h"
 
+#include <android/api-level.h>
+
 #include <algorithm>
 
 namespace helix {
+namespace {
+
+// Android 10 arrête d'écrire à 4 Gio, sans le dire. Les suivants n'ont plus cette limite.
+constexpr std::int64_t kAndroid10Limit = 3'900'000'000;
+// Une piste qui n'est pas arrivée à ce moment-là ne viendra plus : l'image, elle, s'accumule.
+constexpr std::int64_t kTrackPatienceUs = 3'000'000;
+
+}  // namespace
 
 Mp4File::Mp4File(int fd, int tracks, std::int64_t startUs)
     : muxer_(AMediaMuxer_new(fd, AMEDIAMUXER_OUTPUT_FORMAT_MPEG_4)), expected_(tracks),
@@ -39,6 +49,10 @@ void Mp4File::startIfReady() {
 void Mp4File::write(int track, const std::uint8_t* data, const AMediaCodecBufferInfo& info) {
     const std::lock_guard lock(mutex_);
     if (failed_ || track < 0) return;
+    if (!started_ && info.presentationTimeUs - startUs_ > kTrackPatienceUs) {
+        expected_ = static_cast<int>(lastUs_.size());
+        startIfReady();
+    }
     if (started_) {
         put(track, data, info);
         return;
@@ -56,15 +70,23 @@ void Mp4File::put(int track, const std::uint8_t* data, AMediaCodecBufferInfo inf
     last = info.presentationTimeUs;
     if (AMediaMuxer_writeSampleData(muxer_.get(), static_cast<std::size_t>(track), data, &info) !=
         AMEDIA_OK) {
-        failed_ = true;  // Plus de place : ce qui est déjà écrit reste à terminer.
+        failed_ = true;  // Plus de place, le plus souvent.
     }
+    bytes_ += info.size;
+}
+
+bool Mp4File::writable() {
+    const std::lock_guard lock(mutex_);
+    static const bool limited = android_get_device_api_level() < 30;
+    return !failed_ && !(limited && bytes_ > kAndroid10Limit);
 }
 
 bool Mp4File::close() {
     const std::lock_guard lock(mutex_);
     const bool filled = started_ && std::any_of(lastUs_.begin(), lastUs_.end(),
                                                 [](std::int64_t last) { return last >= 0; });
-    // Même après une erreur d'écriture, la fin du fichier rend lisible ce qui la précède.
+    // Après une erreur d'écriture, Android refuse souvent de terminer : le fichier est alors perdu.
+    // D'où writable(), à surveiller pour s'arrêter avant.
     const bool closed = started_ && AMediaMuxer_stop(muxer_.get()) == AMEDIA_OK;
     muxer_.reset();
     return filled && closed;

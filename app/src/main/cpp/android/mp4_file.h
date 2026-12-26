@@ -21,6 +21,9 @@ public:
     void giveUpTrack();  // Une piste annoncée ne viendra pas.
     void write(int track, const std::uint8_t* data, const AMediaCodecBufferInfo& info);
 
+    // Faux : plus rien ne s'y écrira, faute de place ou parce qu'il est plein.
+    bool writable();
+
     // Termine le fichier. Faux s'il est vide ou illisible.
     bool close();
 
@@ -43,6 +46,7 @@ private:
     const std::int64_t startUs_;
     std::vector<std::int64_t> lastUs_;  // Par piste : l'instant de la dernière image écrite.
     std::vector<Sample> waiting_;
+    std::int64_t bytes_ = 0;
     bool started_ = false;
     bool failed_ = false;
 };

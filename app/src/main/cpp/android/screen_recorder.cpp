@@ -129,7 +129,7 @@ bool ScreenRecorder::finish() {
     if (source_) source_->stop();
     videoThread_.join();
     if (soundThread_.joinable()) soundThread_.join();
-    return file_->close();
+    return file_->close() && filmed_;
 }
 
 ScreenRecorder::Pulled ScreenRecorder::pull(AMediaCodec* codec, int& track, std::int64_t waitUs) {
@@ -148,7 +148,10 @@ ScreenRecorder::Pulled ScreenRecorder::pull(AMediaCodec* codec, int& track, std:
         AMediaCodec_getOutputBuffer(codec, static_cast<std::size_t>(index), &capacity);
     // Les réglages de l'encodeur sont déjà dans le format de la piste.
     const bool sample = info.size > 0 && (info.flags & AMEDIACODEC_BUFFER_FLAG_CODEC_CONFIG) == 0;
-    if (data && sample) file_->write(track, data, info);
+    if (data && sample) {
+        file_->write(track, data, info);
+        if (codec == video_.get()) filmed_ = true;
+    }
     AMediaCodec_releaseOutputBuffer(codec, static_cast<std::size_t>(index), false);
     return (info.flags & AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM) ? Pulled::End : Pulled::Something;
 }
@@ -163,7 +166,10 @@ void ScreenRecorder::drain(AMediaCodec* codec, int& track) {
 void ScreenRecorder::runVideo() {
     int track = -1;
     while (!stopping_) {
-        if (pull(video_.get(), track, 50'000) == Pulled::End) break;
+        if (pull(video_.get(), track, 50'000) == Pulled::End) {
+            videoEnded_ = true;
+            break;
+        }
     }
     drain(video_.get(), track);
 }
@@ -216,7 +222,7 @@ void ScreenRecorder::feedSound(int bytes, std::int64_t timeUs, int& track) {
         if (part > 0) std::memcpy(input, source_->data() + done, static_cast<std::size_t>(part));
         AMediaCodec_queueInputBuffer(
             sound_.get(), static_cast<std::size_t>(index), 0, static_cast<std::size_t>(part),
-            static_cast<std::uint64_t>(timeUs + done * 1'000'000 / bytesPerSecond), 0);
+            static_cast<std::uint64_t>(timeUs + std::int64_t{done} * 1'000'000 / bytesPerSecond), 0);
         done += part;
     }
 }

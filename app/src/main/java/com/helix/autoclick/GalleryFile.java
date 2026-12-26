@@ -8,6 +8,7 @@ import android.net.Uri;
 import android.os.Environment;
 import android.os.ParcelFileDescriptor;
 import android.provider.MediaStore;
+import android.util.Log;
 
 import java.io.IOException;
 import java.text.SimpleDateFormat;
@@ -60,13 +61,19 @@ final class GalleryFile {
         return file;
     }
 
-    void keep() {
+    /** Renvoie false si la galerie ne l'a pas gardé. */
+    boolean keep() {
         ContentValues values = new ContentValues();
         values.put(MediaStore.MediaColumns.IS_PENDING, 0);
-        resolver.update(uri, values, null, null);
+        return resolver.update(uri, values, null, null) == 1;
     }
 
     void discard() {
-        resolver.delete(uri, null, null);
+        try {
+            resolver.delete(uri, null, null);
+        } catch (RuntimeException refused) {
+            // Il reste invisible, et Android l'efface de lui-même au bout de quelques jours.
+            Log.w("Helix", "Fichier non effacé", refused);
+        }
     }
 }

@@ -182,6 +182,7 @@ private:
     bool savingShot_ = false;   // L'image n'est pas encore dans la galerie.
     RecorderState::Stage recorder_ = RecorderState::Stage::Idle;
     Time recordingSince_{};
+    bool updateAfterRecording_ = false;  // Installer tuerait l'appli, et la vidéo avec.
 
     // Les doigts posés sur Helix, un par fenêtre : plusieurs peuvent l'être à la fois.
     struct Finger {

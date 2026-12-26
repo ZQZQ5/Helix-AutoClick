@@ -193,6 +193,9 @@ void App::toggleRecording() {
         return;
     }
     if (recorder_ != Stage::Idle || !platform_->canRecordScreen()) return;
+    // L'installation fermerait Helix en pleine vidéo.
+    const UpdateFlow::Stage update = update_.stage();
+    if (update == UpdateFlow::Stage::Downloading || update == UpdateFlow::Stage::Installing) return;
     recorder_ = Stage::Asking;
     platform_->hapticTick();
     refresh();
@@ -210,7 +213,7 @@ void App::recordingStarted() {
     recorder_ = RecorderState::Stage::Recording;
     recordingSince_ = std::chrono::steady_clock::now();
     // Panneau masqué pendant qu'Android demandait son accord : plus rien ne pourrait l'arrêter.
-    if (!overlayShown()) stopRecording();
+    if (!overlayShown() || updateAfterRecording_) stopRecording();
     refresh();
 }
 
@@ -221,6 +224,7 @@ void App::recordingStopped(RecordingEnd end) {
         platform_->hapticTick();
     }
     refresh();
+    if (std::exchange(updateAfterRecording_, false)) installUpdate();
 }
 
 // --- Configs -----------------------------------------------------------------------------------
@@ -299,6 +303,11 @@ void App::releaseFound(const Release& release) {
 }
 
 void App::installUpdate() {
+    if (recorder_ != RecorderState::Stage::Idle) {
+        updateAfterRecording_ = true;
+        stopRecording();
+        return;
+    }
     if (!update_.start()) return;
     platform_->hapticTick();
     platform_->installUpdate(*update_.release());

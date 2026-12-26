@@ -192,10 +192,7 @@ final class ScreenCapture {
                     if (copy != null) copy.recycle();
                 }
             }
-            if (written) {
-                file.keep();
-                return true;
-            }
+            if (written && file.keep()) return true;
         } catch (IOException | RuntimeException refused) {
             Log.w("Helix", "Image non enregistrée", refused);
         }

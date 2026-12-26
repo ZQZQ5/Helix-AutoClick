@@ -28,6 +28,7 @@ import android.util.Log;
 import android.view.Display;
 import android.view.Surface;
 
+import java.io.File;
 import java.io.IOException;
 
 /**
@@ -48,6 +49,7 @@ public final class RecordService extends Service {
     private static final String CHANNEL = "recording";
     private static final int NOTIFICATION = 1;
     private static final int SAMPLE_RATE = 48_000;
+    private static final long SPACE_TO_KEEP = 200L << 20;  // En octets.
 
     private static RecordService instance;  // Thread principal.
 
@@ -56,6 +58,10 @@ public final class RecordService extends Service {
     private final Runnable tick = new Runnable() {
         @Override
         public void run() {
+            if (!NativeBridge.recorderAlive() || lowOnSpace()) {
+                end();  // Mieux vaut une vidéo plus courte qu'un fichier illisible.
+                return;
+            }
             NativeBridge.requestFrame(NativeBridge.PANEL);
             main.postDelayed(this, 1000);
         }
@@ -108,12 +114,7 @@ public final class RecordService extends Service {
 
     @SuppressWarnings("deprecation")  // Les remplaçants ne lisent pas l'extra partout, ou demandent 33.
     private void begin(Intent intent) throws IOException {
-        int sound = intent.getIntExtra(SOUND, SILENT);
-        int type = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION;
-        if (sound == MICROPHONE && Build.VERSION.SDK_INT >= 30) {
-            type |= ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE;
-        }
-        startForeground(NOTIFICATION, notification(), type);
+        int sound = showService(intent.getIntExtra(SOUND, SILENT));
 
         MediaProjectionManager manager =
                 (MediaProjectionManager) getSystemService(MEDIA_PROJECTION_SERVICE);
@@ -134,6 +135,32 @@ public final class RecordService extends Service {
         screen = projection.createVirtualDisplay("Helix", size[0], size[1], metrics.densityDpi,
                 DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, surface, null, main);
         surface.release();  // L'écran virtuel garde la sienne.
+        if (screen == null) throw new IOException("Écran virtuel refusé");
+    }
+
+    /**
+     * À faire avant tout le reste, sinon Android arrête l'appli. Renvoie le son permis : sans droit
+     * au micro en arrière-plan, la vidéo est muette.
+     */
+    private int showService(int sound) {
+        int screenOnly = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION;
+        if (sound == MICROPHONE && Build.VERSION.SDK_INT >= 30) {
+            try {
+                startForeground(NOTIFICATION, notification(),
+                        screenOnly | ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE);
+                return sound;
+            } catch (RuntimeException refused) {
+                Log.w("Helix", "Micro refusé", refused);
+                sound = SILENT;
+            }
+        }
+        startForeground(NOTIFICATION, notification(), screenOnly);
+        return sound;
+    }
+
+    private boolean lowOnSpace() {
+        File folder = getExternalFilesDir(null);  // Sur le même stockage que la galerie.
+        return folder != null && folder.getUsableSpace() < SPACE_TO_KEEP;
     }
 
     /** null : vidéo muette, voulue ou parce qu'Android refuse le son. */
@@ -180,7 +207,8 @@ public final class RecordService extends Service {
             boolean saved = NativeBridge.finishRecorder();
             if (file != null) {
                 try {
-                    if (saved) file.keep(); else file.discard();
+                    if (saved) saved = file.keep();
+                    if (!saved) file.discard();
                 } catch (RuntimeException lost) {
                     Log.w("Helix", "Vidéo perdue", lost);
                     saved = false;

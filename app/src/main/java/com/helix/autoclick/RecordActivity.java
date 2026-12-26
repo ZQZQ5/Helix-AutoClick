@@ -10,6 +10,9 @@ import android.media.projection.MediaProjectionConfig;
 import android.media.projection.MediaProjectionManager;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.util.Log;
 import android.widget.Toast;
 
 /**
@@ -22,31 +25,50 @@ public final class RecordActivity extends Activity {
     private static final int ASK_SOUND = 1;
     private static final int ASK_SCREEN = 2;
 
-    private static boolean asking;
+    private static final long OPENING_MS = 3000;
+
+    private static RecordActivity current;
+    private static int attempts;
+    private static int opening;  // La demande qui n'est pas encore à l'écran ; 0 si aucune.
 
     private int sound;
     private boolean answered;
 
     /** @param sound une des constantes de RecordService. */
     static void open(Context context, int sound) {
-        context.startActivity(new Intent(context, RecordActivity.class)
-                .putExtra(SOUND, sound)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION));
+        int attempt = ++attempts;
+        opening = attempt;
+        try {
+            context.startActivity(new Intent(context, RecordActivity.class)
+                    .putExtra(SOUND, sound)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION));
+        } catch (RuntimeException refused) {
+            Log.w("Helix", "Demande de vidéo refusée", refused);
+        }
+        // Certains téléphones refusent en silence d'ouvrir un écran par-dessus une autre appli.
+        // Sans réponse, Helix garderait les clics suspendus.
+        new Handler(Looper.getMainLooper()).postDelayed(() -> {
+            if (opening != attempt) return;
+            opening = 0;
+            NativeBridge.recordingStopped(NativeBridge.RECORDING_FAILED);
+        }, OPENING_MS);
     }
 
     /** Une demande est à l'écran. Thread principal. */
     static boolean isAsking() {
-        return asking;
+        return current != null;
     }
 
     @Override
     protected void onCreate(Bundle saved) {
         super.onCreate(saved);
-        if (saved != null) {  // Processus relancé entre-temps : plus personne n'attend la réponse.
+        if (saved != null || opening == 0) {  // Relancé ou en retard : plus personne n'attend.
+            answered = true;
             finish();
             return;
         }
-        asking = true;
+        opening = 0;
+        current = this;
         sound = getIntent().getIntExtra(SOUND, RecordService.SILENT);
         if (sound != RecordService.SILENT && checkSelfPermission(Manifest.permission.RECORD_AUDIO)
                 != PackageManager.PERMISSION_GRANTED) {
@@ -84,21 +106,31 @@ public final class RecordActivity extends Activity {
         if (code == RESULT_OK && consent != null) {
             answered = true;
             RecordService.start(this, code, consent, sound);
+        } else {
+            cancel();
         }
         finish();
+    }
+
+    /** Aussitôt : onDestroy() peut venir dix secondes après, et les clics attendent la réponse. */
+    private void cancel() {
+        if (answered) return;
+        answered = true;
+        NativeBridge.recordingStopped(NativeBridge.RECORDING_CANCELLED);
     }
 
     @Override
     protected void onStop() {
         super.onStop();
         // Parti ailleurs sans répondre : Helix ne doit pas attendre indéfiniment.
+        cancel();
         if (!isFinishing()) finishAndRemoveTask();
     }
 
     @Override
     protected void onDestroy() {
         super.onDestroy();
-        asking = false;
-        if (!answered) NativeBridge.recordingStopped(NativeBridge.RECORDING_CANCELLED);
+        if (current == this) current = null;
+        cancel();
     }
 }

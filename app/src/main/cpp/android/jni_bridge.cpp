@@ -328,6 +328,8 @@ jobject startRecorder(JNIEnv* env, jclass, jint fd, jint width, jint height, job
     return nullptr;
 }
 
+jboolean recorderAlive(JNIEnv*, jclass) { return gRecorder && gRecorder->alive(); }
+
 jboolean finishRecorder(JNIEnv*, jclass) {
     const bool saved = gRecorder && gRecorder->finish();
     gRecorder.reset();
@@ -395,6 +397,7 @@ extern "C" JNIEXPORT jint JNI_OnLoad(JavaVM* vm, void*) {
         native("writePng", "(Landroid/graphics/Bitmap;II)Z", writePngCopy),
         native("startRecorder", "(IIILandroid/media/AudioRecord;[I)Landroid/view/Surface;",
                startRecorder),
+        native("recorderAlive", "()Z", recorderAlive),
         native("finishRecorder", "()Z", finishRecorder),
         native("recordingStarted", "()V", recordingStarted),
         native("recordingStopped", "(I)V", recordingStopped),

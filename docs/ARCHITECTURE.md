@@ -149,6 +149,9 @@ version installée. La même section devient le texte de la release.
   demande, `App::helixInTheWay()` suspend les clics : Helix ne doit jamais accepter à sa place.
 - `RecordService` ouvre l'écran et le son, puis tout passe au C++ : `android/screen_recorder` encode,
   `android/mp4_file` écrit, `android/sound_source` lit le son. Un thread par encodeur.
+- Chaque seconde, `RecordService` demande si la vidéo avance encore et s'il reste de la place : sinon il
+  la termine, car un MP4 interrompu est illisible. Pour la même raison, une mise à jour attend la fin
+  de la vidéo (`App::installUpdate()`).
 - `core/video_plan` donne les formats à essayer, du meilleur au plus modeste.
 - L'écran n'envoie d'image que s'il change : le chronomètre du panneau, redessiné chaque seconde, évite
   qu'une vidéo d'un écran immobile soit plus courte que prévu.
