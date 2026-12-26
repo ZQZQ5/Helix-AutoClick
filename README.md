@@ -6,7 +6,7 @@ C++ ; le Java se limite à ce qu'Android impose.
 
 ## Les outils
 
-Chacun a son bouton dans le panneau, qu'on peut retirer.
+Allumez ceux que vous voulez sur l'écran principal : tous, ou un seul. Le panneau ne montre qu'eux.
 
 ### Autoclick
 
@@ -15,7 +15,8 @@ Chacun a son bouton dans le panneau, qu'on peut retirer.
   - Intervalle libre, de 0 ms à plusieurs heures, fixe ou au hasard entre deux valeurs.
   - Cliquer seulement après un autre curseur, avec un délai fixe ou au hasard.
   - Cliquer seulement si une couleur est présente, ou absente, avec une pipette à loupe.
-  - Durée d'appui, nombre de clics, couleur du curseur.
+  - Durée d'appui et nombre de clics, qui recommence tant que la couleur surveillée est là.
+  - Couleur du curseur.
 - **Toucher ou glisser**, au choix pour chaque curseur, avec une arrivée à déplacer sur l'écran.
 - **Une config par appli**, chargée dès qu'elle s'ouvre, et jusqu'à neuf configs générales.
 - **Clic direct**, au choix : active le bouton de l'appli sans toucher l'écran, quand elle le permet.

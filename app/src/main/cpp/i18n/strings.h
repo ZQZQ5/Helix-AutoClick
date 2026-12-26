@@ -45,7 +45,6 @@ namespace helix {
       "3. Come back here, then open settings to turn Helix on.")                                  \
     X(OpenAppInfo, "Ouvrir la fiche de l'appli", "Open app info")                                 \
     X(Back, "Retour", "Back")                                                                     \
-    X(QuickSettings, "Réglages rapides", "Quick settings")                                        \
     X(ShowPanel, "Afficher le panneau", "Show panel")                                             \
     /* Menu : page générale */                                                                    \
     X(Settings, "Réglages", "Settings")                                                           \
@@ -54,9 +53,19 @@ namespace helix {
     X(Clicker, "Autoclick", "Autoclicker")                                                        \
     X(Capture, "Capture d'écran", "Screenshot")                                                   \
     X(Recorder, "Vidéo de l'écran", "Screen recording")                                           \
-    X(InPanel, "Bouton dans le panneau", "Button in the panel")                                   \
-    X(ClickerOffNote, "Sans ce bouton, les curseurs sont cachés et rien ne clique.",              \
-      "Without it, the cursors are hidden and nothing clicks.")                                   \
+    X(UseTool, "Utiliser cet outil", "Use this tool")                                             \
+    X(ToolNote, "Désactivé, son bouton disparaît du panneau.",                                    \
+      "When off, its button leaves the panel.")                                                   \
+    X(ClickerOffNote, "Désactivé, les curseurs sont cachés et rien ne clique.",                   \
+      "When off, the cursors are hidden and nothing clicks.")                                     \
+    /* Sur les cartes de l'écran principal. */                                                    \
+    X(InProgress, "En cours", "Running")                                                          \
+    X(FrameRateValue, "{} images/s", "{} fps")                                                    \
+    X(WithoutSound, "Sans son", "No sound")                                                       \
+    X(WithAppSound, "Son des applis", "App sound")                                                \
+    X(WithMicrophone, "Avec le micro", "With the mic")                                            \
+    X(Lossless, "Sans perte", "Lossless")                                                         \
+    X(NeedsAndroid, "Android {} ou plus", "Android {} or later")                                  \
     X(CaptureNote,                                                                                \
       "Chaque pixel de l'écran, sans perte ni Helix dessus. L'image va dans l'album Helix de "    \
       "votre galerie.",                                                                           \
@@ -195,6 +204,14 @@ namespace helix {
       "Safer, but 3 clicks per second at most.")                                            \
     X(ColorNeedsNewerAndroid, "Cette condition demande Android 11 ou plus récent.",               \
       "This condition needs Android 11 or later.")                                                \
+    X(AtATime, "{} à la fois", "{} at a time")                                                    \
+    X(AgainWhileThere, "Recommencer tant qu'elle est là", "Repeat while it is there")             \
+    X(AgainWhileGone, "Recommencer tant qu'elle est absente", "Repeat while it is gone")          \
+    X(AgainNote,                                                                                  \
+      "Une fois le nombre de clics atteint, Helix regarde l'écran et recommence. Désactivé, le "  \
+      "curseur s'arrête pour de bon.",                                                            \
+      "Once the number of clicks is reached, Helix looks at the screen and starts again. When "   \
+      "off, the cursor stops for good.")                                                          \
     X(Motion, "Geste", "Gesture")                                                                 \
     X(MotionLabel, "Action", "Action")                                                            \
     X(MotionTap, "Toucher", "Tap")                                                                \

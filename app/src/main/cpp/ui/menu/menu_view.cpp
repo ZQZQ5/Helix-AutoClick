@@ -4,6 +4,7 @@
 #include "ui/menu/cursor_page.h"
 #include "ui/menu/general_page.h"
 #include "ui/menu/host.h"
+#include "ui/menu/tool_pages.h"
 
 namespace helix {
 
@@ -16,13 +17,19 @@ MenuView::~MenuView() = default;
 
 void MenuView::open() { host_->open(std::make_unique<menu::GeneralPage>(*host_, actions_)); }
 
-void MenuView::openClicker() {
+void MenuView::openTool(Tool tool) {
     open();
-    host_->push(std::make_unique<menu::ClickerPage>(*host_, actions_));
+    switch (tool) {
+        case Tool::Clicker:
+            host_->push(std::make_unique<menu::ClickerPage>(*host_, actions_));
+            break;
+        case Tool::Recorder: host_->push(std::make_unique<menu::RecorderPage>()); break;
+        case Tool::Capture: host_->push(std::make_unique<menu::CapturePage>()); break;
+    }
 }
 
 void MenuView::openCursor(int id) {
-    openClicker();
+    openTool(Tool::Clicker);
     host_->push(std::make_unique<menu::CursorPage>(*host_, actions_, id));
 }
 

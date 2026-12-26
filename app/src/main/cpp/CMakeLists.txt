@@ -44,6 +44,7 @@ add_library(helix_core STATIC
     ui/panel_view.cpp
     ui/picker_view.cpp
     ui/scroller.cpp
+    ui/tool_grid.cpp
     ui/trajectory.cpp
     ui/update_dialog.cpp
     ui/menu/clicker_page.cpp

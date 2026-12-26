@@ -37,6 +37,16 @@ void camera(Canvas& canvas, Point center, float s, Color c) {
                 kStroke * s, c);
 }
 
+void clicker(Canvas& canvas, Point center, float s, Color c) {
+    canvas.ring(center, 8.4f * s, kStroke * s, c);
+    canvas.circle(center, 2.6f * s, c);
+}
+
+void record(Canvas& canvas, Point center, float s, Color ring, Color dot) {
+    canvas.ring(center, 8.4f * s, kStroke * s, ring);
+    canvas.circle(center, 4.4f * s, dot);
+}
+
 void arrowDown(Canvas& canvas, Point center, float s, Color c) {
     const Point tip = center + Point{0, 3.3f * s};
     canvas.line(center - Point{0, 3.3f * s}, tip, kStroke * s, c);

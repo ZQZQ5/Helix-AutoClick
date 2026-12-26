@@ -22,6 +22,9 @@ struct CursorPlan {
     ColorCondition color{};
     ClickMethod method = ClickMethod::Finger;
     std::optional<Swipe> swipe{};  // Un glissement, qui dure `press` en tout.
+
+    // `limit` se compte par série : à la fin de chacune, l'écran dit s'il faut recommencer.
+    bool inRounds() const { return limit > 0 && color.active() && color.again; }
 };
 
 using ClickPlan = std::vector<CursorPlan>;

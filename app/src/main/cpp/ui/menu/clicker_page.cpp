@@ -28,7 +28,7 @@ std::string summary(const Cursor& cursor, const UiState& state) {
 std::vector<Row> ClickerPage::rows(const UiState& state) {
     const Strings& t = state.strings;
     std::vector<Row> rows;
-    rows.push_back(toggle(t(Text::InPanel), state.config.tools.clicker,
+    rows.push_back(toggle(t(Text::UseTool), state.config.tools.clicker,
                           [](Config& next, int on) { next.tools.clicker = on != 0; }));
     if (!state.config.tools.clicker) rows.push_back(note(t(Text::ClickerOffNote)));
     rows.push_back(link(t(Text::Configuration),

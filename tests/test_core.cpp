@@ -86,7 +86,7 @@ Config richConfig() {
     cursor.afterCursor = 4;
     cursor.afterDelay = {90'000, Unit::Minutes};
     cursor.delaySpread = {true, {120'000, Unit::Minutes}};
-    cursor.color = {ColorRule::IsNot, 0x0A0B0C, 35, false, true};
+    cursor.color = {ColorRule::IsNot, 0x0A0B0C, 35, false, true, false};
     cursor.method = ClickMethod::Direct;
     cursor.motion = Motion::Swipe;
     cursor.swipeBy = {-0.125f, 0.5f};
@@ -569,6 +569,13 @@ TEST(waitsReadWellInBothLanguages) {
     CHECK_EQ(french.wait({800, Unit::Milliseconds}, {true, {1'500, Unit::Seconds}}),
              "800 ms – 1,5 s");
     CHECK_EQ(english.wait({1'500, Unit::Seconds}, {true, {3'000, Unit::Seconds}}), "1.5–3 s");
+}
+
+TEST(anUntouchedPanelMovesOffTheCards) {
+    const auto height = [](const std::string& text) { return deserialize(text, {}).panelY; };
+    CHECK(near(height("version=2\npanel_y=1400\n"), kPanelY));  // L'ancienne place d'office.
+    CHECK(near(height("version=2\npanel_y=1401\n"), 0.1401f));  // Une place choisie.
+    CHECK(near(height("version=2\ntool_clicker=1\npanel_y=1400\n"), 0.14f));
 }
 
 // --- Vidéo -----------------------------------------------------------------------------------------

@@ -27,6 +27,9 @@ Un module ne dépend que de ceux qui sont au-dessus de lui dans ce tableau.
 - **Deux façons de cliquer.** Le doigt simulé passe par `Gesture` ; le clic direct (`DirectClick`)
   demande au bouton de s'activer, sans toucher l'écran, et part en parallèle. Le `Planner` décide
   des deux, et repasse au doigt quand l'appli n'expose aucun bouton.
+- **Un nombre de clics avec une condition de couleur est une série** (`CursorPlan::inRounds()`). La
+  suivante demande une image de l'écran d'après le dernier clic, et une série interrompue repart de
+  zéro. Un tel curseur n'a donc jamais fini.
 - **On sait quand l'utilisateur pose un doigt, jamais quand il le lève** : Android ne le dit pas.
   La pause au toucher se termine donc par un délai.
 - **Les positions sont des fractions de l'écran**, valables après rotation ou changement d'écran.
@@ -76,7 +79,8 @@ en dessous, et le numéro ne change plus jamais, il est écrit dans les fichiers
 
 1. Son interrupteur dans `Tools` (`core/config.h`) et `config_store.cpp`.
 2. Son bouton dans `PanelView::slots()`, `draw()` et `touch()`, et son action dans `Actions`.
-3. Sa page dans `ui/menu/`, et sa ligne dans `GeneralPage::addTools()`.
+3. Sa page dans `ui/menu/`, sa ligne dans `GeneralPage::addTools()`, et sa carte dans `ui/tool_grid`
+   (`drawCard()`, `details()`), à la suite de `kTools`.
 4. S'il reste actif après l'appui : `App` l'arrête quand le panneau est masqué, quand le service se
    coupe et quand son bouton est retiré. Rien ne tourne sans un bouton visible pour l'arrêter.
 

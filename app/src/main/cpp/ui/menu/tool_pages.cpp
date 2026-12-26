@@ -5,9 +5,10 @@ namespace helix::menu {
 std::vector<Row> CapturePage::rows(const UiState& state) {
     const Strings& t = state.strings;
     if (!state.canCapture) return {note(t(Text::CaptureNeedsNewerAndroid))};
-    return {toggle(t(Text::InPanel), state.config.tools.capture,
+    return {toggle(t(Text::UseTool), state.config.tools.capture,
                    [](Config& next, int on) { next.tools.capture = on != 0; }),
-            note(t(Text::CaptureNote)), note(t(Text::ProtectedNote))};
+            note(t(state.config.tools.capture ? Text::CaptureNote : Text::ToolNote)),
+            note(t(Text::ProtectedNote))};
 }
 
 std::vector<Row> RecorderPage::rows(const UiState& state) {
@@ -20,7 +21,7 @@ std::vector<Row> RecorderPage::rows(const UiState& state) {
     const std::vector<std::string> sounds{t(Text::SoundNone), t(Text::SoundApps),
                                           t(Text::SoundMicrophone)};
     std::vector<Row> rows{
-        toggle(t(Text::InPanel), state.config.tools.recorder,
+        toggle(t(Text::UseTool), state.config.tools.recorder,
                [](Config& next, int on) { next.tools.recorder = on != 0; }),
         choice(t(Text::Quality), qualities, recording.quality,
                [](Config& next, int quality) { next.recording.quality = quality; }),

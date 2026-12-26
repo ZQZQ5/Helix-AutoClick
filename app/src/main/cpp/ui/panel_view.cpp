@@ -221,8 +221,7 @@ void PanelView::drawRecord(Canvas& canvas, Point center, const RecorderState& re
     if (!recorder.recording()) {
         // Android demande l'accord, ou le fichier se termine : le bouton attend.
         const float wait = recorder.idle() ? 1.f : 0.4f;
-        canvas.ring(center, 8.4f * u, 1.7f * u, idle.fade(wait));
-        canvas.circle(center, 4.4f * u, theme::kRed.fade(shown * wait * (idle.a > 0.5f ? 1 : 0.4f)));
+        icons::record(canvas, center, u, idle.fade(wait), theme::kRed.fade(idle.a * wait));
         return;
     }
     canvas.roundRect(Rect::around(center - Point{0, 7 * u}, 13 * u, 13 * u), 3 * u,

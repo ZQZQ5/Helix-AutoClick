@@ -262,6 +262,12 @@ void Host::tapRow(const Layout& l, const Target& target, const UiState& state) {
                 armed_ = row.label;
             }
             break;
+        case Kind::SwitchLink:
+            if (target.zone == 0) {
+                row.action();
+                break;
+            }
+            [[fallthrough]];
         case Kind::Switch: store(row.current == 0 ? 1 : 0); break;
         case Kind::Choice:
         case Kind::Palette: store(target.zone); break;
@@ -342,7 +348,7 @@ bool Host::drawRows(Canvas& canvas, Layout& l, const UiState& state, float dt) {
             look.pressed = pressed_.zone;
         }
         look.armed = !armed_.empty() && armed_ == placed.row.label;
-        if (placed.row.kind == Kind::Switch) {
+        if (placed.row.switches()) {
             const Eased& on = stepSwitch(placed.row, state, dt);
             look.on = on.value();
             moving = on.moving() || moving;

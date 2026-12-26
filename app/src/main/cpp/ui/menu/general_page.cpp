@@ -42,20 +42,23 @@ void GeneralPage::addVersion(std::vector<Row>& rows, const UiState& state) {
 
 void GeneralPage::addTools(std::vector<Row>& rows, const UiState& state) {
     const Strings& t = state.strings;
-    const Tools& tools = state.config.tools;
-    const auto add = [&](Text name, bool shown, std::string summary, auto open) {
-        rows.push_back(link(t(name), shown ? std::move(summary) : t(Text::SummaryOff), open));
+    // `usable` : sur un Android trop ancien, il n'y a rien à allumer, et la page dit pourquoi.
+    const auto add = [&](Tool tool, bool usable, auto page) {
+        Action open = [this, page] { navigator_.push(page()); };
+        rows.push_back(usable ? switchLink(
+                                    t(nameOf(tool)), state.config.tools.uses(tool),
+                                    [tool](Config& next, int on) { next.tools[tool] = on != 0; },
+                                    std::move(open))
+                              : link(t(nameOf(tool)), "", std::move(open)));
     };
-    const std::size_t cursors = state.config.cursors.size();
     rows.push_back(section(t(Text::Tools)));
-    add(Text::Clicker, tools.clicker,
-        cursors == 1 ? std::string(t(Text::OneCursor))
-                     : t(Text::ManyCursors, std::to_string(cursors)),
-        [this] { navigator_.push(std::make_unique<ClickerPage>(navigator_, actions_)); });
-    add(Text::Capture, tools.capture, "PNG",
-        [this] { navigator_.push(std::make_unique<CapturePage>()); });
-    add(Text::Recorder, tools.recorder, "MP4",
-        [this] { navigator_.push(std::make_unique<RecorderPage>()); });
+    add(Tool::Clicker, true, [this]() -> std::unique_ptr<Page> {
+        return std::make_unique<ClickerPage>(navigator_, actions_);
+    });
+    add(Tool::Recorder, state.canRecord,
+        []() -> std::unique_ptr<Page> { return std::make_unique<RecorderPage>(); });
+    add(Tool::Capture, state.canCapture,
+        []() -> std::unique_ptr<Page> { return std::make_unique<CapturePage>(); });
 }
 
 void GeneralPage::addDisplay(std::vector<Row>& rows, const UiState& state) {

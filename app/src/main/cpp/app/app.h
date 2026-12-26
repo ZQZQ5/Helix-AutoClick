@@ -109,7 +109,7 @@ private:
     void takeScreenshot() override;
     void toggleRecording() override;
     void openMenu() override;
-    void openClickerMenu() override;
+    void openToolMenu(Tool tool) override;
     void openCursorMenu(int id) override;
     void closeMenu() override;
     void applyConfig(const Config& config, bool final) override;

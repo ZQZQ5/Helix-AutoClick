@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -46,11 +47,20 @@ enum class Motion {
 };
 inline constexpr Motion kLastMotion = Motion::Swipe;
 
-// Les outils de Helix. Chacun a son bouton dans le panneau, qu'on peut retirer.
+// Les outils de Helix, dans l'ordre où l'écran principal les montre.
+enum class Tool { Clicker, Recorder, Capture };
+inline constexpr std::array kTools{Tool::Clicker, Tool::Recorder, Tool::Capture};
+
+// Ceux que l'utilisateur a allumés. Chacun a son bouton dans le panneau.
 struct Tools {
     bool clicker = true;
     bool capture = true;
     bool recorder = true;
+
+    bool& operator[](Tool tool) {
+        return tool == Tool::Capture ? capture : tool == Tool::Recorder ? recorder : clicker;
+    }
+    bool uses(Tool tool) const { return Tools(*this)[tool]; }
 
     friend bool operator==(const Tools&, const Tools&) = default;
 };
@@ -82,6 +92,9 @@ struct ColorCondition {
     // Faux tant que `rgb` n'a été ni choisi ni lu : l'appli prend alors d'elle-même la couleur
     // sous le curseur, plutôt que de surveiller un noir que personne n'a demandé.
     bool chosen = false;
+    // Une fois le nombre de clics atteint, regarder l'écran et recommencer si la condition est
+    // encore remplie. Sinon, ce nombre est un total, et le curseur s'arrête pour de bon.
+    bool again = true;
 
     bool active() const { return rule != ColorRule::Off; }
     void choose(std::uint32_t color) {
@@ -157,6 +170,7 @@ struct Cursor {
     friend bool operator==(const Cursor&, const Cursor&) = default;
 };
 
+inline constexpr float kPanelY = 0.37f;
 inline constexpr std::size_t kMaxCursors = 30;
 inline constexpr int kMinOpacity = 20;
 inline constexpr std::int64_t kMaxPressMs = 60'000;  // Limite d'Android pour un geste.
@@ -235,9 +249,10 @@ struct Config : Setup {
     int panelSize = 1;  // 0 petit, 1 moyen, 2 grand.
     int cursorSize = 1;
     int panelOpacity = 100;  // En pourcent, de kMinOpacity à 100.
-    // En haut à droite : sur l'écran principal, il ne recouvre que le grand logo.
+    // À droite, sous la première ligne de cartes de l'écran principal : il ne recouvre alors que
+    // les places libres.
     bool panelOnRight = true;
-    float panelY = 0.14f;  // Haut du panneau, en fraction de la hauteur d'écran.
+    float panelY = kPanelY;  // Haut du panneau, en fraction de la hauteur d'écran.
     bool keepAwake = false;  // Pas de mise en veille tant que le panneau est affiché.
     bool overlayVisible = false;
     bool compact = false;  // Mode mini : pastille seule, curseurs cachés.

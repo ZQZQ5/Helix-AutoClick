@@ -98,6 +98,7 @@ void visitCursor(auto& file, auto& cursor) {
     file.number("color_tolerance", cursor.color.tolerance, 0, 100);
     file.flag("color_recheck", cursor.color.recheck);
     file.flag("color_chosen", cursor.color.chosen);
+    file.flag("color_again", cursor.color.again);
     file.choice("method", cursor.method, kLastClickMethod);
     file.choice("motion", cursor.motion, kLastMotion);
     file.offset("swipe_x", cursor.swipeBy.x);
@@ -194,6 +195,10 @@ public:
     void text(const std::string& key, std::string& value) const {
         const auto found = section_.find(key);
         if (found != section_.end()) value = found->second;
+    }
+    bool is(const std::string& key, const std::string& written) const {
+        const auto found = section_.find(key);
+        return found != section_.end() && found->second == written;
     }
     void duration(const std::string& key, Duration& value, std::int64_t maxMs) const {
         number(key + "_ms", value.ms, 0, maxMs);
@@ -348,6 +353,12 @@ Config deserialize(const std::string& text, const Config& defaults) {
         readVersion1(file.globals, config);
     }
     repairLinks(config);
+
+    // Fichier d'avant les outils : une hauteur jamais choisie suit la nouvelle, le panneau
+    // recouvrirait sinon une carte de l'écran principal.
+    if (!file.globals.contains("tool_clicker") && globals.is("panel_y", "1400")) {
+        config.panelY = kPanelY;
+    }
 
     if (!file.profiles.empty()) config.profiles.clear();
     for (File::Saved& saved : file.profiles) {

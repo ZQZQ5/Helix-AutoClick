@@ -598,9 +598,9 @@ void App::openMenu() {
     showMenu();
 }
 
-void App::openClickerMenu() {
+void App::openToolMenu(Tool tool) {
     platform_->askAppInFront();
-    menu_.openClicker();
+    menu_.openTool(tool);
     showMenu();
 }
 

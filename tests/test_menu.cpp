@@ -195,21 +195,24 @@ TEST(general_lists_the_tools_in_both_languages) {
               Text::PanelSize, Text::CursorSize, Text::PanelOpacity, Text::LanguageLabel}) {
             CHECK(f.has(label));
         }
-        CHECK_EQ(f.row(Text::Clicker).value, Strings(language)(Text::ManyCursors, "3"));
         for (const Text tool : {Text::Clicker, Text::Capture, Text::Recorder}) {
+            // L'interrupteur agit sans quitter la liste, et le nom ouvre la page.
             f.openGeneral();
-            f.tap(tool);
-            CHECK_EQ(f.title(), f.t(tool));
-            // Retirer son bouton du panneau se voit dans la liste, et se défait.
-            f.tap(Text::InPanel);
-            f.tapAt(f.layout().back.center());
+            f.tap(tool, 1);
             CHECK_EQ(f.title(), f.t(Text::Settings));
-            CHECK_EQ(f.row(tool).value, f.t(Text::SummaryOff));
+            CHECK_EQ(f.row(tool).current, 0);
+            f.tap(tool, 1);
+            CHECK_EQ(f.row(tool).current, 1);
+            f.tap(tool, 0);
+            CHECK_EQ(f.title(), f.t(tool));
+            f.tap(Text::UseTool);
+            f.tapAt(f.layout().back.center());
+            CHECK_EQ(f.row(tool).current, 0);
         }
         CHECK(f.config().tools == (Tools{false, false, false}));
         f.openClicker();
         CHECK(f.has(Text::ClickerOffNote));
-        f.tap(Text::InPanel);
+        f.tap(Text::UseTool);
         CHECK(f.config().tools == (Tools{true, false, false}));
         CHECK(!f.has(Text::ClickerOffNote));
     }
@@ -239,7 +242,7 @@ TEST(tools_say_which_android_they_need) {
     f.canCapture = f.canRecord = false;
     f.openGeneral();
     f.tap(Text::Capture);
-    CHECK(f.has(Text::CaptureNeedsNewerAndroid) && !f.has(Text::InPanel));
+    CHECK(f.has(Text::CaptureNeedsNewerAndroid) && !f.has(Text::UseTool));
     f.openGeneral();
     f.tap(Text::Recorder);
     CHECK(f.has(Text::RecorderNeedsNewerAndroid) && !f.has(Text::Quality));
@@ -250,7 +253,7 @@ TEST(clicker_lists_everything_in_both_languages) {
         Fixture f(3, language);
         CHECK_EQ(f.title(), f.t(Text::Clicker));
         for (const Text label :
-             {Text::InPanel, Text::Configuration, Text::AllCursors, Text::Interval,
+             {Text::UseTool, Text::Configuration, Text::AllCursors, Text::Interval,
               Text::PressDuration, Text::ClickCount, Text::Cursors, Text::AddCursor,
               Text::YourFinger, Text::PauseOnTouch}) {
             CHECK(f.has(label));
@@ -850,6 +853,28 @@ TEST(color_condition) {
     CHECK_EQ(f.title(), f.t(Text::WatchedColor));
 }
 
+TEST(count_starts_again_while_the_color_is_there) {
+    for (const Language language : kBoth) {
+        Fixture f(2, language);
+        f.cursor(2).color.rule = ColorRule::Is;
+        f.openCursor(2);
+        CHECK(!f.has(Text::AgainWhileThere));  // Sans fin : rien à recommencer.
+        f.tap(Text::ClickCount);
+        f.type("1");
+        f.confirm();
+        CHECK_EQ(f.row(Text::ClickCount).value, Strings(language)(Text::AtATime, "1"));
+        CHECK_EQ(f.row(Text::AgainWhileThere).current, 1);  // D'office.
+        CHECK(f.has(Text::AgainNote));
+        f.tap(Text::AgainWhileThere);
+        CHECK(!f.cursor(2).color.again);
+        CHECK_EQ(f.row(Text::ClickCount).value, std::string("1"));  // De nouveau un total.
+        f.tap(Text::ColorRuleLabel, 2);
+        CHECK(f.has(Text::AgainWhileGone) && !f.has(Text::AgainWhileThere));
+        f.tap(Text::ColorRuleLabel, 0);
+        CHECK(!f.has(Text::AgainWhileGone));
+    }
+}
+
 TEST(color_condition_needs_a_recent_android) {
     Fixture f(2);
     f.canCapture = false;
@@ -1294,7 +1319,7 @@ TEST(menu_view_opens_on_the_right_page) {
     tap(f.reveal(f.t(Text::CursorEnabled)));
     CHECK(!f.cursor(2).enabled);
 
-    view.openClicker();
+    view.openTool(Tool::Clicker);
     f.openClicker();
     tap(f.reveal(f.t(Text::PauseOnTouch)));
     CHECK(f.config().pauseOnTouch);

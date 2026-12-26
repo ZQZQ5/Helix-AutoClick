@@ -40,7 +40,7 @@ struct NoActions : Actions {
     void takeScreenshot() override {}
     void toggleRecording() override {}
     void openMenu() override {}
-    void openClickerMenu() override {}
+    void openToolMenu(Tool) override {}
     void openCursorMenu(int) override {}
     void closeMenu() override {}
     void applyConfig(const Config&, bool) override {}

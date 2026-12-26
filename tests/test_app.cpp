@@ -261,8 +261,8 @@ struct Fixture {
         CHECK(window(kMenuSurface) == nullptr);
         redraw();
     }
-    // Ligne « Afficher le panneau », dans la carte ancrée en bas de l'écran principal.
-    void tapShowPanel() { tap(kHomeSurface, {screen.w / 2, screen.h - (20 + 62 + 28) * kDensity}); }
+    // « Afficher le panneau », dans la barre en bas de l'écran principal.
+    void tapShowPanel() { tap(kHomeSurface, {screen.w / 4, screen.h - (20 + 28) * kDensity}); }
 
     void drag(SurfaceId surface, Point to) {
         const Rect from = window(surface)->bounds;
@@ -647,9 +647,10 @@ TEST(helixNeverClicksItself) {
 }
 
 TEST(ownClicksDoNotDriveTheHomeScreen) {
-    // Curseur posé sur la ligne « Intervalle » : la suivre rouvrirait le menu sans fin.
+    // Curseur posé sur la roue crantée du bas : la suivre rouvrirait le menu sans fin.
     Config config = Fixture::visible();
-    config.cursors.front().position = {0.4f, 1 - (20 + 31) * kDensity / kPhone.h};
+    config.cursors.front().position = {1 - (20 + 28) * kDensity / kPhone.w,
+                                       1 - (20 + 28) * kDensity / kPhone.h};
     Fixture f(config);
     const Point at = f.cursorWindows().front().bounds.center();
     const auto click = [&] {
@@ -1039,7 +1040,7 @@ TEST(removingAToolStopsIt) {
     f.tapPanel(kRun);
     CHECK(f.running());
     f.openClicker();
-    f.press(kMenuSurface, f.menuRow(Fixture::Page::Clicker, Text::InPanel));
+    f.press(kMenuSurface, f.menuRow(Fixture::Page::Clicker, Text::UseTool));
     f.press(kMenuSurface, {5, 5});
     CHECK(!f.saved().tools.clicker);
     CHECK(f.cursorWindows().empty());

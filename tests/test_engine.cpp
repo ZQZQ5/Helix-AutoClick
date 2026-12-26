@@ -60,6 +60,12 @@ CursorPlan follower(int id, int leader, Millis delay = 0ms, Millis press = 5ms) 
 
 CursorPlan onColor(CursorPlan c, ColorRule rule, bool recheck, std::uint32_t rgb = kRed) {
     c.color = {rule, rgb, 10, recheck};
+    c.color.again = false;  // Le nombre de clics est un total, sauf avec inRounds().
+    return c;
+}
+
+CursorPlan inRounds(CursorPlan c) {
+    c.color.again = true;
     return c;
 }
 
@@ -821,6 +827,81 @@ TEST(anOldCaptureNeverReplacesANewOne) {
     p.setColors({{1, kBlue}}, at(200));
     p.setColors({{1, kRed}}, at(100));
     CHECK(!p.nextDue());
+}
+
+TEST(aColorStillThereStartsTheCountAgain) {
+    for (const bool recheck : {false, true}) {
+        Planner p;
+        p.start({inRounds(onColor(cursor(1, 20ms, 5ms, 1), ColorRule::Is, recheck))}, at(0));
+        p.setColors({{1, kRed}}, at(0));
+        CHECK_EQ(p.plan(at(0)).size(), 1u);
+        CHECK(!p.finished());
+        CHECK(!p.nextDue());  // Même un relevé tout récent ne suffit pas : il date d'avant le clic.
+        CHECK(p.plan(at(200)).empty());
+        p.setColors({{1, kRed}}, at(3));  // Pendant l'appui.
+        CHECK(!p.nextDue());
+        for (int round = 1; round <= 5; ++round) {
+            p.setColors({{1, kRed}}, at(round * 400));
+            CHECK_EQ(p.plan(at(round * 400 + 40)).size(), 1u);
+            CHECK(!p.nextDue());
+        }
+        p.setColors({{1, kBlue}}, at(2400));
+        CHECK(p.plan(at(2440)).empty());
+        CHECK(!p.finished());  // Elle peut revenir.
+        p.setColors({{1, kRed}}, at(9000));
+        CHECK_EQ(p.plan(at(9040)).size(), 1u);
+    }
+}
+
+TEST(aRoundIsWholeOrStartsOver) {
+    Planner p;
+    p.start({inRounds(onColor(cursor(1, 20ms, 5ms, 3), ColorRule::Is, false))}, at(0));
+    p.setColors({{1, kRed}}, at(0));
+    CHECK_EQ(p.plan(at(0)).size(), 3u);  // La série, pas plus.
+    CHECK(p.plan(at(100)).empty());
+    p.setColors({{1, kRed}}, at(400));
+    CHECK_EQ(p.plan(at(440)).size(), 3u);
+
+    // Partie après un seul clic : à son retour, trois clics, pas les deux qui manquaient.
+    p.start({inRounds(onColor(cursor(1, 200ms, 5ms, 3), ColorRule::Is, false))}, at(0));
+    p.setColors({{1, kRed}}, at(0));
+    CHECK_EQ(p.plan(at(0)).size(), 1u);
+    p.setColors({{1, kBlue}}, at(100));
+    CHECK(!p.nextDue());
+    p.setColors({{1, kRed}}, at(1000));
+    int clicks = 0;
+    for (int ms = 1000; ms < 2400; ms += 10) clicks += static_cast<int>(p.plan(at(ms)).size());
+    CHECK_EQ(clicks, 3);
+    CHECK(!p.finished());
+}
+
+TEST(changingTheCountingStartsFromZero) {
+    CursorPlan total = onColor(cursor(1, 20ms, 5ms, 2), ColorRule::Is, false);
+    Planner p;
+    p.start({total}, at(0));
+    p.setColors({{1, kRed}}, at(0));
+    CHECK_EQ(p.plan(at(0)).size(), 2u);
+    CHECK(p.finished());
+    p.update({inRounds(total)}, at(100));
+    CHECK(!p.finished());
+    CHECK_EQ(p.plan(at(110)).size(), 2u);
+    p.update({total}, at(200));
+    p.setColors({{1, kRed}}, at(400));
+    CHECK_EQ(p.plan(at(440)).size(), 2u);
+    CHECK(p.finished());
+}
+
+TEST(aCancelledRoundIsDoneAgain) {
+    Planner p;
+    p.start({inRounds(onColor(cursor(1, 20ms, 5ms, 3), ColorRule::Is, false))}, at(0));
+    p.setColors({{1, kRed}}, at(0));
+    const std::size_t first = p.plan(at(0)).size();
+    CHECK_EQ(first, 3u);
+    p.rollback(at(22), at(300));  // Seul le premier appui a eu lieu.
+    p.setColors({{1, kRed}}, at(290));
+    std::size_t clicks = 0;
+    for (int ms = 300; ms < 700; ms += 10) clicks += p.plan(at(ms)).size();
+    CHECK_EQ(clicks, 2u);
 }
 
 // ==== Planner : fin ====

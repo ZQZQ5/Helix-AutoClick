@@ -489,6 +489,20 @@ int main(int argc, char** argv) {
         {"menu_en", menu(kPhone, Language::English, 0)},
         {"menu_curseur", menu(kPhone, Language::French, 1)},
         {"menu_couleur", menu(kPhone, Language::French, 2)},
+        {"menu_serie", [](const std::string& file, const std::string& config) {
+             Config c = sample(Language::French);
+             c.cursors[1].ownTiming = true;
+             c.cursors[1].timing.clickLimit = 1;
+             Stage stage(kPhone, c, config);
+             stage.hold(2);
+             stage.scrollMenu(400);
+             stage.save(file);
+         }},
+        {"un_seul_outil", [](const std::string& file, const std::string& config) {
+             Config c = sample(Language::French);
+             c.tools = {true, false, false};
+             Stage(kPhone, c, config).save(file);
+         }},
         {"menu_suiveur_en", menu(kPhone, Language::English, 3)},
         {"menu_doigt", below(Language::French, 0, 330)},
         {"menu_doigt_en", below(Language::English, 0, 330)},

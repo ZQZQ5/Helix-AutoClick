@@ -45,6 +45,12 @@ Timing* ownTimingOf(Config& next, int id) {
     return &cursor->timing;
 }
 
+// Son nombre de clics recommence tant que la couleur le permet.
+bool inRounds(const Cursor& cursor, const UiState& state) {
+    return cursor.color.active() && cursor.color.again && state.canCapture &&
+           state.config.timingOf(cursor).clickLimit > 0;
+}
+
 }  // namespace
 
 std::vector<Row> CursorPage::rows(const UiState& state) {
@@ -118,6 +124,8 @@ void CursorPage::addTiming(std::vector<Row>& rows, const Cursor& cursor, const U
     addTimingRows(rows, state, navigator_, state.config.timingOf(cursor),
                   cursor.trigger == Trigger::Interval, !cursor.swipes(),
                   [id = id_](Config& next) { return ownTimingOf(next, id); });
+    // La dernière ligne, le nombre de clics, est alors une série et non un total.
+    if (inRounds(cursor, state)) rows.back().value = t(Text::AtATime, rows.back().value);
 }
 
 void CursorPage::addMotion(std::vector<Row>& rows, const Cursor& cursor, const UiState& state) {
@@ -188,6 +196,12 @@ void CursorPage::addColor(std::vector<Row>& rows, const Cursor& cursor, const Ui
     rows.push_back(toggle(t(Text::Recheck), color.recheck,
                           onCursor(id_, [](Cursor& c, int on) { c.color.recheck = on != 0; })));
     rows.push_back(note(t(Text::RecheckNote)));
+    if (state.config.timingOf(cursor).clickLimit == 0) return;  // Il ne s'arrête déjà jamais.
+    rows.push_back(toggle(t(color.rule == ColorRule::Is ? Text::AgainWhileThere
+                                                        : Text::AgainWhileGone),
+                          color.again,
+                          onCursor(id_, [](Cursor& c, int on) { c.color.again = on != 0; })));
+    rows.push_back(note(t(Text::AgainNote)));
 }
 
 void CursorPage::addAppearance(std::vector<Row>& rows, const Cursor& cursor,

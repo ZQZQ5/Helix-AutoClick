@@ -28,7 +28,9 @@ struct Range {
 };
 
 struct Row {
-    enum class Kind { Section, Note, Link, Switch, Choice, Slider, Palette, Preview, Button };
+    enum class Kind {
+        Section, Note, Link, Switch, SwitchLink, Choice, Slider, Palette, Preview, Button
+    };
 
     Kind kind = Kind::Note;
     std::string label;
@@ -48,6 +50,8 @@ struct Row {
 
     Store store;    // Interrupteur, choix, curseur glissant, palette (indice).
     Action action;  // Lien, bouton.
+
+    bool switches() const { return kind == Kind::Switch || kind == Kind::SwitchLink; }
 };
 
 inline Row section(std::string label) {
@@ -79,6 +83,14 @@ inline Row toggle(std::string label, bool on, Store store) {
     row.label = std::move(label);
     row.current = on ? 1 : 0;
     row.store = std::move(store);
+    return row;
+}
+
+// Le libellé mène à une page ; à sa droite, l'interrupteur agit sans l'ouvrir.
+inline Row switchLink(std::string label, bool on, Store store, Action open) {
+    Row row = toggle(std::move(label), on, std::move(store));
+    row.kind = Row::Kind::SwitchLink;
+    row.action = std::move(open);
     return row;
 }
 

@@ -77,7 +77,7 @@ private:
         std::optional<Time> due;  // Prochain clic ; vide = attend un autre curseur.
         Time beat{};              // L'heure idéale de ce clic, avant report par schedule().
         Millis delay{0};          // Suiveur : attente tirée pour ce clic, comprise dans `beat`.
-        std::int64_t done = 0;
+        std::int64_t done = 0;  // Par série : depuis que la couleur est là.
         Time lastClickStart = Time::min();  // Time::min() : n'a pas encore cliqué.
         Time lastClickEnd = Time::min();
         std::optional<Reading> color;
@@ -109,6 +109,7 @@ private:
     // Conditions de clic.
     static bool mayClick(const Progress& cursor, Time at);
     static bool limitReached(const Progress& cursor);
+    static bool roundDone(const Progress& cursor);
     static bool colorAllows(const Progress& cursor, Time at);
     static bool usesFinger(const Progress& cursor, Time at);
 

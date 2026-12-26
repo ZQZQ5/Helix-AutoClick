@@ -64,6 +64,13 @@ struct UiState {
     RecorderState recorder{};
 };
 
+// Le nom d'un outil, partout le même.
+inline Text nameOf(Tool tool) {
+    return tool == Tool::Capture    ? Text::Capture
+           : tool == Tool::Recorder ? Text::Recorder
+                                    : Text::Clicker;
+}
+
 // Tout ce qu'une vue peut demander.
 class Actions {
 public:
@@ -104,7 +111,7 @@ public:
 
     // Menu
     virtual void openMenu() = 0;
-    virtual void openClickerMenu() = 0;  // Directement sur la page de l'autoclick.
+    virtual void openToolMenu(Tool tool) = 0;  // Directement sur la page d'un outil.
     virtual void openCursorMenu(int id) = 0;
     virtual void closeMenu() = 0;
     // `final` : false pendant un glissement, pour n'enregistrer qu'au lever du doigt.

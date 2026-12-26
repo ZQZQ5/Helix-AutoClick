@@ -19,6 +19,7 @@ constexpr float kKnob = 8;
 constexpr float kSwatch = 12;  // Rayon.
 constexpr float kPreview = 88;
 constexpr float kButton = 46;
+constexpr float kSwitchZone = 72;  // Interrupteur d'un SwitchLink, marge comprise.
 constexpr float kMark = 36;  // Place d'une marque de curseur devant le libellé.
 
 // En dessous, une couleur demande un texte blanc.
@@ -112,6 +113,12 @@ void place(TextEngine& text, const Column& card, PlacedRow& placed, float y) {
             if (row.action) placed.zones = {placed.rect};
             break;
         case Kind::Switch: placed.zones = {placed.rect}; break;
+        case Kind::SwitchLink: {
+            const float open = placed.rect.w - kSwitchZone * u;
+            placed.zones = {{placed.rect.x, y, open, placed.rect.h},
+                            {placed.rect.x + open, y, placed.rect.w - open, placed.rect.h}};
+            break;
+        }
         case Kind::Choice: placeChoice(text, card, placed); break;
         case Kind::Slider: {
             placed.rect.h = kSlider * u;
@@ -199,6 +206,21 @@ void drawSwitch(const Painter& p, const PlacedRow& placed, float on) {
     const Rect track = switchTrack(area.right(), area.center().y, p.u);
     p.toggle(track, on);
     drawLabel(p, placed.row, {area.x, area.y, track.x - area.x - 12 * p.u, area.h});
+}
+
+void drawSwitchLink(const Painter& p, const PlacedRow& placed, float on) {
+    const float u = p.u;
+    const Rect area = content(placed, u);
+    const float middle = area.center().y;
+    const float edge = placed.zones[1].x;
+    p.toggle(switchTrack(area.right(), middle, u), on);
+    // Un filet sépare ce qui ouvre de ce qui bascule.
+    p.canvas.roundRect({std::round(edge), middle - 11 * u, hairline(u), 22 * u}, 0,
+                       theme::kLineStrong);
+    icons::chevron(p.canvas, {edge - 15 * u, middle}, 0.9f * u, 1, theme::kTextDim);
+    p.label(placed.row.label, theme::body(15 * p.su),
+            {area.x, area.y, edge - 28 * u - area.x, area.h},
+            mix(theme::kTextDim, theme::kText, on));
 }
 
 void drawChoice(const Painter& p, const PlacedRow& placed, int pressed) {
@@ -326,8 +348,9 @@ void drawRow(const Painter& p, const PlacedRow& placed, const RowLook& look) {
     } else if (placed.divided) {
         p.divider(area.x, area.y, area.w);
     }
-    if (look.pressed >= 0 && (row.kind == Kind::Link || row.kind == Kind::Switch)) {
-        p.canvas.roundRect(placed.rect.inset(3 * u), theme::kRadiusMd * u, theme::kSurface2);
+    if (look.pressed >= 0 && (row.kind == Kind::Link || row.switches())) {
+        const Rect zone = placed.zones[static_cast<std::size_t>(look.pressed)];
+        p.canvas.roundRect(zone.inset(3 * u), theme::kRadiusMd * u, theme::kSurface2);
     }
     switch (row.kind) {
         case Kind::Section:
@@ -337,6 +360,7 @@ void drawRow(const Painter& p, const PlacedRow& placed, const RowLook& look) {
         case Kind::Note: drawNote(p, placed); break;
         case Kind::Link: drawLink(p, placed); break;
         case Kind::Switch: drawSwitch(p, placed, look.on); break;
+        case Kind::SwitchLink: drawSwitchLink(p, placed, look.on); break;
         case Kind::Choice: drawChoice(p, placed, look.pressed); break;
         case Kind::Slider: drawSlider(p, placed, look.pressed >= 0); break;
         case Kind::Palette: drawPalette(p, placed, look.pressed); break;

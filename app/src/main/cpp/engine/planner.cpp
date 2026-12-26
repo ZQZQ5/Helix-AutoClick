@@ -21,6 +21,10 @@ Millis pressOf(const CursorPlan& plan) {
     return std::clamp(plan.interval / 2, Millis{1}, kMaxAutoPress);
 }
 
+bool colorFits(const ColorCondition& wanted, std::uint32_t rgb) {
+    return matches(rgb, wanted.rgb, wanted.tolerance) == (wanted.rule == ColorRule::Is);
+}
+
 bool isFollower(const CursorPlan& plan) { return plan.after != 0; }
 
 bool contains(const ClickPlan& plan, int id) {
@@ -39,16 +43,21 @@ bool Planner::mayClick(const Progress& cursor, Time at) {
 }
 
 bool Planner::limitReached(const Progress& cursor) {
-    return cursor.plan.limit > 0 && cursor.done >= cursor.plan.limit;
+    return cursor.plan.limit > 0 && !cursor.plan.inRounds() && cursor.done >= cursor.plan.limit;
+}
+
+// Une série vient de finir : la suivante demande une image de l'écran d'après son dernier clic.
+bool Planner::roundDone(const Progress& cursor) {
+    return cursor.plan.inRounds() && cursor.done > 0 && cursor.done % cursor.plan.limit == 0;
 }
 
 bool Planner::colorAllows(const Progress& cursor, Time at) {
     const ColorCondition& wanted = cursor.plan.color;
     if (wanted.rule == ColorRule::Off) return true;
     if (!cursor.color || at - cursor.color->at >= kColorLifetime) return false;
-    if (wanted.recheck && cursor.color->at <= cursor.lastClickEnd) return false;
-    const bool present = matches(cursor.color->rgb, wanted.rgb, wanted.tolerance);
-    return present == (wanted.rule == ColorRule::Is);
+    const bool lookAgain = wanted.recheck || roundDone(cursor);
+    if (lookAgain && cursor.color->at <= cursor.lastClickEnd) return false;
+    return colorFits(wanted, cursor.color->rgb);
 }
 
 // Un appui long demandé n'a pas d'équivalent en direct.
@@ -228,6 +237,7 @@ Planner::Progress Planner::added(const CursorPlan& plan, Time firstClick) {
 
 void Planner::adapt(Progress& cursor, const CursorPlan& plan, bool leaderPresent, Time now) {
     const CursorPlan previous = std::exchange(cursor.plan, plan);
+    if (plan.inRounds() != previous.inRounds()) cursor.done = 0;  // Un autre décompte.
     if (plan.at.x != previous.at.x || plan.at.y != previous.at.y) {
         cursor.color.reset();
         cursor.movedAt = now;
@@ -259,6 +269,10 @@ void Planner::setColors(const std::vector<ColorSample>& samples, Time capturedAt
             const bool newer = !cursor.color || capturedAt >= cursor.color->at;
             if (newer && capturedAt >= cursor.movedAt) {
                 cursor.color = Reading{sample.rgb, capturedAt};
+                // Une série interrompue ne se termine pas plus tard : la suivante sera entière.
+                if (cursor.plan.inRounds() && !colorFits(cursor.plan.color, sample.rgb)) {
+                    cursor.done = 0;
+                }
             }
         });
     }

@@ -28,6 +28,11 @@ struct Recorder final : Actions {
     std::vector<std::string> calls;
     Point moved{};
     Config applied;
+    Tools tools;  // Ceux de la vue : ce qui en diffère a été basculé.
+
+    static const char* name(Tool tool) {
+        return tool == Tool::Clicker ? "clicker" : tool == Tool::Capture ? "capture" : "recorder";
+    }
 
     void installUpdate() override { calls.push_back("install"); }
     void dismissUpdate() override { calls.push_back("dismiss"); }
@@ -58,12 +63,17 @@ struct Recorder final : Actions {
     void takeScreenshot() override { calls.push_back("capture"); }
     void toggleRecording() override { calls.push_back("record"); }
     void openMenu() override { calls.push_back("menu"); }
-    void openClickerMenu() override { calls.push_back("clickerMenu"); }
+    void openToolMenu(Tool tool) override { calls.push_back(std::string("réglages ") + name(tool)); }
     void openCursorMenu(int id) override { calls.push_back("cursorMenu " + std::to_string(id)); }
     void closeMenu() override { calls.push_back("closeMenu"); }
     void applyConfig(const Config& config, bool final) override {
-        calls.push_back(std::string(final ? "apply" : "preview") +
-                        (config.language == Language::French ? " fr" : " en"));
+        const char* what = nullptr;
+        for (const Tool tool : kTools) {
+            if (config.tools.uses(tool) != tools.uses(tool)) what = name(tool);
+        }
+        calls.push_back(what ? what
+                             : std::string(final ? "apply" : "preview") +
+                                   (config.language == Language::French ? " fr" : " en"));
         applied = config;
     }
 
@@ -207,6 +217,7 @@ struct HomeFixture {
     Screen screen;
     bool service = true;
     bool mayBlock = false;
+    bool recentAndroid = true;  // Sait capturer et filmer l'écran.
     bool running = false;
     bool animate = false;
     std::optional<UpdateFlow> update;  // Vide : l'appli n'en parle pas.
@@ -220,8 +231,9 @@ struct HomeFixture {
     }
     Metrics metrics() const { return {screen.size, screen.density, screen.fontScale}; }
     UiState state(const Strings& strings) const {
-        return {service, running, animate, true,    config, strings, update ? &*update : nullptr,
-                true,    mayBlock};
+        return {service, running,  animate, recentAndroid, config,
+                strings, update ? &*update : nullptr,
+                true,    mayBlock, nullptr, recentAndroid};
     }
     bool draw(Image& image) {
         const Strings strings(config.language);
@@ -704,9 +716,12 @@ TEST(homeButtonsOnEveryScreen) {
             HomeFixture f(screen, language);
             f.drawn();
             const auto ready = f.zones();
-            CHECK_EQ(ready.size(), 3u);
+            CHECK_EQ(ready.size(), 9u);
+            for (const std::string tool : {"clicker", "capture", "recorder"}) {
+                CHECK(ready.contains(tool) && ready.contains("réglages " + tool));
+            }
             CHECK(ready.contains("overlay"));
-            CHECK(ready.contains("clickerMenu"));
+            CHECK(ready.contains("menu"));
             CHECK(ready.contains(other(language)));
 
             f.service = false;
@@ -716,6 +731,47 @@ TEST(homeButtonsOnEveryScreen) {
             CHECK(locked.contains("authorize"));
             CHECK(locked.contains(other(language)));
         }
+    }
+}
+
+TEST(homeChoosesTheTools) {
+    HomeFixture f(kScreens[0], Language::French);
+    const auto zones = f.zones();
+    const Image all = f.drawn();
+    CHECK_EQ(f.tap(zones.at("recorder").center()), "recorder");
+    CHECK(f.actions.applied.tools == (Tools{true, true, false}));
+    CHECK(f.actions.applied.cursors == f.config.cursors);  // Rien d'autre ne change.
+    f.config.tools = f.actions.tools = {false, true, false};
+    const Image fewer = f.drawn();
+    CHECK(fewer.pixels != all.pixels);
+    CHECK_EQ(f.tap(zones.at("clicker").center()), "clicker");
+    CHECK(f.actions.applied.tools == (Tools{true, true, false}));
+    CHECK_EQ(f.tap(zones.at("menu").center()), "menu");
+
+    // Ce que ce téléphone ne sait pas faire ne s'allume pas : sa page dit pourquoi.
+    f.recentAndroid = false;
+    CHECK_EQ(f.tap(zones.at("capture").center()), "réglages capture");
+    CHECK_EQ(f.tap(zones.at("recorder").center()), "réglages recorder");
+    CHECK_EQ(f.tap(zones.at("clicker").center()), "clicker");
+}
+
+// En haut à gauche l'autoclick, en haut à droite la vidéo, en cartes plus hautes que larges.
+TEST(homeCardsStandInTwoColumns) {
+    for (const Screen& screen : {Screen{{1080, 2408}, 3, 1, {0, 108, 0, 144}},
+                                 Screen{{1080, 2340}, 2.625f, 1, {0, 80, 0, 63}},
+                                 Screen{{1440, 3120}, 3.5f, 1, {0, 130, 0, 80}}}) {
+        HomeFixture f(screen, Language::French);
+        const auto zones = f.zones();
+        const Rect clicker = zones.at("clicker");
+        const Rect recorder = zones.at("recorder");
+        const Rect capture = zones.at("capture");
+        CHECK_EQ(clicker.y, recorder.y);
+        CHECK(recorder.x > clicker.right() - 1);
+        CHECK(capture.y > clicker.bottom() - 1);
+        CHECK_EQ(capture.x, clicker.x);
+        CHECK(clicker.h > clicker.w);
+        // Six places : la troisième ligne tient encore au-dessus de la barre.
+        CHECK(capture.bottom() + clicker.h <= zones.at("overlay").y + 8 * screen.density);
     }
 }
 
@@ -871,7 +927,8 @@ TEST(updateLineReplacesTheClosedAnnouncement) {
             CHECK_EQ(f.tap({2, 2}), "dismiss");
             f.dismissed();
             f.drawn();
-            Names ready{"install", "clickerMenu", other(language), "overlay"};
+            Names ready{"install", "menu", other(language), "overlay", "clicker", "capture",
+                        "recorder", "réglages clicker", "réglages capture", "réglages recorder"};
             std::sort(ready.begin(), ready.end());
             CHECK(names(f.zones()) == ready);
             f.service = false;
