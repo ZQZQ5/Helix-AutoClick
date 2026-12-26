@@ -69,7 +69,8 @@ public:
 
     // Mise à jour depuis GitHub.
     virtual Version appVersion() const = 0;
-    // Cherche la dernière version publiée : App::releaseFound(), ou rien (pas de réseau).
+    // Cherche la dernière version publiée : App::releaseFound(), ou App::updateSearchFailed() sans
+    // réponse lisible (pas de réseau, le plus souvent).
     virtual void checkForUpdate() = 0;
     // Télécharge et installe : App::updateDownloaded(), updateInstalling(), updateStopped().
     virtual void installUpdate(const Release& release) = 0;

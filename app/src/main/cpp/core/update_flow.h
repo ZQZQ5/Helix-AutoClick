@@ -38,6 +38,10 @@ public:
         Failed,       // À retenter : la version reste proposée.
     };
 
+    // Une recherche demandée par l'utilisateur, qui attend une réponse. Les recherches automatiques
+    // restent silencieuses.
+    enum class Search { None, Running, UpToDate, Failed };
+
     explicit UpdateFlow(Version current) : current_(current) {}
 
     const Version& current() const { return current_; }
@@ -47,6 +51,12 @@ public:
     const std::optional<Release>& release() const { return release_; }
     // De 0 à 1 ; 0 tant que la taille est inconnue.
     float progress() const { return progress_; }
+
+    Search search() const { return search_; }
+    bool beginSearch();  // Faux si une recherche est déjà en cours.
+    void searchFailed() { if (search_ == Search::Running) search_ = Search::Failed; }
+    // Une réponse d'hier ne dit plus rien d'aujourd'hui.
+    void forgetSearch() { if (search_ != Search::Running) search_ = Search::None; }
 
     // Une version vient d'être lue sur GitHub. Vrai si elle est à proposer.
     bool found(const Release& release);
@@ -62,6 +72,7 @@ public:
 private:
     Version current_;
     Stage stage_ = Stage::None;
+    Search search_ = Search::None;
     std::optional<Release> release_;
     float progress_ = 0;
 };

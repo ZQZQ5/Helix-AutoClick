@@ -97,8 +97,10 @@ en dessous, et le numéro ne change plus jamais, il est écrit dans les fichiers
 ## Mise à jour depuis GitHub
 
 - `core/update_flow` décide : version plus récente ou non, annonce, étapes. `core/version` compare.
-- `App` cherche une version à l'ouverture de l'écran principal et en touchant le panneau, au plus une
-  fois par demi-heure, et jamais si l'utilisateur l'a coupé.
+- `App` cherche une version à l'ouverture de l'écran principal et en touchant le panneau, au plus toutes
+  les dix minutes (une minute après un échec), et jamais si l'utilisateur l'a coupé.
+- `App::searchUpdate()` cherche à la demande, sans ces limites. `Updater.check()` répond donc toujours :
+  `releaseFound()` ou `updateSearchFailed()`. `UpdateFlow::search()` garde la réponse à afficher.
 - `ui/update_dialog` montre l'annonce ; `PanelView` pose la pastille sur le logo ; la page générale
   du menu y mène.
 - `GitHub.java` lit la dernière release et télécharge l'APK, seulement depuis les serveurs de GitHub.

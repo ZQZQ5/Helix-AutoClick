@@ -65,16 +65,24 @@ std::vector<NoteLine> readNotes(const std::string& markdown) {
     return lines;
 }
 
+bool UpdateFlow::beginSearch() {
+    if (search_ == Search::Running) return false;
+    search_ = Search::Running;
+    return true;
+}
+
 bool UpdateFlow::found(const Release& release) {
     // Une installation en cours va jusqu'au bout avec ce qu'elle a commencé.
     if (stage_ == Stage::Downloading || stage_ == Stage::Installing) return false;
     if (release.version <= current_ || release.url.empty()) {
         stage_ = Stage::None;
         release_.reset();
+        if (search_ == Search::Running) search_ = Search::UpToDate;
         return false;
     }
     release_ = release;
     stage_ = Stage::Available;
+    search_ = Search::None;  // La version trouvée est la réponse.
     return true;
 }
 

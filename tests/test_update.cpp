@@ -114,4 +114,29 @@ TEST(refusalsAndFailuresCanBeRetried) {
     CHECK_EQ(unknownSize.progress(), 0.f);
 }
 
+TEST(aSearchAlwaysEndsWithAnAnswer) {
+    using Search = UpdateFlow::Search;
+    UpdateFlow flow({0, 3, 0});
+    flow.searchFailed();  // Une recherche automatique échoue en silence.
+    flow.found(release({0, 3, 0}));
+    CHECK(flow.search() == Search::None);
+
+    CHECK(flow.beginSearch());
+    CHECK(!flow.beginSearch());
+    flow.forgetSearch();  // Rouvrir le menu n'interrompt rien.
+    CHECK(flow.search() == Search::Running);
+    flow.found(release({0, 3, 0}));
+    CHECK(flow.search() == Search::UpToDate);
+    flow.forgetSearch();
+    CHECK(flow.search() == Search::None);
+
+    CHECK(flow.beginSearch());
+    flow.searchFailed();
+    CHECK(flow.search() == Search::Failed);
+    CHECK(flow.beginSearch());
+    CHECK(flow.found(release({0, 4, 0})));
+    CHECK(flow.search() == Search::None);
+    CHECK(flow.pending());
+}
+
 HELIX_TEST_MAIN()

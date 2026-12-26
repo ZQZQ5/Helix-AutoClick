@@ -42,6 +42,16 @@ void record(Canvas& canvas, Point center, float s, Color ring, Color dot) {
     canvas.circle(center, 4.4f * s, dot);
 }
 
+void refresh(Canvas& canvas, Point center, float s, Color c) {
+    // Un tour presque complet, dont la flèche ferme l'ouverture en haut à droite.
+    constexpr float kEnd = -0.6f;  // Radians, sens horaire depuis la droite.
+    const float radius = 6.6f * s;
+    canvas.arc(center, radius, kStroke * s, kEnd + 0.75f, 5.4f, c);
+    const Point tip = center + Point{std::cos(kEnd), std::sin(kEnd)} * radius;
+    canvas.line(tip, tip + Point{0.4f, -4.6f} * s, kStroke * s, c);
+    canvas.line(tip, tip + Point{-4.6f, -0.2f} * s, kStroke * s, c);
+}
+
 void arrowDown(Canvas& canvas, Point center, float s, Color c) {
     const Point tip = center + Point{0, 3.3f * s};
     canvas.line(center - Point{0, 3.3f * s}, tip, kStroke * s, c);

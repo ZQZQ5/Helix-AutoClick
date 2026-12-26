@@ -162,6 +162,14 @@ public:
         Sleep(static_cast<DWORD>(seconds) * 1000);
         settle();
     }
+    void answerSearch(bool reached) {
+        if (reached) {
+            app_->releaseFound({{0, 0, 4}, "", "https://exemple/helix.apk", 100});
+        } else {
+            app_->updateSearchFailed();
+        }
+        settle();
+    }
     void shoot(bool saved) {
         const Rect b = bounds(kPanelSurface);
         const Point at = kCapture * screen_.density;
@@ -171,7 +179,7 @@ public:
         app_->screenshotDone(saved);
     }
     // Les outils, en haut de la première page du menu.
-    enum class Tool { Clicker = 213, Capture = 267, Recorder = 320 };  // Hauteur, en dp.
+    enum class Tool { Clicker = 267, Recorder = 320, Capture = 374 };  // Hauteur, en dp.
     void openTool(Tool tool) {
         tapPanel(kSettings);
         tap(kMenuSurface, Point{180, static_cast<float>(tool)} * screen_.density);
@@ -395,6 +403,16 @@ int main(int argc, char** argv) {
         };
     };
     // En haut du menu : la version installée, puis ses nouveautés.
+    // La recherche à la demande, et sa réponse : « À jour », ou l'échec.
+    const auto search = [](Language language, bool reached) {
+        return [=](const std::string& file, const std::string& config) {
+            Stage stage(kPhone, sample(language), config);
+            stage.tapPanel(kSettings);
+            stage.tap(kMenuSurface, Point{120, 172} * kPhone.density);
+            stage.answerSearch(reached);
+            stage.save(file);
+        };
+    };
     const auto version = [](Language language, bool open) {
         return [=](const std::string& file, const std::string& config) {
             Stage stage(kPhone, sample(language), config);
@@ -461,6 +479,9 @@ int main(int argc, char** argv) {
         };
     };
     const Scene scenes[] = {
+        {"recherche_a_jour", search(Language::French, true)},
+        {"recherche_echec", search(Language::French, false)},
+        {"recherche_en", search(Language::English, true)},
         {"outil_autoclick", tool(Language::French, Stage::Tool::Clicker, Sound::None)},
         {"outil_capture", tool(Language::French, Stage::Tool::Capture, Sound::None)},
         {"outil_video", tool(Language::French, Stage::Tool::Recorder, Sound::Apps)},

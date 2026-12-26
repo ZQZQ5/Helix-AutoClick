@@ -22,6 +22,7 @@ private:
     // Un groupe de lignes par section de la page.
     // La version installée et ses nouveautés ; à la place, celle à installer s'il y en a une.
     void addVersion(std::vector<Row>& rows, const UiState& state);
+    void addSearch(std::vector<Row>& rows, const UiState& state);  // Une mise à jour, à la demande.
     void addTools(std::vector<Row>& rows, const UiState& state);
     void addDisplay(std::vector<Row>& rows, const UiState& state);
     void addUpdates(std::vector<Row>& rows, const UiState& state);

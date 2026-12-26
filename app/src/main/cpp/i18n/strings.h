@@ -155,6 +155,12 @@ namespace helix {
     /* Mise à jour */                                                                             \
     X(Updates, "Mises à jour", "Updates")                                                         \
     X(CheckUpdates, "Vérifier automatiquement", "Check automatically")                            \
+    X(SearchUpdate, "Rechercher une mise à jour", "Look for an update")                           \
+    X(Searching, "Recherche…", "Looking…")                                                        \
+    X(UpToDate, "À jour", "Up to date")                                                           \
+    X(SearchFailed, "Échec", "Failed")                                                            \
+    X(SearchFailedNote, "GitHub ne répond pas. Vérifiez votre connexion, puis réessayez.",        \
+      "GitHub does not answer. Check your connection, then try again.")                           \
     X(CheckUpdatesNote, "Internet ne sert qu'à consulter GitHub.",                                \
       "The Internet is only used to check GitHub.")                                               \
     X(WhatsNew, "Nouveautés", "What's new")                                                       \

@@ -66,18 +66,19 @@ final class Updater {
         if (debuggable != 0) testSource = launch.getStringExtra("updates");
     }
 
-    /** Silencieux sans réseau, ou si rien n'est publié. */
+    /** Répond toujours : releaseFound() ou updateSearchFailed(). */
     void check() {
         String source = testSource;
         background.execute(() -> {
             apk.delete();  // Reste d'un téléchargement interrompu.
             try {
                 GitHub.Release latest = GitHub.latest(source);
-                if (latest == null) return;
+                if (latest == null) throw new IOException("Rien de publié");
                 main.post(() -> NativeBridge.releaseFound(latest.tag, latest.notes, latest.url,
                         latest.size));
             } catch (IOException | JSONException | RuntimeException unavailable) {
                 Log.i("Helix", "Aucune mise à jour lisible : " + unavailable);
+                main.post(NativeBridge::updateSearchFailed);
             }
         });
     }

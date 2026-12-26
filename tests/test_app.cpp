@@ -1068,6 +1068,29 @@ TEST(removingAToolStopsIt) {
     CHECK(f.window(kPanelSurface)->bounds.h < 260 * kDensity);
 }
 
+TEST(lookingForAnUpdateByHand) {
+    Config config = Fixture::visible();
+    config.checkUpdates = false;  // Même coupée, la recherche obéit quand on la demande.
+    Fixture f(config);
+    const auto search = [&] {
+        f.press(kPanelSurface, kSettings * kDensity);
+        f.press(kMenuSurface, f.menuRow(Fixture::Page::General, Text::SearchUpdate));
+    };
+    search();
+    CHECK_EQ(f.platform->updateChecks, 1);
+    f.app->updateSearchFailed();
+    search();  // Tout de suite après un échec, ou une réponse.
+    CHECK_EQ(f.platform->updateChecks, 2);
+    f.app->releaseFound({{0, 1, 0}, "", "https://exemple/helix.apk", 100});
+    search();
+    CHECK_EQ(f.platform->updateChecks, 3);
+    const Release release{{9, 0, 0}, "- Nouveau", "https://exemple/helix.apk", 100};
+    f.app->releaseFound(release);
+    f.press(kPanelSurface, kSettings * kDensity);
+    f.press(kMenuSurface, f.menuRow(Fixture::Page::General, Text::NewVersion, 0, &release));
+    CHECK_EQ(f.platform->homeOpenings, 1);
+}
+
 TEST(eachAppLoadsItsOwnConfig) {
     const AppInfo game{"com.jeu", "Mon jeu"};
     const AppInfo other{"com.autre", "Autre"};

@@ -15,8 +15,9 @@ constexpr float kCursorSpacing = 64;  // dp
 constexpr auto kWindowsSettle = std::chrono::milliseconds{600};
 // Un clic injecté n'annule un toucher qu'à son tout début : ensuite, le moteur est suspendu.
 constexpr auto kOurCancelDelay = std::chrono::milliseconds{200};
-// GitHub limite les demandes anonymes ; dix appuis de suite n'en valent qu'une.
-constexpr auto kUpdateCheckEvery = std::chrono::minutes{30};
+// GitHub limite les demandes anonymes à soixante par heure ; dix appuis de suite n'en valent qu'une.
+constexpr auto kUpdateCheckEvery = std::chrono::minutes{10};
+constexpr auto kUpdateRetryAfter = std::chrono::minutes{1};  // Après un échec : le réseau revient.
 constexpr float kStillFinger = 8;     // dp
 constexpr float kPathReach = 8;       // dp : une trajectoire, et la zone où l'écran est lu.
 constexpr float kMarkReach = 26;      // dp : anneau, onde et numéro d'un curseur de taille moyenne.
@@ -289,6 +290,22 @@ void App::lookForUpdate() {
     if (!config_.checkUpdates || recent) return;
     lastUpdateCheck_ = now;
     platform_->checkForUpdate();
+}
+
+// Demandée par l'utilisateur : ni l'attente entre deux recherches, ni le réglage qui coupe les
+// automatiques ne s'y opposent.
+void App::searchUpdate() {
+    if (!update_.beginSearch()) return;
+    lastUpdateCheck_ = std::chrono::steady_clock::now();
+    platform_->hapticTick();
+    platform_->checkForUpdate();
+    updateChanged();
+}
+
+void App::updateSearchFailed() {
+    lastUpdateCheck_ = std::chrono::steady_clock::now() - kUpdateCheckEvery + kUpdateRetryAfter;
+    update_.searchFailed();
+    updateChanged();
 }
 
 void App::updateChanged() {
@@ -602,6 +619,7 @@ void App::pickMissingColor() {
 // --- Menu ---------------------------------------------------------------------------------------
 
 void App::openMenu() {
+    update_.forgetSearch();
     platform_->askAppInFront();  // Pour proposer sa config à l'appli affichée.
     menu_.open();
     showMenu();

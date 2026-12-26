@@ -37,6 +37,7 @@ struct Recorder final : Actions {
     void installUpdate() override { calls.push_back("install"); }
     void dismissUpdate() override { calls.push_back("dismiss"); }
     void showUpdate() override { calls.push_back("showUpdate"); }
+    void searchUpdate() override { calls.push_back("searchUpdate"); }
     void addGeneralConfig() override { calls.push_back("addConfig"); }
     void removeConfig(int id) override { calls.push_back("removeConfig " + std::to_string(id)); }
     void toggleOverlay() override { calls.push_back("overlay"); }

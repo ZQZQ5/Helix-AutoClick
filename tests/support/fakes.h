@@ -20,6 +20,7 @@ struct NoActions : Actions {
     void installUpdate() override {}
     void dismissUpdate() override {}
     void showUpdate() override {}
+    void searchUpdate() override {}
     void addGeneralConfig() override {}
     void removeConfig(int) override {}
     void toggleOverlay() override {}

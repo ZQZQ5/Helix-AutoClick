@@ -177,6 +177,9 @@ final class NativeBridge {
 
     static native void releaseFound(String tag, String notes, String url, long size);
 
+    /** GitHub n'a pas répondu, ou rien de lisible. */
+    static native void updateSearchFailed();
+
     static native void updateDownloaded(long bytes);
 
     static native void updateInstalling();

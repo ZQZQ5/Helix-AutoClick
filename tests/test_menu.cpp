@@ -34,6 +34,7 @@ struct FakeActions final : testing::NoActions {
     int picked = 0;
     int closed = 0;
     int shown = 0;
+    int searches = 0;
     int taken = 0;
 
     void applyConfig(const Config& next, bool final) override {
@@ -47,6 +48,7 @@ struct FakeActions final : testing::NoActions {
     void openColorPicker(int id) override { picked = id; }
     void closeMenu() override { ++closed; }
     void showUpdate() override { ++shown; }
+    void searchUpdate() override { ++searches; }
     void addGeneralConfig() override { config.addGeneral(); }
     void removeConfig(int id) override { config.removeProfile(id); }
 };
@@ -344,6 +346,36 @@ TEST(installed_version_shows_its_notes) {
         f.openGeneral();
         f.tapAt(f.layout().rows.front().zones.front().center());
         CHECK(f.has(Text::NoNotes));
+    }
+}
+
+TEST(looking_for_an_update_by_hand) {
+    for (const Language language : kBoth) {
+        Fixture f(1, language);
+        f.openGeneral();
+        CHECK_EQ(f.layout().rows[1].row.label, f.t(Text::SearchUpdate));  // Sous la version.
+        CHECK_EQ(f.row(Text::SearchUpdate).value, std::string());
+        f.tap(Text::SearchUpdate);
+        CHECK_EQ(f.actions.searches, 1);
+
+        f.update->beginSearch();
+        CHECK_EQ(f.row(Text::SearchUpdate).value, f.t(Text::Searching));
+        f.tapAt(f.layout().rows[1].rect.center());  // Une seule à la fois.
+        CHECK_EQ(f.actions.searches, 1);
+        f.update->found({{0, 3, 0}, "", "https://exemple/helix.apk", 100});
+        CHECK_EQ(f.row(Text::SearchUpdate).value, f.t(Text::UpToDate));
+        CHECK(!f.has(Text::SearchFailedNote));
+
+        f.update->beginSearch();
+        f.update->searchFailed();
+        CHECK_EQ(f.row(Text::SearchUpdate).value, f.t(Text::SearchFailed));
+        CHECK(f.has(Text::SearchFailedNote));
+
+        // Trouvée : elle prend la première place, il n'y a plus rien à chercher.
+        f.update->beginSearch();
+        f.update->found({{0, 4, 0}, "", "https://exemple/helix.apk", 100});
+        CHECK(!f.has(Text::SearchUpdate));
+        CHECK_EQ(f.layout().rows.front().row.label, f.t(Text::NewVersion));
     }
 }
 
@@ -1244,6 +1276,8 @@ TEST(every_page_fits_every_screen) {
                 f.reveal(f.t(Text::ResumeAfter));
                 checkScreen(f, where + "votre doigt");
                 f.openGeneral();
+                f.update->beginSearch();
+                f.update->searchFailed();
                 checkScreen(f, where + "générale");
                 f.reveal(f.t(Text::CheckUpdates));
                 checkScreen(f, where + "mises à jour");

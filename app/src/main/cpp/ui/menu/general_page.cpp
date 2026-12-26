@@ -31,6 +31,7 @@ void GeneralPage::addVersion(std::vector<Row>& rows, const UiState& state) {
                             [this, version = update.current()] {
                                 navigator_.push(std::make_unique<NotesPage>(version));
                             }));
+        addSearch(rows, state);
         return;
     }
     const Text label = update.stage() == Stage::Downloading  ? Text::UpdateDownloading
@@ -38,6 +39,21 @@ void GeneralPage::addVersion(std::vector<Row>& rows, const UiState& state) {
                                                              : Text::NewVersion;
     rows.push_back(link(t(label), toString(update.release()->version),
                         [this] { actions_.showUpdate(); }));
+}
+
+void GeneralPage::addSearch(std::vector<Row>& rows, const UiState& state) {
+    using Search = UpdateFlow::Search;
+    const Strings& t = state.strings;
+    const Search search = state.update->search();
+    const std::string answer = search == Search::Running    ? t(Text::Searching)
+                               : search == Search::UpToDate ? t(Text::UpToDate)
+                               : search == Search::Failed   ? t(Text::SearchFailed)
+                                                            : "";
+    Row row = link(t(Text::SearchUpdate), answer, [this] { actions_.searchUpdate(); });
+    row.refreshes = true;
+    row.enabled = search != Search::Running;
+    rows.push_back(std::move(row));
+    if (search == Search::Failed) rows.push_back(note(t(Text::SearchFailedNote)));
 }
 
 void GeneralPage::addTools(std::vector<Row>& rows, const UiState& state) {

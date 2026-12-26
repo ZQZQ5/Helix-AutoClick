@@ -46,6 +46,7 @@ struct Row {
     std::function<Color(float)> track;  // Dégradé du curseur glissant, de 0 à 1.
 
     bool enabled = true;
+    bool refreshes = false;  // Un lien qui agit sur place : une flèche ronde, pas un chevron.
     std::string confirm;  // Non vide : l'action demande un second appui, sous ce libellé.
 
     Store store;    // Interrupteur, choix, curseur glissant, palette (indice).

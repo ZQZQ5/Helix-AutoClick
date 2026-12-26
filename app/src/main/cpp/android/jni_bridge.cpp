@@ -350,9 +350,14 @@ void appInFront(JNIEnv* env, jclass, jstring package, jstring label) {
 
 void releaseFound(JNIEnv* env, jclass, jstring tag, jstring notes, jstring url, jlong size) {
     const std::optional<Version> version = parseVersion(toString(env, tag));
-    if (!version) return;  // Version d'essai, ou étiquette qui n'en est pas une.
+    if (!version) {  // Version d'essai, ou étiquette qui n'en est pas une.
+        gApp->updateSearchFailed();
+        return;
+    }
     gApp->releaseFound({*version, toString(env, notes), toString(env, url), size});
 }
+
+void updateSearchFailed(JNIEnv*, jclass) { gApp->updateSearchFailed(); }
 
 void updateDownloaded(JNIEnv*, jclass, jlong bytes) { gApp->updateDownloaded(bytes); }
 
@@ -405,6 +410,7 @@ extern "C" JNIEXPORT jint JNI_OnLoad(JavaVM* vm, void*) {
         native("appInFront", "(Ljava/lang/String;Ljava/lang/String;)V", appInFront),
         native("releaseFound", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;J)V",
                releaseFound),
+        native("updateSearchFailed", "()V", updateSearchFailed),
         native("updateDownloaded", "(J)V", updateDownloaded),
         native("updateInstalling", "()V", updateInstalling),
         native("updateStopped", "(Z)V", updateStopped),

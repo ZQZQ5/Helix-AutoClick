@@ -181,7 +181,10 @@ void drawLink(const Painter& p, const PlacedRow& placed) {
     const float middle = area.center().y;
     float right = area.right();
 
-    if (row.action) {
+    if (row.refreshes) {
+        icons::refresh(p.canvas, {right - 8 * u, middle}, u, theme::kTextDim);
+        right -= 26 * u;
+    } else if (row.action) {
         icons::chevron(p.canvas, {right - 3 * u, middle}, 0.9f * u, 1, theme::kTextDim);
         right -= 16 * u;
     }

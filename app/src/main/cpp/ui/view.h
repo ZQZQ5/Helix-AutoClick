@@ -80,6 +80,7 @@ public:
     virtual void installUpdate() = 0;  // Télécharge, puis laisse Android demander confirmation.
     virtual void dismissUpdate() = 0;  // Ne plus annoncer cette version ; elle reste proposée.
     virtual void showUpdate() = 0;     // Ouvre l'annonce sur l'écran principal.
+    virtual void searchUpdate() = 0;   // Cherche tout de suite : voir UpdateFlow::search().
 
     // Configs
     virtual void addGeneralConfig() = 0;

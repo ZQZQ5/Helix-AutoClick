@@ -77,6 +77,7 @@ public:
     void homeOpened();
     // Mise à jour. Thread principal.
     void releaseFound(const Release& release);
+    void updateSearchFailed();
     void updateDownloaded(std::int64_t bytes);
     void updateInstalling();
     void updateStopped(bool failed);  // Échec, ou annulée par l'utilisateur.
@@ -89,6 +90,7 @@ private:
     void installUpdate() override;
     void dismissUpdate() override;
     void showUpdate() override;
+    void searchUpdate() override;
     void addGeneralConfig() override;
     void removeConfig(int id) override;
     void toggleOverlay() override;

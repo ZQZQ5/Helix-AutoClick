@@ -1,5 +1,15 @@
 # Journal des modifications
 
+## 0.0.9 — 26 décembre 2026
+
+### Nouveau
+- **Rechercher une mise à jour** soi-même, en haut des réglages. Helix répond « À jour », propose la
+  nouvelle version, ou dit que GitHub ne répond pas.
+
+### Changé
+- La recherche automatique a lieu toutes les 10 minutes d'utilisation au plus, au lieu de 30. Après un
+  échec, faute de réseau par exemple, elle recommence au bout d'une minute.
+
 ## 0.0.8 — 26 décembre 2026
 
 ### Changé
