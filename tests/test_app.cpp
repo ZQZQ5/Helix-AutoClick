@@ -990,6 +990,8 @@ TEST(recordingTheScreen) {
     CHECK_EQ(f.platform->recordings.size(), 1u);
     CHECK(f.platform->recordings.front() == config.recording);
 
+    // La question d'Android est à l'écran : Helix ne la cache pas, et ne prend aucun toucher.
+    for (const WindowSpec& w : f.app->windows()) CHECK(w.opacity == 0 && !w.touchable);
     // Tant qu'Android demande son accord à l'utilisateur, aucun clic ne peut répondre à sa place.
     std::this_thread::sleep_for(120ms);
     const std::size_t before = f.platform->strokes().size();
@@ -998,6 +1000,7 @@ TEST(recordingTheScreen) {
     f.tapPanel(kRecord);
     CHECK_EQ(f.platform->recordings.size(), 1u);
     f.app->recordingStarted();
+    CHECK(f.window(kPanelSurface)->opacity == 100 && f.window(kPanelSurface)->touchable);
     std::this_thread::sleep_for(300ms);
     CHECK(f.platform->strokes().size() > before);  // On peut filmer ses clics.
 

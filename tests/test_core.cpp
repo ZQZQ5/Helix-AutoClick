@@ -613,6 +613,18 @@ TEST(pausesLeaveNoHole) {
     pauses.begin(6000);
     pauses.end(6500);
     CHECK_EQ(*pauses.place(7000), 3500);
+    // Les images que l'encodeur finissait quand la pause a commencé : gardées, mais invisibles.
+    Pauses late;
+    late.begin(2'000'000);
+    CHECK_EQ(*late.squeeze(2'000'000), 2'000'000);
+    CHECK_EQ(*late.squeeze(2'100'000), 2'005'000);
+    CHECK(!late.squeeze(1'999'999) && !late.squeeze(2'600'000));
+    late.end(5'000'000);
+    CHECK(!late.squeeze(5'000'000));
+    CHECK_EQ(*late.place(5'100'000), 2'100'000);
+    late.begin(6'000'000);
+    CHECK_EQ(*late.squeeze(6'040'000), 3'002'000);
+
     CHECK_EQ(clockTime(7), "0:07");
     CHECK_EQ(clockTime(754), "12:34");
     CHECK_EQ(clockTime(3723), "1:02:03");

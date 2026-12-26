@@ -5,6 +5,9 @@ import android.content.Context;
 import android.content.Intent;
 import android.graphics.Canvas;
 import android.graphics.Paint;
+import android.media.AudioAttributes;
+import android.media.AudioFormat;
+import android.media.AudioTrack;
 import android.os.Bundle;
 import android.os.SystemClock;
 import android.util.Log;
@@ -20,24 +23,94 @@ import java.util.Random;
  *
  * adb shell am start -n com.helix.autoclick/.TargetActivity --ei reaction 200
  * adb logcat -s HelixCible
+ *
+ * Avec --ez metronome true : un flash blanc et un bip au même instant, chaque seconde, et une barre qui
+ * avance sans cesse, pour vérifier les images, le son et les pauses d'une vidéo.
  */
 public final class TargetActivity extends Activity {
     private static final int[] COLORS = {0xFFD87330, 0xFFDBD0BD, 0xFF2F7DE1};
 
     private Target target;
+    private Metronome metronome;
 
     @Override
     protected void onCreate(Bundle saved) {
         super.onCreate(saved);
         target = new Target(this);
         setContentView(target);
-        target.restart(getIntent());
+        open(getIntent());
     }
 
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
-        target.restart(intent);
+        open(intent);
+    }
+
+    @Override
+    protected void onStop() {
+        super.onStop();
+        if (metronome != null) metronome.stop();
+    }
+
+    private void open(Intent intent) {
+        if (metronome != null) metronome.stop();
+        metronome = null;
+        if (intent.getBooleanExtra("metronome", false)) {
+            metronome = new Metronome(this);
+            setContentView(metronome);
+        } else {
+            setContentView(target);
+            target.restart(intent);
+        }
+    }
+
+    private static final class Metronome extends View {
+        private static final int RATE = 48_000;
+        private static final int BEEP_MS = 100;
+
+        private final Paint paint = new Paint();
+        private final AudioTrack track;
+        private boolean playing = true;
+
+        Metronome(Context context) {
+            super(context);
+            // Une seconde de son en boucle : un bip, puis le silence.
+            short[] second = new short[RATE];
+            for (int i = 0; i < RATE * BEEP_MS / 1000; i++) {
+                second[i] = (short) (6000 * Math.sin(2 * Math.PI * 1000 * i / RATE));
+            }
+            track = new AudioTrack.Builder()
+                    .setAudioAttributes(new AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA).build())
+                    .setAudioFormat(new AudioFormat.Builder().setSampleRate(RATE)
+                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
+                    .setTransferMode(AudioTrack.MODE_STATIC)
+                    .setBufferSizeInBytes(second.length * 2)
+                    .build();
+            track.write(second, 0, second.length);
+            track.setLoopPoints(0, RATE, -1);
+            track.play();
+        }
+
+        void stop() {
+            if (!playing) return;
+            playing = false;
+            track.release();
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            if (!playing) return;
+            // La position du son entendu fait foi, pour que le flash tombe avec le bip.
+            int at = track.getPlaybackHeadPosition() % RATE;
+            canvas.drawColor(at < RATE * BEEP_MS / 1000 ? 0xFFFFFFFF : 0xFF101012);
+            paint.setColor(0xFFD87330);
+            canvas.drawRect(0, getHeight() * 0.8f, getWidth() * (at / (float) RATE),
+                    getHeight() * 0.85f, paint);
+            postInvalidateOnAnimation();
+        }
     }
 
     private static final class Target extends View {

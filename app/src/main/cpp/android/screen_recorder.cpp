@@ -150,6 +150,7 @@ bool ScreenRecorder::place(AMediaCodecBufferInfo& info, bool video) {
     {
         const std::lock_guard lock(pausesMutex_);
         at = pauses_.place(info.presentationTimeUs);
+        if (!at && video) at = pauses_.squeeze(info.presentationTimeUs);
     }
     if (!at) {
         // Une image retirée manque à celles qui la suivent, jusqu'à la prochaine complète.
@@ -222,19 +223,26 @@ void ScreenRecorder::runSound() {
     int track = -1;
     const std::int64_t frameBytes = source_->channels() * 2;
     const auto lasts = [&](std::int64_t frames) { return frames * 1'000'000 / source_->rate(); };
-    std::int64_t firstUs = 0;
-    std::int64_t frames = 0;  // Lues depuis firstUs.
-    while (!stopping_) {
+    // Ce qui attendait déjà dans les tampons a été entendu plus tôt qu'il n'est lu : les premiers
+    // morceaux ne servent qu'à trouver l'heure juste, celle qui place le son au plus tôt.
+    constexpr int kWarmUp = 12;  // Un quart de seconde.
+    std::int64_t firstUs = 0;    // L'heure du son numéro 0.
+    std::int64_t frames = 0;     // Lus depuis le début.
+    for (int reads = 0; !stopping_; ++reads) {
         const int bytes = source_->read();
         if (bytes <= 0) break;
         const std::int64_t count = bytes / frameBytes;
-        // Le temps se compte en sons lus, plus régulier que l'horloge ; s'il en manque, il s'y recale.
-        const std::int64_t heardUs = nowUs() - lasts(count);
-        if (frames == 0 || heardUs - (firstUs + lasts(frames)) > 200'000) {
-            firstUs = heardUs;
-            frames = 0;
+        const std::int64_t heardUs =
+            source_->heardAt(frames).value_or(nowUs() - lasts(count)) - lasts(frames);
+        if (reads == 0) firstUs = heardUs;
+        if (reads < kWarmUp) {
+            firstUs = std::min(firstUs, heardUs);
+        } else {
+            // Ensuite le temps se compte en sons lus, plus régulier que l'horloge ; s'il en manque,
+            // il s'y recale.
+            if (heardUs - firstUs > 200'000) firstUs = heardUs;
+            feedSound(bytes, firstUs + lasts(frames), track);
         }
-        feedSound(bytes, firstUs + lasts(frames), track);
         frames += count;
     }
     // Un tampon vide marqué « fin ».

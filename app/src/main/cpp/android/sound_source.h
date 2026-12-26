@@ -3,6 +3,7 @@
 #include <jni.h>
 
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 namespace helix {
@@ -26,6 +27,9 @@ public:
     // Attend le prochain morceau. Sa taille en octets ; 0 ou moins une fois arrêté.
     int read();
     const std::uint8_t* data() const { return bytes_.data(); }
+    // Quand ce son, compté depuis le début, est entré dans le téléphone, en microsecondes sur
+    // CLOCK_MONOTONIC. Vide si Android ne le sait pas.
+    std::optional<std::int64_t> heardAt(std::int64_t frame) const;
     void stop();  // Tout thread : interrompt aussi read().
 
 private:
@@ -34,8 +38,12 @@ private:
     std::vector<std::uint8_t> bytes_;
     int rate_ = 0;
     int channels_ = 0;
+    jobject stamp_;  // Un android.media.AudioTimestamp, réutilisé.
     jmethodID read_;
     jmethodID stop_;
+    jmethodID getTimestamp_;
+    jfieldID framePosition_;
+    jfieldID nanoTime_;
 };
 
 }  // namespace helix

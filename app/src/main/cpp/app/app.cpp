@@ -456,6 +456,13 @@ std::vector<WindowSpec> App::windows() const {
     if (shooting_ || picking_ == Picking::Automatic || picking_ == Picking::OpeningPicker) {
         for (WindowSpec& window : all) window.opacity = 0;
     }
+    // Android demande s'il peut filmer l'écran : Helix ne doit cacher ni la question, ni ses boutons.
+    if (recorder_ == RecorderState::Stage::Asking) {
+        for (WindowSpec& window : all) {
+            window.opacity = 0;
+            window.touchable = false;
+        }
+    }
     if (picking_ == Picking::InPicker) {
         all.push_back({kPickerSurface, {0, 0, screen_.w, screen_.h}, true, 100});
     }

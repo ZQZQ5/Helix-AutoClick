@@ -1,5 +1,15 @@
 # Journal des modifications
 
+## 0.0.12 — 26 décembre 2026
+
+Capture, vidéo, pause et son ont été essayés sur un vrai téléphone.
+
+### Corrigé
+- Quand Android demande s'il peut filmer l'écran, Helix s'efface : le panneau cachait le bouton pour
+  accepter.
+- Après une pause, la vidéo reprend tout de suite. L'image restait figée une seconde.
+- Le son est calé sur l'image. Il avait un dixième de seconde de retard.
+
 ## 0.0.11 — 26 décembre 2026
 
 ### Corrigé

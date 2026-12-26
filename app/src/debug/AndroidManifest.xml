@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Versions d'essai seulement : autorise http:// pour servir une fausse mise à jour depuis un PC
-     (voir Updater.useTestSource), et ajoute la cible des essais. La version publiée n'a ni l'un ni
+     (voir Updater.useTestSource), et ajoute les écrans des essais. La version publiée n'a ni l'un ni
      l'autre. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
@@ -17,5 +17,11 @@
             android:launchMode="singleTask"
             android:taskAffinity=".cible"
             android:theme="@android:style/Theme.Material.NoActionBar" />
+        <activity
+            android:name=".VideoCheckActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:taskAffinity=".controle"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
     </application>
 </manifest>

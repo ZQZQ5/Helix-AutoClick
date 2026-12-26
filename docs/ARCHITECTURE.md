@@ -158,7 +158,12 @@ version installée. La même section devient le texte de la release.
   la termine, car un MP4 interrompu est illisible. Pour la même raison, une mise à jour attend la fin
   de la vidéo (`App::installUpdate()`).
 - `core/pauses` dit où ranger chaque image quand la vidéo a été mise en pause. `App` s'en sert pour le
-  chronomètre, `ScreenRecorder::place()` pour le fichier : après une pause, il attend une image complète.
+  chronomètre, `ScreenRecorder::place()` pour le fichier. Les images que l'encodeur finissait au moment
+  de la pause sont gardées, serrées : la suite en dépend, et resterait sinon figée à la reprise.
+- L'heure d'un son vient d'`AudioRecord.getTimestamp` (`SoundSource::heardAt()`), pas de l'instant où il
+  est lu : il attend un moment dans les tampons.
+- Pour vérifier une vidéo sur un téléphone : le métronome de `TargetActivity`, puis
+  `VideoCheckActivity`, tous deux dans les versions d'essai seulement.
 - `core/video_plan` donne les formats à essayer, du meilleur au plus modeste.
 - L'écran n'envoie d'image que s'il change : le chronomètre du panneau, redessiné chaque seconde, évite
   qu'une vidéo d'un écran immobile soit plus courte que prévu.
